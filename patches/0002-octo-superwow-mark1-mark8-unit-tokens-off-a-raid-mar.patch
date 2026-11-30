@@ -1,0 +1,120 @@
+From 730eae1e46f82d5e1e19270c2e557c7878af5361 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 11:52:37 +0100
+Subject: [PATCH] octo/superwow: mark1-mark8 unit tokens, off a raid-mark board
+ the app writes
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/model.rs        |  2 +-
+ crates/benilla-ui/src/script/unit/mod.rs     |  1 +
+ crates/benilla-ui/src/script/unit/resolve.rs | 38 ++++++++++++++++++++
+ 3 files changed, 40 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
+index 34309b96..ac6c424f 100644
+--- a/crates/benilla-ui/src/script/model.rs
++++ b/crates/benilla-ui/src/script/model.rs
+@@ -1324,7 +1324,7 @@ impl Model {
+     fn chained_unit(&self, token: &str) -> Option<&UnitState> {
+         match parse_unit_token(token) {
+             UnitTokenParse::Unit { base, hops }
+-                if hops > 0 || base == UnitBase::Target || matches!(base, UnitBase::Guid(_)) =>
++                if hops > 0 || base == UnitBase::Target || matches!(base, UnitBase::Guid(_) | UnitBase::Mark(_)) =>
+             {
+                 let guid = self.unit_guids.resolve_unit(base, hops)?;
+                 self.units_by_guid.get(&guid)
+diff --git a/crates/benilla-ui/src/script/unit/mod.rs b/crates/benilla-ui/src/script/unit/mod.rs
+index d4148a9a..475bfb4d 100644
+--- a/crates/benilla-ui/src/script/unit/mod.rs
++++ b/crates/benilla-ui/src/script/unit/mod.rs
+@@ -861,6 +861,7 @@ pub use record::{PlayerNameQuery, UnitRecord, UnitRecordQuery};
+ pub(crate) use relations::with_relations;
+ pub use relations::{RelationAnswer, RelationQuery, UnitRelations};
+ pub use resolve::{
++    RAID_MARKS,
+     bound_tokens_in, parse_unit_token, resolve_unit_in, tokens_in, UnitBase, UnitGuids,
+     UnitTokenGlobals, UnitTokenObjects, UnitTokenParse,
+ };
+diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
+index 02413280..059d0e1c 100644
+--- a/crates/benilla-ui/src/script/unit/resolve.rs
++++ b/crates/benilla-ui/src/script/unit/resolve.rs
+@@ -95,6 +95,17 @@ pub fn resolve_unit_in(
+             objects.target_of(guid)?;
+             guid
+         }
++        // benilla-octo (SuperWoW): the marked unit, while it is held.
++        UnitBase::Mark(n) => {
++            let guid = RAID_MARKS.read().map(|m| m[usize::from(n)]).unwrap_or(0);
++            if guid == 0 {
++                return None;
++            }
++            if guid != objects.active_player() {
++                objects.target_of(guid)?;
++            }
++            guid
++        }
+         // benilla-octo (SuperWoW): a guid token names that unit while it is held.
+         UnitBase::Guid(guid) => {
+             if guid != objects.active_player() {
+@@ -335,6 +346,7 @@ fn reads_objects(base: UnitBase, hops: usize) -> bool {
+                 | UnitBase::RaidPet(_)
+                 | UnitBase::Mouseover
+                 | UnitBase::Guid(_)
++                | UnitBase::Mark(_)
+         )
+ }
+ 
+@@ -582,8 +594,15 @@ pub enum UnitBase {
+     /// benilla-octo (SuperWoW): a unit named by its guid, `0x` and hex digits, as SuperWoW lets
+     /// any unit function take one.
+     Guid(u64),
++    /// benilla-octo (SuperWoW): `mark1` to `mark8`, the unit holding that raid target icon
++    /// (star to skull), off [`RAID_MARKS`].
++    Mark(u8),
+ }
+ 
++/// benilla-octo (SuperWoW): the guid on each raid target icon, star to skull, 0 for none. The
++/// app's group board writes it (the superwow mod's app half); `markN` reads it.
++pub static RAID_MARKS: std::sync::RwLock<[u64; 8]> = std::sync::RwLock::new([0; 8]);
++
+ /// What `0x515970` makes of a token's text, before it reads any state.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum UnitTokenParse {
+@@ -625,6 +644,9 @@ pub(crate) fn token_recognised(token: &str) -> bool {
+     token.eq_ignore_ascii_case("npc")
+         || base_of(token.as_bytes()).is_some()
+         || guid_token(token).is_some()
++        || (token.len() >= 5
++            && has_prefix(token.as_bytes(), "mark")
++            && (b'1'..=b'8').contains(&token.as_bytes()[4]))
+ }
+ 
+ /// The inline base-10 parse after `party`, `partypet`, `raid` and `raidpet`, then `dec` to a
+@@ -647,6 +669,22 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
+     if bytes.is_empty() {
+         return UnitTokenParse::Nobody;
+     }
++    // benilla-octo (SuperWoW): `mark1`-`mark8` and their `target` hops.
++    if bytes.len() >= 5 && has_prefix(bytes, "mark") && (b'1'..=b'8').contains(&bytes[4]) {
++        let mut rest = &bytes[5..];
++        let mut hops = 0;
++        while !rest.is_empty() {
++            if !has_prefix(rest, "target") {
++                return UnitTokenParse::Nobody;
++            }
++            rest = &rest[6..];
++            hops += 1;
++        }
++        return UnitTokenParse::Unit {
++            base: UnitBase::Mark(bytes[4] - b'1'),
++            hops,
++        };
++    }
+     // benilla-octo (SuperWoW): `0x` and up to 16 hex digits is a guid token.
+     if let Some(guid) = guid_token(token) {
+         return UnitTokenParse::Unit {
+-- 
+2.56.1
+

@@ -4,13 +4,13 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
-use benilla_ui::script::octo_mods::superwow::{set_imports_dir, set_spells, SpellRow};
+use benilla_ui::script::octo_mods::superwow::{set_imports_dir, set_raid_marks, set_spells, SpellRow};
 
 pub(crate) fn build(app: &mut App) {
     if let Some(home) = crate::local_state::home() {
         set_imports_dir(home.join("Imports"));
     }
-    app.add_systems(Update, seat_spell_table);
+    app.add_systems(Update, (seat_spell_table, publish_raid_marks));
 }
 
 /// Hand `SpellInfo` the whole `Spell.dbc` (name, rank, icon) and each spell's `SpellRange.dbc`
@@ -36,4 +36,13 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
         .collect();
     set_spells(rows);
     *done = true;
+}
+
+/// Keep the `markN` tokens on the group's raid target board.
+fn publish_raid_marks(group: Option<Res<crate::ui_party::GroupState>>, mut last: Local<[u64; 8]>) {
+    let Some(group) = group else { return };
+    if group.raid_targets != *last {
+        *last = group.raid_targets;
+        set_raid_marks(group.raid_targets);
+    }
 }

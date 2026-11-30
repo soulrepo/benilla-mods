@@ -77,6 +77,13 @@ pub(crate) fn install_glue(lua: &Lua) -> mlua::Result<()> {
     install_common(lua)
 }
 
+/// Publish the raid target board, star to skull, for the `mark1`-`mark8` tokens (core patch 0002).
+pub fn set_raid_marks(marks: [u64; 8]) {
+    if let Ok(mut m) = crate::script::unit::RAID_MARKS.write() {
+        *m = marks;
+    }
+}
+
 /// Every spell the client data holds, set once by this mod's app half when the DBCs load.
 static SPELLS: OnceLock<HashMap<u32, SpellRow>> = OnceLock::new();
 

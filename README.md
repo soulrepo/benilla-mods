@@ -23,7 +23,8 @@ is the reference.
 | `ImportFile`, `ExportFile` (in `benilla-config/Imports`, never the install) | done |
 | `GetQuestIDForLogIndex`, `GetQuestLinkForLogIndex`, `GetQuestLinkForID` | done (log only) |
 | GUID unit tokens (`0x...` in any unit function), `UnitExists` guid return | done (core patch 0001) |
-| Unit ids `mark1`–`mark8`, `owner` | todo |
+| Unit ids `mark1`–`mark8` (core patch 0002) | done |
+| Unit id `owner` | todo |
 | `SpellInfo` | done (any spell in Spell.dbc) |
 | `UnitPosition`, `CursorPosition`, `SetMouseoverUnit`, ... | todo |
 | `UNIT_CASTEVENT`, `RAW_COMBATLOG`, `CREATE_CHATBUBBLE` | todo (app side) |
