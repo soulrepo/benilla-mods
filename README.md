@@ -17,7 +17,8 @@ addons call (`octo/octo survey` ranks them), not by porting the whole DLL.
 | `C_CreatureInfo`, `LOCALIZED_CLASS_NAMES_*`, `C_DateAndTime`, `C_Spell` (names, icons, ranks) | done |
 | Mixins, `EventRegistry`, `CallbackRegistryMixin`, `hooksecurefunc`, `strsplit`/`strjoin`/`strtrim`, `IsLoggedIn`, `IsInRaid` | done |
 | Frame `SetSize`, `SetResizeBounds`, `RegisterUnitEvent`/`RegisterGUIDEvent` (unfiltered) | done |
-| ScrollBox (`CreateScrollBoxList*View`, `ScrollUtil`): pfUI's config window | todo |
+| Later-client XML (core patch), ScrollBox lists, scroll bars, menus and dropdowns, search box, Cooldown, animation groups: pfUI's config window | done (untested in-game) |
+| Structured combat log (`CombatLog*`, pfUI's combat log module) | todo |
 | `C_UnitAuras.UnitAura`, `GetAuraDataByIndex`; `C_FriendList`; `C_Container.GetContainerItemID` | done |
 | `## LoadSavedVariablesFirst` (core patch) | done |
 | `C_Item`, `C_NamePlate`, `C_LossOfControl` | partial / todo |

@@ -63,3 +63,12 @@ end
 Enum = Enum or {}
 Enum.PowerType = Enum.PowerType or { HealthCost = -2, None = -1, Mana = 0, Rage = 1, Focus = 2,
     Energy = 3, Happiness = 4, ComboPoints = 14, Alternate = 10 }
+
+-- GetCurrentChatEvent() -> event, arg1..arg12 of the CHAT_MSG event being dispatched, or nil.
+-- 1.12's chat events carry no line id or guid, so those are nil.
+function GetCurrentChatEvent()
+    if type(event) == "string" and string.sub(event, 1, 9) == "CHAT_MSG_" then
+        return event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, nil, nil, nil
+    end
+    return nil
+end
