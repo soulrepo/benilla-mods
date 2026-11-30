@@ -160,8 +160,55 @@ end
 -- Region helpers every later client's region has: SetSize/GetSize, on frames, textures and font
 -- strings alike.
 do
+    local function noop() end
     local function add(methods)
         if type(methods) ~= "table" then return end
+        -- Later clients' widget methods every region and frame answers.
+        -- SetPoint(point), SetPoint(point, x, y), SetPoint(point, rel, x, y): later clients
+        -- fill in the parent, the same point and zero offsets.
+        if methods.SetPoint and not methods.__classicapi_setpoint then
+            methods.__classicapi_setpoint = true
+            local stockSetPoint = methods.SetPoint
+            methods.SetPoint = function(self, point, a, b, c, d)
+                if a == nil and b == nil then
+                    return stockSetPoint(self, point, self:GetParent(), point, 0, 0)
+                elseif type(a) == "number" then
+                    return stockSetPoint(self, point, self:GetParent(), point, a, b or 0)
+                elseif type(b) == "number" then
+                    return stockSetPoint(self, point, a, point, b, c or 0)
+                elseif b == nil and c == nil then
+                    return stockSetPoint(self, point, a, point, 0, 0)
+                end
+                return stockSetPoint(self, point, a, b, c, d)
+            end
+        end
+        methods.SetShown = methods.SetShown or function(self, shown)
+            if shown then self:Show() else self:Hide() end
+        end
+        methods.GetUnscaledWidth = methods.GetUnscaledWidth or function(self) return self:GetWidth() end
+        methods.GetUnscaledHeight = methods.GetUnscaledHeight or function(self) return self:GetHeight() end
+        methods.SetIgnoreParentAlpha = methods.SetIgnoreParentAlpha or noop
+        methods.SetIgnoreParentScale = methods.SetIgnoreParentScale or noop
+        methods.SetSnapToPixelGrid = methods.SetSnapToPixelGrid or noop
+        methods.SetTexelSnappingBias = methods.SetTexelSnappingBias or noop
+        methods.SetPassThroughButtons = methods.SetPassThroughButtons or noop
+        methods.SetPropagateKeyboardInput = methods.SetPropagateKeyboardInput or noop
+        if methods.EnableMouse then
+            methods.SetMouseClickEnabled = methods.SetMouseClickEnabled
+                or function(self, on) self:EnableMouse(on) end
+            methods.SetMouseMotionEnabled = methods.SetMouseMotionEnabled
+                or function(self, on) self:EnableMouse(on) end
+        end
+        if methods.SetText then
+            methods.SetFormattedText = methods.SetFormattedText
+                or function(self, fmt, ...) self:SetText(string.format(fmt, unpack(arg))) end
+        end
+        if methods.SetTexture then
+            methods.SetColorTexture = methods.SetColorTexture
+                or function(self, r, g, b, a) self:SetTexture(r, g, b, a or 1) end
+            methods.SetAtlas = methods.SetAtlas or noop
+            methods.GetAtlas = methods.GetAtlas or noop
+        end
         methods.SetSize = methods.SetSize or function(self, w, h)
             self:SetWidth(w)
             self:SetHeight(h or w)

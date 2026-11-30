@@ -89,6 +89,46 @@ do
     local stock = CreateFrame
     function CreateFrame(kind, ...)
         if kind == "EventFrame" then kind = "Frame" end
+        if kind == "Cooldown" then
+            -- A later client's Cooldown: 1.12's cooldown Model, with the Cooldown methods.
+            local name, parent, template = arg[1], arg[2], arg[3]
+            local ok, f = pcall(stock, "Model", name, parent, "CooldownFrameTemplate")
+            if not ok then f = stock("Model", name, parent) end
+            f.SetCooldown = f.SetCooldown or function(self, start, duration, modRate)
+                if CooldownFrame_SetTimer then CooldownFrame_SetTimer(self, start, duration, 1) end
+            end
+            f.Clear = f.Clear or function(self)
+                if CooldownFrame_SetTimer then CooldownFrame_SetTimer(self, 0, 0, 0) end
+                self:Hide()
+            end
+            f.GetCountdownFontString = f.GetCountdownFontString or function(self)
+                if not self.__countdown then
+                    self.__countdown = self:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+                    self.__countdown:SetPoint("CENTER", self, "CENTER", 0, 0)
+                end
+                return self.__countdown
+            end
+            local isType = f.IsObjectType
+            f.IsObjectType = function(self, t)
+                if t == "Cooldown" then return 1 end
+                return isType(self, t)
+            end
+            f.GetCooldownTimes = f.GetCooldownTimes or function(self)
+                return (self.start or 0) * 1000, (self.duration or 0) * 1000
+            end
+            for _, m in ipairs({ "SetDrawEdge", "SetDrawSwipe", "SetDrawBling", "SetReverse",
+                "SetHideCountdownNumbers", "SetSwipeColor", "SetSwipeTexture", "SetEdgeTexture",
+                "SetCountdownFont", "SetUseCircularEdge", "SetDrawFlash", "SetMinimumCountdownDuration",
+                "SetCountdownFormatter", "SetCountdownAbbrevThreshold", "Pause", "Resume" }) do
+                f[m] = f[m] or function() end
+            end
+            return f
+        end
+        if kind == "DropdownButton" then
+            local f = stock("Button", unpack(arg))
+            if ClassicAPI_InitDropdownButton then ClassicAPI_InitDropdownButton(f) end
+            return f
+        end
         return stock(kind, unpack(arg))
     end
 end

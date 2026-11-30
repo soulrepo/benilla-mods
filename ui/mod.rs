@@ -19,6 +19,8 @@ const CHUNKS: &[(&str, &str)] = &[
     ("compat.lua", include_str!("lua/compat.lua")),
     ("callbacks.lua", include_str!("lua/callbacks.lua")),
     ("templates.lua", include_str!("lua/templates.lua")),
+    ("scrollbox.lua", include_str!("lua/scrollbox.lua")),
+    ("menu.lua", include_str!("lua/menu.lua")),
     ("ref_math.lua", include_str!("lua/ref_math.lua")),
     ("ref_pixel.lua", include_str!("lua/ref_pixel.lua")),
     ("ref_pools.lua", include_str!("lua/ref_pools.lua")),
@@ -130,8 +132,34 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
 
     for (name, src) in CHUNKS {
         // One file that fails to load is reported and the rest still run.
-        if let Err(e) = lua.load(*src).set_name(format!("@ClassicAPI\\{name}")).exec() {
-            eprintln!("classicapi: {name} failed to load: {e}");
+        match lua.load(*src).set_name(format!("@ClassicAPI\\{name}")).call::<Value>(()) {
+            // A chunk that answers an installer (grom's animation.lua) is run over every
+            // widget kind's method table.
+            Ok(Value::Function(installer)) if *name == "ref_animation.lua" => {
+                let tables: mlua::Table = lua
+                    .load(
+                        r#"local out, seen = {}, {}
+                        local host = CreateFrame("Frame"); host:Hide()
+                        local function add(o) local m = o and getmetatable(o) and getmetatable(o).__index
+                            if type(m) == "table" and not seen[m] then seen[m] = true; table.insert(out, m) end end
+                        for _, k in ipairs({ "Frame", "Button", "CheckButton", "EditBox", "ScrollFrame",
+                            "Slider", "StatusBar", "MessageFrame", "ScrollingMessageFrame", "Model",
+                            "PlayerModel", "GameTooltip", "ColorSelect", "SimpleHTML", "Minimap" }) do
+                            local ok, f = pcall(CreateFrame, k); if ok then add(f); if f.Hide then f:Hide() end end
+                        end
+                        add(host:CreateTexture()); add(host:CreateFontString())
+                        return out"#,
+                    )
+                    .set_name("@ClassicAPI\\anim-tables")
+                    .call(())?;
+                for t in tables.sequence_values::<mlua::Table>().flatten() {
+                    if let Err(e) = installer.call::<()>(t) {
+                        eprintln!("classicapi: {name} installer: {e}");
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("classicapi: {name} failed to load: {e}"),
         }
     }
     // The later clients' XML templates (ui/templates.xml).

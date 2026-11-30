@@ -51,6 +51,9 @@ function __benilla_mod(a, b)
 end
 
 -- 5.1 aliases that addons reach for.
+math.huge = math.huge or 1 / 0
+math.fmod = math.fmod or math.mod
+math.modf = math.modf or function(x) local i = (x >= 0) and math.floor(x) or math.ceil(x); return i, x - i end
 if not math.fmod then math.fmod = math.mod end
 if not table.wipe and wipe then table.wipe = wipe end
 

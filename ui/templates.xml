@@ -12,4 +12,57 @@
             <OnMouseUp>this:OnMouseUp(arg1)</OnMouseUp>
         </Scripts>
     </Button>
+
+    <!-- ScrollBox lists (lua/scrollbox.lua). -->
+    <Frame name="WowScrollBoxList" virtual="true">
+        <Frames>
+            <Frame parentKey="ScrollTarget" setAllPoints="true"/>
+        </Frames>
+        <Scripts>
+            <OnLoad>Mixin(this, ScrollBoxListMixin); ScrollBoxListMixin.OnLoad(this)</OnLoad>
+        </Scripts>
+    </Frame>
+    <Frame name="WowScrollBox" inherits="WowScrollBoxList" virtual="true"/>
+    <Frame name="VerticalScrollBarTemplate" virtual="true">
+        <Size><AbsDimension x="8" y="100"/></Size>
+        <Scripts>
+            <OnLoad>this.__scrollbar = true</OnLoad>
+            <OnShow>if not this.track then Mixin(this, ScrollBarMixin); ScrollBarMixin.OnLoad(this) end; this:Update()</OnShow>
+        </Scripts>
+    </Frame>
+    <!-- A search box: an edit box with greyed instructions and a clear button. -->
+    <EditBox name="ClassicAPISearchBoxTemplate" autoFocus="false" virtual="true">
+        <Size><AbsDimension x="150" y="20"/></Size>
+        <Layers>
+            <Layer level="ARTWORK">
+                <FontString parentKey="Instructions" inherits="GameFontDisableSmall" justifyH="LEFT" text="Search">
+                    <Anchors><Anchor point="LEFT"><Offset><AbsDimension x="6" y="0"/></Offset></Anchor></Anchors>
+                </FontString>
+            </Layer>
+        </Layers>
+        <Frames>
+            <Button parentKey="clearButton" hidden="true">
+                <Size><AbsDimension x="14" y="14"/></Size>
+                <Anchors><Anchor point="RIGHT"><Offset><AbsDimension x="-4" y="0"/></Offset></Anchor></Anchors>
+                <NormalTexture file="Interface\Buttons\UI-StopButton"/>
+                <Scripts>
+                    <OnClick>local box = this:GetParent(); box:SetText(""); box:ClearFocus()</OnClick>
+                </Scripts>
+            </Button>
+        </Frames>
+        <FontString inherits="ChatFontNormal"/>
+        <Scripts>
+            <OnLoad>this:SetTextInsets(6, 20, 0, 0)</OnLoad>
+            <OnEscapePressed>this:ClearFocus()</OnEscapePressed>
+            <OnEnterPressed>this:ClearFocus()</OnEnterPressed>
+            <OnTextChanged>
+                local empty = (this:GetText() or "") == ""
+                if this.Instructions then if empty then this.Instructions:Show() else this.Instructions:Hide() end end
+                if this.clearButton then if empty then this.clearButton:Hide() else this.clearButton:Show() end end
+            </OnTextChanged>
+        </Scripts>
+    </EditBox>
+    <EditBox name="SearchBoxTemplate" inherits="ClassicAPISearchBoxTemplate" virtual="true"/>
+
+    <Frame name="MinimalScrollBar" inherits="VerticalScrollBarTemplate" virtual="true"/>
 </Ui>
