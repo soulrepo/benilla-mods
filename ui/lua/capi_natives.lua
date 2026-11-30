@@ -1,0 +1,392 @@
+-- The C functions ClassicAPI's own Lua (!!!ClassicAPI) calls, for the ones the rest of this mod
+-- does not already answer. Data from capi_data.lua.
+
+local function ns(name)
+    local t = _G[name] or {}
+    _G[name] = t
+    return t
+end
+
+-- ── C_UIColor.GetColors: the GlobalColor.dbc table ClassicAPI embeds ─────────────────────────
+ns("C_UIColor").GetColors = function()
+    local out = {}
+    for i, c in ipairs(__CAPI_COLORS) do
+        out[i] = { baseTag = c[1], color = CreateColor(c[2] / 255, c[3] / 255, c[4] / 255, c[5] / 255) }
+    end
+    return out
+end
+
+-- ── Atlases: C_Texture.RegisterAtlas / GetAtlasInfo, Texture:SetAtlas ─────────────────────────
+do
+    local atlases = {}
+    local function put(name, file, w, h, l, r, t, b, th, tv)
+        atlases[string.lower(name)] = {
+            elementName = name, file = file, filename = file, width = w, height = h,
+            leftTexCoord = l, rightTexCoord = r, topTexCoord = t, bottomTexCoord = b,
+            tilesHorizontally = th and true or false, tilesVertically = tv and true or false,
+        }
+    end
+    for _, a in ipairs(__CAPI_ATLASES) do
+        put(a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10])
+    end
+    local T = ns("C_Texture")
+    T.RegisterAtlas = function(name, file, w, h, l, r, t, b, th, tv)
+        put(name, file, w, h, l or 0, r or 1, t or 0, b or 1, th, tv)
+    end
+    T.GetAtlasInfo = function(name)
+        local a = name and atlases[string.lower(name)]
+        if not a then return nil end
+        local copy = {}
+        for k, v in pairs(a) do copy[k] = v end
+        return copy
+    end
+    T.GetAtlasExists = function(name) return name ~= nil and atlases[string.lower(name)] ~= nil end
+    GetAtlasInfo = GetAtlasInfo or T.GetAtlasInfo
+
+    local function set_atlas(self, name, useAtlasSize)
+        local a = name and atlases[string.lower(name)]
+        self.__atlas = a and name or nil
+        if not a then return false end
+        self:SetTexture(a.file)
+        self:SetTexCoord(a.leftTexCoord, a.rightTexCoord, a.topTexCoord, a.bottomTexCoord)
+        if useAtlasSize and self.SetWidth then
+            self:SetWidth(a.width)
+            self:SetHeight(a.height)
+        end
+        return true
+    end
+    local host = CreateFrame("Frame")
+    host:Hide()
+    local tm = getmetatable(host:CreateTexture()).__index
+    tm.SetAtlas = set_atlas
+    tm.GetAtlas = function(self) return self.__atlas end
+    tm.SetHorizTile = tm.SetHorizTile or function(self, on) self.__horizTile = on end
+    tm.GetHorizTile = tm.GetHorizTile or function(self) return self.__horizTile or false end
+    tm.SetVertTile = tm.SetVertTile or function(self, on) self.__vertTile = on end
+    tm.GetVertTile = tm.GetVertTile or function(self) return self.__vertTile or false end
+    -- Button:Set*Atlas(name): the state texture, from the atlas.
+    local probe_button = CreateFrame("Button")
+    probe_button:Hide()
+    local bm = getmetatable(probe_button).__index
+    for _, state in ipairs({ "Normal", "Pushed", "Highlight", "Disabled" }) do
+        local s = state
+        bm["Set" .. s .. "Atlas"] = function(self, name)
+            local tex = self["Get" .. s .. "Texture"] and self["Get" .. s .. "Texture"](self)
+            if not tex then
+                self["Set" .. s .. "Texture"](self, "Interface\\Buttons\\WHITE8X8")
+                tex = self["Get" .. s .. "Texture"](self)
+            end
+            if tex then set_atlas(tex, name) end
+        end
+    end
+    bm.SetEnabled = function(self, on) if on then self:Enable() else self:Disable() end end
+    bm.RegisterForMouse = bm.RegisterForMouse or function() end
+end
+
+-- ── Frame:GetDebugName ───────────────────────────────────────────────────────────────────────
+do
+    local KINDS = { "Frame", "Button", "CheckButton", "EditBox", "ScrollFrame", "Slider",
+        "StatusBar", "MessageFrame", "ScrollingMessageFrame", "Model", "PlayerModel", "GameTooltip" }
+    for _, kind in ipairs(KINDS) do
+        local ok, f = pcall(CreateFrame, kind)
+        local m = ok and getmetatable(f) and getmetatable(f).__index
+        if ok and f.Hide then f:Hide() end
+        if type(m) == "table" then
+            m.GetDebugName = m.GetDebugName or function(self)
+                return self:GetName() or tostring(self)
+            end
+            m.SetEnabled = m.SetEnabled or (m.Enable and function(self, on)
+                if on then self:Enable() else self:Disable() end
+            end) or nil
+        end
+    end
+end
+
+-- ── C_CVar ───────────────────────────────────────────────────────────────────────────────────
+do
+    local C = ns("C_CVar")
+    C.GetCVar = C.GetCVar or function(n) return GetCVar(n) end
+    C.SetCVar = C.SetCVar or function(n, v) return SetCVar(n, v) end
+    C.GetCVarDefault = C.GetCVarDefault or function(n) return GetCVarDefault and GetCVarDefault(n) end
+    C.GetCVarBool = C.GetCVarBool or function(n)
+        local ok, v = pcall(GetCVar, n)
+        return ok and v ~= nil and v ~= "0" and v ~= "" or false
+    end
+    C.RegisterCVar = C.RegisterCVar or function(n, v) return RegisterCVar(n, v) end
+    GetCVarBool = GetCVarBool or C.GetCVarBool
+end
+
+-- ── Small namespaces the embedded Lua extends ────────────────────────────────────────────────
+do
+    local L = ns("C_LootHistory")
+    L.GetNumItems = L.GetNumItems or function() return 0 end
+    L.GetItem = L.GetItem or function() return nil end
+    L.GetPlayerInfo = L.GetPlayerInfo or function() return nil end
+    L.Clear = L.Clear or function() end
+    ns("C_GossipInfo")
+    local A = ns("C_UnitAuras")
+    A.RegisterAuraDurationModifierByTrigger = A.RegisterAuraDurationModifierByTrigger or function() end
+end
+
+-- ── The CVars the DLL registers (generated from its CVar::*::Register calls) ─────────────────
+do
+    local CVARS = {
+        { "ActionButtonUseKeyDown", "0" },
+        { "CameraKeepCharacterCentered", "1" },
+        { "CameraReduceUnexpectedMovement", "0" },
+        { "ShakeStrengthUI", "1.000000" },
+        { "SoftTargetEnemy", "0" },
+        { "SoftTargetEnemyArc", "2" },
+        { "SoftTargetEnemyRange", "45" },
+        { "SoftTargetForce", "1" },
+        { "SoftTargetFriend", "0" },
+        { "SoftTargetFriendArc", "2" },
+        { "SoftTargetFriendRange", "45" },
+        { "SoftTargetIconEnemy", "0" },
+        { "SoftTargetIconFriend", "0" },
+        { "SoftTargetIconGameObject", "0" },
+        { "SoftTargetIconInteract", "1" },
+        { "SoftTargetInteract", "0" },
+        { "SoftTargetInteractArc", "0" },
+        { "SoftTargetInteractRange", "10" },
+        { "SoftTargetInteractRangeIsHard", "0" },
+        { "SoftTargetLowPriorityIcons", "0" },
+        { "SoftTargetMatchLocked", "1" },
+        { "SoftTargetNameplateFriend", "0" },
+        { "SoftTargetNameplateInteract", "0" },
+        { "SoftTargetNameplateSize", "19" },
+        { "SoftTargetTooltipDurationMs", "2000" },
+        { "SoftTargetTooltipEnemy", "0" },
+        { "SoftTargetTooltipFriend", "0" },
+        { "SoftTargetTooltipInteract", "0" },
+        { "SoftTargetTooltipLocked", "0" },
+        { "SoftTargetWithLocked", "1" },
+        { "SoftTargetWorldtextFarDist", "40" },
+        { "SoftTargetWorldtextNearDist", "4" },
+        { "SoftTargetWorldtextNearScale", "1" },
+        { "SoftTargetWorldtextSize", "32" },
+        { "TargetAutoEnemy", "1" },
+        { "TargetAutoFriend", "0" },
+        { "TargetAutoLock", "1" },
+        { "TargetEnemyAttacker", "1" },
+        { "TargetNearestUseNew", "0" },
+        { "TargetPriorityAllowAnyOnScreen", "0" },
+        { "TargetPriorityAutoTargetIgnoreWindow", "500" },
+        { "TargetPriorityCombatLock", "1" },
+        { "TargetPriorityCombatLockContextualRelaxation", "1" },
+        { "TargetPriorityContinueFromManualTarget", "1" },
+        { "TargetPriorityPvp", "1" },
+        { "TargetPriorityPvpLock", "0" },
+        { "addonPerformanceMsgWarning", "0" },
+        { "advancedCombatLogging", "0" },
+        { "advancedCombatLoggingMovement", "0" },
+        { "autoCompleteResortNamesOnRecency", "1" },
+        { "autoCompleteUseContext", "1" },
+        { "autoCompleteWhenEditingFromCenter", "1" },
+        { "autoDismount", "0" },
+        { "autoStand", "0" },
+        { "autoUnshift", "0" },
+        { "backpackAutosortDisabled", "0" },
+        { "bankAutosortDisabled", "0" },
+        { "breakUpLargeNumbers", "1" },
+        { "cameraIndirectOffset", "6.000000" },
+        { "cameraIndirectVisibility", "0" },
+        { "cameraZSmooth", "1" },
+        { "combatLogRetentionTime", "300" },
+        { "countdownForCooldowns", "0" },
+        { "damageMeterEnabled", "0" },
+        { "damageMeterResetOnNewInstance", "0" },
+        { "dontShowEquipmentSetsOnItems", "0" },
+        { "expandedCursors", "0" },
+        { "maxFPS", "120" },
+        { "maxFPSBk", "30" },
+        { "maxFPSLoading", "10" },
+        { "nameplateNotSelectedAlpha", "0.5" },
+        { "nameplateSelectedAlpha", "1" },
+        { "nameplateShowEnemyGuardians", "1" },
+        { "nameplateShowEnemyMinions", "1" },
+        { "nameplateShowEnemyPets", "1" },
+        { "nameplateShowEnemyTotems", "1" },
+        { "nameplateShowFriendlyNpcs", "1" },
+        { "nameplateShowFriendlyPlayerGuardians", "1" },
+        { "nameplateShowFriendlyPlayerMinions", "1" },
+        { "nameplateShowFriendlyPlayerPets", "1" },
+        { "nameplateShowFriendlyPlayerTotems", "0" },
+        { "nameplateShowFriendlyPlayers", "1" },
+        { "nameplateUseClassColorForFriendlyPlayerUnitNames", "0" },
+        { "scriptProfile", "0" },
+        { "sortBagsRightToLeft", "0" },
+        { "spellClampingEnable", "1" },
+        { "spellClampingMinRange", "0.0f" },
+        { "stopAutoAttackOnTargetChange", "0" },
+        { "test_cameraDynamicPitch", "0.000000" },
+        { "test_cameraDynamicPitchBaseFovPad", "0.400000" },
+        { "test_cameraDynamicPitchBaseFovPadDownScale", "0.250000" },
+        { "test_cameraDynamicPitchSmartPivotCutoffDist", "10.000000" },
+        { "test_cameraHeadMovementDeadZone", "0.015000" },
+        { "test_cameraHeadMovementFirstPersonDampRate", "20.000000" },
+        { "test_cameraHeadMovementMovingDampRate", "10.000000" },
+        { "test_cameraHeadMovementMovingStrength", "0.500000" },
+        { "test_cameraHeadMovementRangeScale", "5.000000" },
+        { "test_cameraHeadMovementStandingDampRate", "10.000000" },
+        { "test_cameraHeadMovementStandingStrength", "0.300000" },
+        { "test_cameraHeadMovementStrength", "0.000000" },
+        { "test_cameraOverShoulder", "0.000000" },
+        { "test_cameraTargetFocusEnemyEnable", "0" },
+        { "test_cameraTargetFocusEnemyStrengthPitch", "0.400000" },
+        { "test_cameraTargetFocusEnemyStrengthYaw", "0.500000" },
+        { "test_cameraTargetFocusInteractEnable", "0" },
+        { "test_cameraTargetFocusInteractStrengthPitch", "0.750000" },
+        { "test_cameraTargetFocusInteractStrengthYaw", "1.000000" },
+        { "useMaxFPS", "0" },
+        { "useMaxFPSBk", "0" },
+    }
+    for _, c in ipairs(CVARS) do __classicapi_register_cvar(c[1], c[2]) end
+end
+
+-- ── The ClassicAPI table: the DLL's own copies of functions addons may replace ──────────────
+ClassicAPI = ClassicAPI or {}
+ClassicAPI.wipe = ClassicAPI.wipe or wipe or function(t) for k in pairs(t) do t[k] = nil end return t end
+ClassicAPI.C_CVar = ClassicAPI.C_CVar or C_CVar
+ClassicAPI.IsModifiedClick = ClassicAPI.IsModifiedClick or IsModifiedClick
+ClassicAPI.StopMacro = ClassicAPI.StopMacro or StopMacro or function() end
+
+-- secureexecuterange(table, func, ...): func(key, value, ...) for each entry; an error goes to
+-- the error handler and the walk goes on.
+secureexecuterange = secureexecuterange or function(t, f, a1, a2, a3, a4)
+    for k, v in pairs(t) do
+        local ok, err = pcall(f, k, v, a1, a2, a3, a4)
+        if not ok and geterrorhandler then geterrorhandler()(err) end
+    end
+end
+
+C_AddOns.IsAddonVersionCheckEnabled = C_AddOns.IsAddonVersionCheckEnabled or function()
+    local ok, v = pcall(GetCVar, "checkAddonVersion")
+    return ok and v == "1"
+end
+C_AddOns.SetAddonVersionCheck = C_AddOns.SetAddonVersionCheck or function(on)
+    pcall(SetCVar, "checkAddonVersion", on and "1" or "0")
+end
+
+-- ── Script errors, settings, addon enable state ──────────────────────────────────────────────
+GetCallstackHeight = GetCallstackHeight or function() return 1 end
+GetErrorCallstackHeight = GetErrorCallstackHeight or function() return nil end
+debuglocals = debuglocals or function() return "" end
+
+do
+    local S = ns("C_SettingsUtil")
+    S.OpenSettingsPanel = S.OpenSettingsPanel or function(category, element)
+        __classicapi_fire("SETTINGS_PANEL_OPEN", category, element)
+    end
+    S.NotifySettingsLoaded = S.NotifySettingsLoaded or function()
+        __classicapi_fire("SETTINGS_LOADED")
+    end
+end
+
+-- C_AddOns.GetAddOnEnableState(addon [, character]): 2 enabled, 0 not (1.12 keeps one list
+-- per character, so there is no "some characters").
+C_AddOns.GetAddOnEnableState = C_AddOns.GetAddOnEnableState or function(addon)
+    local ok, _, _, _, enabled = pcall(GetAddOnInfo, addon)
+    return (ok and enabled) and 2 or 0
+end
+
+Enum.AddOnEnableState = Enum.AddOnEnableState or { None = 0, Some = 1, All = 2 }
+
+-- EditBox:SetCursorPosition / GetCursorPosition: 1.12 has no caret API; the position is kept and
+-- read back, the caret itself stays where the engine puts it.
+do
+    local probe_box = CreateFrame("EditBox")
+    probe_box:Hide()
+    local m = getmetatable(probe_box).__index
+    m.SetCursorPosition = m.SetCursorPosition or function(self, pos) self.__cursorPos = pos end
+    m.GetCursorPosition = m.GetCursorPosition or function(self)
+        return self.__cursorPos or string.len(self:GetText() or "")
+    end
+end
+
+-- region:SetToDefaults(): back to the state the class constructs (ClassicAPI frame/Defaults.cpp,
+-- the part 1.12 can express): no points, no scripts, opaque, scale 1, shown; a texture with no
+-- art, white and full coords; a font string with no text.
+do
+    local SCRIPTS = { "OnShow", "OnHide", "OnUpdate", "OnEvent", "OnEnter", "OnLeave", "OnMouseDown",
+        "OnMouseUp", "OnClick", "OnSizeChanged", "OnMouseWheel", "OnDragStart", "OnDragStop" }
+    local function frame_defaults(self)
+        self:ClearAllPoints()
+        for _, s in ipairs(SCRIPTS) do
+            if self:HasScript(s) then pcall(self.SetScript, self, s, nil) end
+        end
+        self:SetAlpha(1)
+        if self.SetScale then self:SetScale(1) end
+        if self.SetFrameStrata then pcall(self.SetFrameStrata, self, "MEDIUM") end
+        self:Show()
+    end
+    for _, kind in ipairs({ "Frame", "Button", "CheckButton", "EditBox", "ScrollFrame", "Slider",
+        "StatusBar", "MessageFrame", "ScrollingMessageFrame", "Model", "PlayerModel" }) do
+        local ok, f = pcall(CreateFrame, kind)
+        local m = ok and getmetatable(f) and getmetatable(f).__index
+        if ok and f.Hide then f:Hide() end
+        if type(m) == "table" and not m.SetToDefaults then m.SetToDefaults = frame_defaults end
+    end
+    local host = CreateFrame("Frame")
+    host:Hide()
+    local tm = getmetatable(host:CreateTexture()).__index
+    tm.SetToDefaults = tm.SetToDefaults or function(self)
+        self:ClearAllPoints()
+        self:SetTexture(nil)
+        self:SetVertexColor(1, 1, 1, 1)
+        self:SetTexCoord(0, 1, 0, 1)
+        self:SetAlpha(1)
+        self:Show()
+    end
+    local fm = getmetatable(host:CreateFontString()).__index
+    fm.SetToDefaults = fm.SetToDefaults or function(self)
+        self:ClearAllPoints()
+        pcall(self.SetText, self, "")
+        self:SetTextColor(1, 1, 1, 1)
+        self:SetAlpha(1)
+        self:Show()
+    end
+end
+
+C_Item.DoesItemExistByID = C_Item.DoesItemExistByID or function(id)
+    id = tonumber(id)
+    return id ~= nil and id > 0
+end
+
+-- region:GetRect() -> left, bottom, width, height
+do
+    local host = CreateFrame("Frame")
+    host:Hide()
+    local function get_rect(self)
+        local l, b = self:GetLeft(), self:GetBottom()
+        if not l then return nil end
+        return l, b, self:GetWidth(), self:GetHeight()
+    end
+    for _, o in ipairs({ host, host:CreateTexture(), host:CreateFontString(), CreateFrame("Button"),
+        CreateFrame("EditBox"), CreateFrame("ScrollFrame"), CreateFrame("Slider"), CreateFrame("StatusBar"),
+        CreateFrame("CheckButton") }) do
+        local m = getmetatable(o).__index
+        if type(m) == "table" then
+            m.GetRect = m.GetRect or get_rect
+            m.GetScaledRect = m.GetScaledRect or function(self)
+                local l, b, w, h = get_rect(self)
+                if not l then return nil end
+                local s = self.GetEffectiveScale and self:GetEffectiveScale() or 1
+                return l * s, b * s, w * s, h * s
+            end
+        end
+        if o.Hide then o:Hide() end
+    end
+end
+
+-- Texture:SetDesaturation(amount): 1.12's SetDesaturated takes on/off.
+do
+    local host = CreateFrame("Frame")
+    host:Hide()
+    local tm = getmetatable(host:CreateTexture()).__index
+    tm.SetDesaturation = tm.SetDesaturation or function(self, v)
+        if self.SetDesaturated then self:SetDesaturated((tonumber(v) or 0) > 0) end
+        self.__desaturation = v
+    end
+    tm.GetDesaturation = tm.GetDesaturation or function(self) return self.__desaturation or 0 end
+end

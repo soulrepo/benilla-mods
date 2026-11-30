@@ -94,11 +94,20 @@ do
             local name, parent, template = arg[1], arg[2], arg[3]
             local ok, f = pcall(stock, "Model", name, parent, "CooldownFrameTemplate")
             if not ok then f = stock("Model", name, parent) end
+            -- 1.12's CooldownFrame_SetTimer body for the model, inline: the global may be
+            -- ClassicAPI's, which hands a Cooldown back to SetCooldown.
             f.SetCooldown = f.SetCooldown or function(self, start, duration, modRate)
-                if CooldownFrame_SetTimer then CooldownFrame_SetTimer(self, start, duration, 1) end
+                start, duration = tonumber(start) or 0, tonumber(duration) or 0
+                if start > 0 and duration > 0 then
+                    self.start, self.duration, self.stopping = start, duration, 0
+                    if self.SetSequence then self:SetSequence(0) end
+                    self:Show()
+                else
+                    self:Hide()
+                end
             end
             f.Clear = f.Clear or function(self)
-                if CooldownFrame_SetTimer then CooldownFrame_SetTimer(self, 0, 0, 0) end
+                self.start, self.duration = 0, 0
                 self:Hide()
             end
             f.GetCountdownFontString = f.GetCountdownFontString or function(self)

@@ -17,6 +17,8 @@ const CHUNKS: &[(&str, &str)] = &[
     ("lua51.lua", include_str!("lua/lua51.lua")),
     ("strings.lua", include_str!("lua/strings.lua")),
     ("namespaces.lua", include_str!("lua/namespaces.lua")),
+    ("capi_data.lua", include_str!("lua/capi_data.lua")),
+    ("capi_enums.lua", include_str!("lua/capi_enums.lua")),
     ("ref_enums.lua", include_str!("lua/ref_enums.lua")),
     ("mixins.lua", include_str!("lua/mixins.lua")),
     ("compat.lua", include_str!("lua/compat.lua")),
@@ -77,9 +79,17 @@ const CHUNKS: &[(&str, &str)] = &[
     ("casts.lua", include_str!("lua/casts.lua")),
     ("late.lua", include_str!("lua/late.lua")),
     ("apis.lua", include_str!("lua/apis.lua")),
+    ("capi_natives.lua", include_str!("lua/capi_natives.lua")),
 ];
 
 static SPELL_BONUS: std::sync::RwLock<[i32; 7]> = std::sync::RwLock::new([0; 7]);
+
+static MOUNTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the player rides a mount (`UNIT_FIELD_MOUNTDISPLAYID`), from the app half.
+pub fn set_mounted(on: bool) {
+    MOUNTED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// The player's spell damage bonus per school, physical first (the app half).
 pub fn set_spell_bonus(bonus: [i32; 7]) {
@@ -91,7 +101,7 @@ pub fn set_spell_bonus(bonus: [i32; 7]) {
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     crate::script::glue::octo_add_events(&[
         "CLASSICAPI_COMBAT_LOG_RAW", "COMBAT_LOG_EVENT_UNFILTERED", "COMBAT_LOG_EVENT",
-        "ACTION_RANGE_CHECK_UPDATE", "PLAYER_SWING", "PLAYER_SWING_RANGE_UPDATE", "LOOT_SCAN_COMPLETED",
+        "ACTION_RANGE_CHECK_UPDATE", "PLAYER_SWING", "PLAYER_SWING_RANGE_UPDATE", "LOOT_SCAN_COMPLETED", "SETTINGS_LOADED", "SETTINGS_PANEL_OPEN",
         "CLASSICAPI_CAST_RAW", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP",
         "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_DELAYED",
         "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_CHANNEL_STOP",
@@ -148,6 +158,62 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 }
             }
         })?,
+    )?;
+    // __classicapi_register_cvar(name, default): RegisterCVar outside 1.12's 30-CVar Lua limit
+    // (the DLL registers its CVars natively).
+    g.set(
+        "__classicapi_register_cvar",
+        lua.create_function(|lua, (name, value): (String, String)| {
+            let before = lua.app_data_ref::<Model>().expect("model").cvar_lua_created;
+            let r = lua.globals().get::<mlua::Function>("RegisterCVar")?.call::<()>((name, value));
+            lua.app_data_mut::<Model>().expect("model").cvar_lua_created = before;
+            r
+        })?,
+    )?;
+    // C_XMLUtil.GetTemplateInfo(name) -> { type, width, height, keyValues, inherits }, nil for
+    // no template of that name.
+    {
+        let xml: mlua::Table = match g.get::<Value>("C_XMLUtil")? {
+            Value::Table(t) => t,
+            _ => lua.create_table()?,
+        };
+        xml.set(
+            "GetTemplateInfo",
+            lua.create_function(|lua, name: String| {
+                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                let templates = model.framexml_templates.borrow();
+                let levels = templates
+                    .inherited_levels(&crate::framexml::Element::default_with_inherits(&name));
+                let Some(own) = levels.last() else { return Ok(None) };
+                let num = |e: &crate::framexml::Element, k: &str| e.attr(k).and_then(|v| v.parse::<f64>().ok());
+                let (mut w, mut h) = (0.0, 0.0);
+                for level in &levels {
+                    for size in level.children.iter().filter(|c| c.tag.eq_ignore_ascii_case("Size")) {
+                        if let Some(x) = num(size, "x") { w = x; }
+                        if let Some(y) = num(size, "y") { h = y; }
+                        for d in size.children.iter().filter(|c| c.tag.eq_ignore_ascii_case("AbsDimension")) {
+                            if let Some(x) = num(d, "x") { w = x; }
+                            if let Some(y) = num(d, "y") { h = y; }
+                        }
+                    }
+                }
+                let t = lua.create_table()?;
+                t.set("type", own.tag.as_str())?;
+                t.set("width", w)?;
+                t.set("height", h)?;
+                t.set("keyValues", lua.create_table()?)?;
+                if let Some(inh) = own.attr("inherits") {
+                    t.set("inherits", inh)?;
+                }
+                Ok(Some(t))
+            })?,
+        )?;
+        g.set("C_XMLUtil", xml)?;
+    }
+    // IsMounted(): the player rides a mount.
+    g.set(
+        "IsMounted",
+        lua.create_function(|_, ()| Ok(MOUNTED.load(std::sync::atomic::Ordering::Relaxed).then_some(true)))?,
     )?;
     // GetSpellBonusDamage(school): school 1 physical .. 7 arcane, off the app's player fields.
     g.set(
@@ -348,15 +414,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             Err(e) => eprintln!("classicapi: {name} failed to load: {e}"),
         }
     }
-    // The later clients' XML templates (ui/templates.xml).
-    match crate::framexml::parse(include_str!("templates.xml")) {
-        Ok(doc) => {
-            let report = crate::loader::load_into(lua, &doc, "", &|_| None);
-            for e in report.errors.iter().take(5) {
-                eprintln!("classicapi: templates.xml: {e:?}");
-            }
-        }
-        Err(e) => eprintln!("classicapi: templates.xml does not parse: {e:?}"),
-    }
+    // The later clients' XML templates come from ClassicAPI's own !!!ClassicAPI addon
+    // (embed/AddOns, registered by app/mod.rs), which loads before the player's addons.
     Ok(())
 }

@@ -38,11 +38,12 @@ tick = function()
         if t.cancelled then
             table.remove(pending, i)
         elseif now >= t.fireAt then
-            local ok, err = pcall(t.callback, t.handle)
-            if not ok then
+            -- the error handler runs where the callback failed, so it sees the callback's stack
+            local cb, h = t.callback, t.handle
+            xpcall(function() cb(h) end, function(err)
                 local handler = geterrorhandler and geterrorhandler()
                 if handler then handler(err) end
-            end
+            end)
             if t.left then t.left = t.left - 1 end
             if t.cancelled or (t.left and t.left <= 0) or not t.handle then
                 table.remove(pending, i)

@@ -22,13 +22,18 @@ end
 -- unpack(t, i, j): 5.1's range form; 5.0's takes the table alone.
 do
     local stock = unpack
-    local function range(t, i, j)
-        if i > j then return end
-        return t[i], range(t, i + 1, j)
-    end
     function unpack(t, i, j)
         if i == nil and j == nil then return stock(t) end
-        return range(t, i or 1, j or table.getn(t))
+        i, j = i or 1, j or table.getn(t)
+        if i > j then return end
+        -- a copy of the range, unpacked whole: no recursion, so long ranges fit the stack
+        local part, n = {}, 0
+        for k = i, j do
+            n = n + 1
+            part[n] = t[k]
+        end
+        table.setn(part, n)
+        return stock(part)
     end
 end
 

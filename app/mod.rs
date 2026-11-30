@@ -13,6 +13,11 @@ mod loot;
 pub(crate) fn build(app: &mut App) {
     app.add_systems(Update, (seat_spell_table, seat_creature_tables, publish_spell_bonus));
     combatlog::build(app);
+    // ClassicAPI's own embedded addon (!!!ClassicAPI: its Util, FrameXML, Menu and Settings Lua).
+    let embed = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/classicapi/embed/AddOns"));
+    if let Ok(mut roots) = crate::ui_script::addons::OCTO_ADDON_ROOTS.lock() {
+        roots.push(embed);
+    }
     casts::build(app);
     loot::build(app);
 }
@@ -96,4 +101,5 @@ fn publish_spell_bonus(
         *b = f.player_mod_damage_done_pos(s).unwrap_or(0) + f.player_mod_damage_done_neg(s).unwrap_or(0);
     }
     benilla_ui::script::octo_mods::classicapi::set_spell_bonus(bonus);
+    benilla_ui::script::octo_mods::classicapi::set_mounted(f.unit_mount_display_id() != 0);
 }

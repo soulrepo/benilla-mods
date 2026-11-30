@@ -1,0 +1,325 @@
+From 8cee3522008456ba6a5d1463884689700b58fac0 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 21:04:37 +0100
+Subject: [PATCH] octo/classicapi: intrinsic frame types and multi-template
+ inherits, in XML and CreateFrame
+
+ClassicAPI's own Lua defines EventFrame, DropdownButton and the rest as intrinsic types
+(<Frame name="EventFrame" intrinsic="true">): the tag builds as the definition's kind with the
+definition as its first template, its handlers run before (or, intrinsicOrder="postcall", after)
+the instance's own, and a template written in an intrinsic tag brings the definition along.
+inherits="A, B" applies each named template's chain in turn.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/framexml.rs       | 48 ++++++++++++++++-
+ crates/benilla-ui/src/loader/mod.rs     | 72 ++++++++++++++++++++++---
+ crates/benilla-ui/src/loader/scripts.rs | 18 ++++++-
+ crates/benilla-ui/src/script/object.rs  | 38 ++++++++++---
+ 4 files changed, 161 insertions(+), 15 deletions(-)
+
+diff --git a/crates/benilla-ui/src/framexml.rs b/crates/benilla-ui/src/framexml.rs
+index 518ac6d90..72c132304 100644
+--- a/crates/benilla-ui/src/framexml.rs
++++ b/crates/benilla-ui/src/framexml.rs
+@@ -27,6 +27,24 @@ impl Element {
+         e
+     }
+ 
++    /// benilla-octo (ClassicAPI): an empty element that only inherits `name`, for a template lookup.
++    pub fn default_with_inherits(name: &str) -> Element {
++        Element {
++            tag: String::new(),
++            attrs: vec![("inherits".to_string(), name.to_string())],
++            children: Vec::new(),
++            body: String::new(),
++        }
++    }
++
++    /// benilla-octo (ClassicAPI): the same element with attribute `name` set to `value`.
++    pub fn with_attr(&self, name: &str, value: &str) -> Element {
++        let mut e = self.clone();
++        e.attrs.retain(|(k, _)| !k.eq_ignore_ascii_case(name));
++        e.attrs.push((name.to_string(), value.to_string()));
++        e
++    }
++
+     /// Case-insensitive attribute lookup.
+     pub fn attr(&self, name: &str) -> Option<&str> {
+         self.attrs
+@@ -207,9 +225,36 @@ impl Templates {
+         &self,
+         element: &Element,
+         is_font: impl Fn(&str) -> bool,
++    ) -> Vec<std::rc::Rc<Element>> {
++        self.inherited_levels_dyn(element, &is_font)
++    }
++
++    fn inherited_levels_dyn(
++        &self,
++        element: &Element,
++        is_font: &dyn Fn(&str) -> bool,
+     ) -> Vec<std::rc::Rc<Element>> {
+         let mut out: Vec<std::rc::Rc<Element>> = Vec::new();
+         let mut active: Vec<String> = Vec::new();
++        // benilla-octo (ClassicAPI): `inherits="A, B"` applies each named template's chain in
++        // turn, the first one lowest.
++        if let Some(list) = element.attr("inherits").filter(|v| v.contains(',')) {
++            let mut all: Vec<std::rc::Rc<Element>> = Vec::new();
++            for part in list.split(',').map(str::trim).filter(|p| !p.is_empty()) {
++                let probe = Element {
++                    tag: element.tag.clone(),
++                    attrs: vec![("inherits".to_string(), part.to_string())],
++                    children: Vec::new(),
++                    body: String::new(),
++                };
++                for level in self.inherited_levels_dyn(&probe, is_font) {
++                    if !all.iter().any(|l| std::rc::Rc::ptr_eq(l, &level)) {
++                        all.push(level);
++                    }
++                }
++            }
++            return all;
++        }
+         let mut name = element.attr("inherits").map(str::to_string);
+         while let Some(n) = name.filter(|n| !n.is_empty()) {
+             if is_font(&n) {
+@@ -323,7 +368,8 @@ pub fn parse(text: &str) -> Result<ParsedDocument, Error> {
+             items.push(TopLevel::Font(element_from_node(child)));
+         } else {
+             let el = element_from_node(child);
+-            if el.attr_is_true("virtual") {
++            // benilla-octo (ClassicAPI): an intrinsic type's definition is a template too.
++            if el.attr_is_true("virtual") || el.attr_is_true("intrinsic") {
+                 // An unnamed one is kept: the loader reports it where the reference does.
+                 items.push(TopLevel::Template(el));
+             } else {
+diff --git a/crates/benilla-ui/src/loader/mod.rs b/crates/benilla-ui/src/loader/mod.rs
+index 33647c5e3..743357e6d 100644
+--- a/crates/benilla-ui/src/loader/mod.rs
++++ b/crates/benilla-ui/src/loader/mod.rs
+@@ -108,6 +108,8 @@ pub fn load_into_under(
+         report: LoadReport::default(),
+         warned: HashSet::new(),
+         octo_deferred: Vec::new(),
++        octo_intrinsic_level: false,
++        octo_intrinsic_scripts: Vec::new(),
+     };
+     loader.report.warnings.extend(doc.warnings.iter().cloned());
+     loader.load_doc(doc);
+@@ -136,6 +138,8 @@ pub fn apply_template(lua: &mlua::Lua, wrapper: &Table, kind: &str, template: &s
+         report: LoadReport::default(),
+         warned: HashSet::new(),
+         octo_deferred: Vec::new(),
++        octo_intrinsic_level: false,
++        octo_intrinsic_scripts: Vec::new(),
+     };
+ 
+     let (own_name, parent_name) = loader.frame_names(wrapper);
+@@ -269,6 +273,11 @@ struct Loader<'a> {
+     /// FontString in `<Layers>` anchored to `$parent.Arrow`, a child frame): retried once the
+     /// enclosing frame's children are.
+     pub(super) octo_deferred: Vec<(String, XmlAnchor)>,
++    /// benilla-octo (ClassicAPI): the level being loaded is an intrinsic type's definition.
++    pub(super) octo_intrinsic_level: bool,
++    /// benilla-octo (ClassicAPI): handlers an intrinsic definition set, by frame and script, and
++    /// whether each runs after (`intrinsicOrder="postcall"`) the instance's own.
++    pub(super) octo_intrinsic_scripts: Vec<(usize, String, bool)>,
+ }
+ 
+ /// The nodes an element's `LoadXML` reads, in the order it reads them: the reference merges no
+@@ -562,7 +571,29 @@ impl Loader<'_> {
+         let (inherited, stop) = {
+             let model = self.model();
+             let templates = model.framexml_templates.borrow();
+-            let inherited = templates.inherited_levels(raw);
++            let mut inherited = templates.inherited_levels(raw);
++            // benilla-octo (ClassicAPI): a template written as an intrinsic type
++            // (`<DropdownButton name="X" virtual="true">`) brings that type's definition along,
++            // below everything else, however the frame was made.
++            let mut intrinsic: Vec<std::rc::Rc<Element>> = Vec::new();
++            for tag in inherited.iter().map(|l| l.tag.clone()).chain(std::iter::once(raw.tag.clone())) {
++                let probe = Element::default_with_inherits(&tag);
++                if let Some(def) = templates
++                    .inherited_levels(&probe)
++                    .into_iter()
++                    .last()
++                    .filter(|d| d.attr_is_true("intrinsic"))
++                {
++                    let present = inherited.iter().chain(intrinsic.iter()).any(|l| std::rc::Rc::ptr_eq(l, &def));
++                    if !present {
++                        intrinsic.push(def);
++                    }
++                }
++            }
++            if !intrinsic.is_empty() {
++                intrinsic.extend(inherited);
++                inherited = intrinsic;
++            }
+             let first = inherited.first().map_or(raw, |t| &**t);
+             let stop = first
+                 .attr("inherits")
+@@ -762,12 +793,25 @@ impl Loader<'_> {
+         let el = raw;
+         // benilla-octo (ClassicAPI): a later client's frame type is built as its 1.12 kind.
+         let aliased;
+-        let el = match octo_xml::frame_type_alias(&el.tag) {
+-            Some(kind) => {
+-                aliased = el.with_tag(kind);
++        // benilla-octo (ClassicAPI): an intrinsic type (`<Frame name="EventFrame"
++        // intrinsic="true">`) is its own tag, built as the definition's kind with the definition
++        // as its first template; with no definition loaded, a later client's type is its kind.
++        let el = match self.intrinsic_of(&el.tag) {
++            Some((kind, name)) => {
++                let inherits = match el.attr("inherits").filter(|v| !v.is_empty()) {
++                    Some(own) => format!("{name}, {own}"),
++                    None => name,
++                };
++                aliased = el.with_tag(&kind).with_attr("inherits", &inherits);
+                 &aliased
+             }
+-            None => el,
++            None => match octo_xml::frame_type_alias(&el.tag) {
++                Some(kind) => {
++                    aliased = el.with_tag(kind);
++                    &aliased
++                }
++                None => el,
++            },
+         };
+         // Only creation lives here: everything after `CreateFrame` is `decorate`, which
+         // `apply_template` enters for a frame that already exists.
+@@ -886,7 +930,7 @@ impl Loader<'_> {
+         let self_name = resolved_name.as_deref().unwrap_or(parent_name).to_string();
+ 
+         // The levels the load reads, its first line a missing template's (`0x769861`).
+-        let levels = self.levels(raw);
++        let levels = self.levels(el);
+         self.decorate(
+             &levels,
+             &el.tag,
+@@ -897,7 +941,9 @@ impl Loader<'_> {
+         );
+         // benilla-octo (ClassicAPI): a DropdownButton is a Button with the dropdown half, once its
+         // own XML has loaded (the classicapi mod's `ClassicAPI_InitDropdownButton`).
+-        if raw.tag.eq_ignore_ascii_case("DropdownButton") {
++        if raw.tag.eq_ignore_ascii_case("DropdownButton") && el.tag.eq_ignore_ascii_case(&raw.tag) == false
++            && el.attr("inherits") == raw.attr("inherits")
++        {
+             if let Ok(init) = self.lua().globals().get::<Function>("ClassicAPI_InitDropdownButton") {
+                 if let Err(e) = init.call::<()>(wrapper.clone()) {
+                     self.report.fault(format!("{dbg_name}: DropdownButton: {e}"));
+@@ -996,6 +1042,7 @@ impl Loader<'_> {
+         dbg: &str,
+         onload: &mut Option<Function>,
+     ) {
++        self.octo_intrinsic_level = level.attr_is_true("intrinsic");
+         self.apply_geometry(level, wrapper, false, parent_name, dbg);
+         self.apply_level_flags(level, wrapper, dbg);
+         for child in &level.children {
+@@ -1041,6 +1088,17 @@ impl Loader<'_> {
+         }
+     }
+ 
++    /// benilla-octo (ClassicAPI): an intrinsic type's base tag and definition name, when a loaded
++    /// template of that name is an intrinsic definition.
++    fn intrinsic_of(&self, tag: &str) -> Option<(String, String)> {
++        let model = self.model();
++        let templates = model.framexml_templates.borrow();
++        let probe = crate::framexml::Element::default_with_inherits(tag);
++        let def = templates.inherited_levels(&probe).into_iter().last()?;
++        def.attr_is_true("intrinsic")
++            .then(|| (def.tag.clone(), def.attr("name").unwrap_or(tag).to_string()))
++    }
++
+     pub(super) fn apply_anchor(&mut self, d: XmlAnchor) {
+         let rel: Value = match (&d.rel_obj, d.args.1.as_deref()) {
+             (Some(obj), _) => Value::Table(obj.clone()),
+diff --git a/crates/benilla-ui/src/loader/scripts.rs b/crates/benilla-ui/src/loader/scripts.rs
+index 2c20ce06e..32416547d 100644
+--- a/crates/benilla-ui/src/loader/scripts.rs
++++ b/crates/benilla-ui/src/loader/scripts.rs
+@@ -40,7 +40,23 @@ impl Loader<'_> {
+             } else {
+                 self.compile_handler(handler, &name, &owner, dbg)
+             };
+-            let func = match handler.attr("inherit") {
++            // benilla-octo (ClassicAPI): an intrinsic definition's handler runs beside the
++            // instance's, before it, or after it with `intrinsicOrder="postcall"`.
++            let key = (wrapper.to_pointer() as usize, name.to_ascii_lowercase());
++            let intrinsic = if self.octo_intrinsic_level {
++                let post = handler
++                    .attr("intrinsicOrder")
++                    .is_some_and(|o| o.eq_ignore_ascii_case("postcall"));
++                self.octo_intrinsic_scripts.retain(|(p, n, _)| (*p, n.clone()) != key);
++                self.octo_intrinsic_scripts.push((key.0, key.1.clone(), post));
++                None
++            } else {
++                self.octo_intrinsic_scripts
++                    .iter()
++                    .find(|(p, n, _)| (*p, n.clone()) == key)
++                    .map(|(_, _, post)| if *post { "prepend" } else { "append" })
++            };
++            let func = match handler.attr("inherit").or(intrinsic) {
+                 Some(how) => {
+                     let old = wrapper
+                         .call_method::<Option<Function>>("GetScript", name.clone())
+diff --git a/crates/benilla-ui/src/script/object.rs b/crates/benilla-ui/src/script/object.rs
+index e458e0c85..7a31b6bb4 100644
+--- a/crates/benilla-ui/src/script/object.rs
++++ b/crates/benilla-ui/src/script/object.rs
+@@ -882,6 +882,28 @@ pub(super) fn create_frame(
+     // raises as a missing template, where `CreateTexture` ignores one.
+     let name: Option<String> = name.as_ref().and_then(|v| optional_string(lua, v));
+     let template: Option<String> = inherits.as_ref().and_then(|v| optional_string(lua, v));
++    // benilla-octo (ClassicAPI): an intrinsic type (`CreateFrame("EventFrame")`) is its
++    // definition's kind with the definition as its first template.
++    let (kind, template) = {
++        let model = lua.app_data_ref::<Model>().expect("model app_data");
++        let templates = model.framexml_templates.borrow();
++        let def = templates
++            .inherited_levels(&crate::framexml::Element::default_with_inherits(&kind))
++            .into_iter()
++            .last()
++            .filter(|d| d.attr_is_true("intrinsic"));
++        match def {
++            Some(d) => {
++                let own = d.attr("name").unwrap_or(&kind).to_string();
++                let t = match template {
++                    Some(t) if !t.is_empty() => format!("{own}, {t}"),
++                    _ => own,
++                };
++                (d.tag.clone(), Some(t))
++            }
++            None => (kind, template),
++        }
++    };
+ 
+     // A table parent is the object in its `[0]` (`0x706162`): none raises `Couldn't find 'this'
+     // in parent object` (`0x87303c`), and an object that is no frame (a region, a Font object)
+@@ -932,12 +954,16 @@ pub(super) fn create_frame(
+     // looked up (`lua_type` 4, `0x7061cb`), the empty one included, which no template names.
+     if let Some(t) = template.as_deref() {
+         // One name, verbatim, case-folded, as the XML load resolves it (`0x6ee6f0`).
+-        let known = lua
+-            .app_data_ref::<Model>()
+-            .expect("model app_data")
+-            .framexml_templates
+-            .borrow()
+-            .contains(t);
++        // benilla-octo (ClassicAPI): `"A, B"` names each template.
++        let model = lua.app_data_ref::<Model>().expect("model app_data");
++        let templates = model.framexml_templates.borrow();
++        let known = t
++            .split(',')
++            .map(str::trim)
++            .filter(|p| !p.is_empty())
++            .all(|p| templates.contains(p));
++        drop(templates);
++        drop(model);
+         if !known {
+             return Err(mlua::Error::runtime(format!(
+                 "CreateFrame(): Couldn't find inherited node \"{t}\""
+-- 
+2.56.1
+

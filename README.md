@@ -30,3 +30,13 @@ OctoWoW's pfUI (brues-code's fork) is built on ClassicAPI. Its plain `pfUI.toc` 
 DLL's TOC redirect (core patch). That puts most of ClassicAPI's Lua layer on pfUI's load path.
 This mod ports it from grom's `classic_api/lua/*.lua` (MIT OR Apache-2.0) and fixes pfUI's load
 errors one by one with `octo/octo survey --probe pfUI`.
+
+## ClassicAPI's own Lua (embed/AddOns/!!!ClassicAPI)
+
+ClassicAPI (GPLv3, https://github.com/brues-code/ClassicAPI) ships its Util, FrameXML, Menu,
+Settings and AddOn list code as an embedded addon. A copy is in `embed/AddOns/!!!ClassicAPI`,
+loaded before the player's addons (core patch: mods may ship addons). The C functions it calls
+are answered by this mod's Rust and Lua (`ui/lua/capi_*.lua` are generated from ClassicAPI's C++
+data). Local edits to the copy, to redo when updating it:
+- `!!!ClassicAPI.toc`: DressUpFrame.xml/.lua commented out (no ModelScene frames here).
+- `Menu/Compositor.lua`: the original metatable's `__index` may be a table here.

@@ -121,3 +121,5 @@ UnitCastingInfo = UnitCastingInfo or C_Spell.UnitCastingInfo
 UnitChannelInfo = UnitChannelInfo or C_Spell.UnitChannelInfo
 CastingInfo = CastingInfo or function() return info("player", false) end
 ChannelInfo = ChannelInfo or function() return info("player", true) end
+C_Spell.CastingInfo = C_Spell.CastingInfo or CastingInfo
+C_Spell.ChannelInfo = C_Spell.ChannelInfo or ChannelInfo
