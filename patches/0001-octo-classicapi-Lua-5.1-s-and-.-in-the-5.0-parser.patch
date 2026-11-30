@@ -1,0 +1,90 @@
+From db823bee985ab233689ae970b3ed61f5cce5d9f4 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 10:26:32 +0100
+Subject: [PATCH] octo/classicapi: Lua 5.1's # and ... in the 5.0 parser
+
+ClassicAPI backports 5.1 syntax to the 1.12 client, and addons written for it use
+the length operator and the vararg expression. #e compiles to a call of the
+global __benilla_len(e); ... is unpack(arg) inside a vararg function and
+__benilla_dots() in a chunk. The classicapi mod defines both globals.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-lua/src/parse.rs | 47 ++++++++++++++++++++++++++++++++-
+ 1 file changed, 46 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-lua/src/parse.rs b/crates/benilla-lua/src/parse.rs
+index 1e9f611e..7be00bf1 100644
+--- a/crates/benilla-lua/src/parse.rs
++++ b/crates/benilla-lua/src/parse.rs
+@@ -1288,6 +1288,35 @@ impl<'a> Parser<'a> {
+                 let line = self.lx.line;
+                 return self.body(false, line, hint);
+             }
++            // benilla-octo (ClassicAPI): 5.1's vararg expression. In a vararg function it is
++            // `unpack(arg)`, the 5.0 table the parameters' `...` makes; in a chunk, which has no
++            // `arg`, it is `__benilla_dots()`, what the mod hands an addon's file.
++            Tok::Dots => {
++                self.next()?;
++                let top = self.fs.len() - 1;
++                let arg = if self.fsr().vararg {
++                    self.singlevaraux(top, b"arg", true)?
++                } else {
++                    None
++                };
++                let callee: &[u8] = if arg.is_some() { b"unpack" } else { b"__benilla_dots" };
++                let mut f = Exp::new(Kind::Global(self.string_k(callee)?));
++                self.exp2nextreg(&mut f)?;
++                let Kind::NonReloc(base) = f.k else {
++                    unreachable!("the function is in a register")
++                };
++                let nargs = match arg {
++                    Some(k) => {
++                        let mut a = Exp::new(k);
++                        self.exp2nextreg(&mut a)?;
++                        1
++                    }
++                    None => 0,
++                };
++                let call = self.code(Op::Call(base, nargs + 1, 2), 1)?;
++                self.fs().freereg = base + 1;
++                return Ok(Exp::new(Kind::Call(call)));
++            }
+             _ => return self.primaryexp(),
+         };
+         self.next()?;
+@@ -1298,7 +1327,22 @@ impl<'a> Parser<'a> {
+     /// answers the first untreated operator.
+     fn subexpr(&mut self, limit: u8) -> R<(Exp, Option<BinOpr>)> {
+         self.enterlevel()?;
+-        let mut v = match getunopr(self.tok()) {
++        // benilla-octo (ClassicAPI): 5.1's length operator, `#e`, as a call of the global
++        // `__benilla_len(e)` the mod defines.
++        let mut v = if self.tok() == Tok::Char(b'#') {
++            self.next()?;
++            let mut f = Exp::new(Kind::Global(self.string_k(b"__benilla_len")?));
++            self.exp2nextreg(&mut f)?;
++            let Kind::NonReloc(base) = f.k else {
++                unreachable!("the function is in a register")
++            };
++            let (mut operand, _) = self.subexpr(UNARY_PRIORITY)?;
++            self.exp2nextreg(&mut operand)?;
++            let call = self.code(Op::Call(base, 2, 2), 1)?;
++            self.fs().freereg = base + 1;
++            Exp::new(Kind::Call(call))
++        } else {
++            match getunopr(self.tok()) {
+             Some(uop) => {
+                 self.next()?;
+                 let (mut v, _) = self.subexpr(UNARY_PRIORITY)?;
+@@ -1306,6 +1350,7 @@ impl<'a> Parser<'a> {
+                 v
+             }
+             None => self.simpleexp()?,
++            }
+         };
+         let mut op = getbinopr(self.tok());
+         while let Some(o) = op {
+-- 
+2.56.1
+

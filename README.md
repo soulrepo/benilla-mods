@@ -8,5 +8,5 @@ addons call (`octo/octo survey` ranks them), not by porting the whole DLL.
 |---|---|
 | `C_Timer.After`, `NewTimer`, `NewTicker` | done (Lua) |
 | `UnitGUID` | done |
-| Lua 5.1 syntax (`#`, `...`) | todo: needs a benilla-lua patch |
+| Lua 5.1 syntax (`#`, `...`) | done (parser patch 0001; `...` in a file is the addon name and a private table) |
 | `C_Item`, `C_UnitAuras`, `C_Spell`, `C_NamePlate`, `C_LossOfControl` | todo |
