@@ -224,6 +224,8 @@ do
         if methods.SetTexture then
             methods.SetColorTexture = methods.SetColorTexture
                 or function(self, r, g, b, a) self:SetTexture(r, g, b, a or 1) end
+            methods.SetColorFill = methods.SetColorFill
+                or function(self, r, g, b, a) self:SetTexture(r, g, b, a or 1) end
             methods.SetAtlas = methods.SetAtlas or noop
             methods.GetAtlas = methods.GetAtlas or noop
         end

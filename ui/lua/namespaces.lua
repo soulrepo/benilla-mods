@@ -361,3 +361,22 @@ do
     end
 end
 
+
+-- C_Item.GetItemInfoInstant(item) -> itemID, itemType, itemSubType, itemEquipLoc, icon, classID,
+-- subClassID. The strings and icon come from GetItemInfo, so an uncached item answers its id and
+-- what the template cache has.
+local function item_id(item)
+    if type(item) == "number" then return item end
+    if type(item) == "string" then
+        local _, _, id = string.find(item, "item:(%d+)")
+        return tonumber(id) or tonumber(item)
+    end
+end
+C_Item.GetItemInfoInstant = C_Item.GetItemInfoInstant or function(item)
+    local id = item_id(item)
+    if not id then return end
+    local _, _, _, _, itemType, subType, _, equipLoc, icon = GetItemInfo(id)
+    local class, sub = __classicapi_item_class(id)
+    return id, itemType, subType, equipLoc, icon, class, sub
+end
+GetItemInfoInstant = GetItemInfoInstant or C_Item.GetItemInfoInstant

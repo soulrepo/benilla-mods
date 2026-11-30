@@ -156,3 +156,93 @@ UnitPowerMax = UnitPowerMax or function(unit, kind)
     if kind == nil or kind == UnitPowerType(unit) then return UnitManaMax(unit) or 0 end
     return 0
 end
+
+-- The raid icon bits of a combat log entry's raid flags (star to skull) and their mask.
+for i = 1, 8 do setglobal("COMBATLOG_OBJECT_RAIDTARGET" .. i, 2 ^ (i - 1)) end
+COMBATLOG_OBJECT_RAIDTARGET_MASK = COMBATLOG_OBJECT_RAIDTARGET_MASK or 0xFF
+
+-- IsPlayerGuid(guid | unit): the guid (or token) names the player.
+IsPlayerGuid = IsPlayerGuid or function(g)
+    if not g then return false end
+    return UnitIsUnit(g, "player") and true or false
+end
+
+-- C_PlayerCache: class, race and sex of players by name, gathered from the units, the group,
+-- the guild roster, friends and /who as they are seen.
+C_PlayerCache = C_PlayerCache or {}
+do
+    local cache = {}
+    -- localized class name -> class file, read when needed: the tables fill once data loads
+    local function class_of(loc)
+        for _, t in ipairs({ LOCALIZED_CLASS_NAMES_MALE or {}, LOCALIZED_CLASS_NAMES_FEMALE or {} }) do
+            for token, name in pairs(t) do if name == loc then return token end end
+        end
+    end
+    local function put(name, locClass, class, locRace, race, sex)
+        if not name or name == "" or name == UNKNOWN then return end
+        local e = cache[name] or {}
+        e[1] = locClass or e[1]
+        e[2] = class or e[2] or (locClass and class_of(locClass))
+        e[3] = locRace or e[3]
+        e[4] = race or e[4]
+        e[5] = sex or e[5]
+        cache[name] = e
+    end
+    local function unit(u)
+        if not (UnitExists(u) and UnitIsPlayer(u)) then return end
+        local lc, c = UnitClass(u)
+        local lr, r = UnitRace(u)
+        put(UnitName(u), lc, c, lr, r, UnitSex(u))
+    end
+    local f = CreateFrame("Frame")
+    for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT",
+        "PARTY_MEMBERS_CHANGED", "RAID_ROSTER_UPDATE", "GUILD_ROSTER_UPDATE", "WHO_LIST_UPDATE",
+        "FRIENDLIST_UPDATE" }) do
+        f:RegisterEvent(e)
+    end
+    f:SetScript("OnEvent", function()
+        if event == "PLAYER_TARGET_CHANGED" then unit("target")
+        elseif event == "UPDATE_MOUSEOVER_UNIT" then unit("mouseover")
+        elseif event == "PARTY_MEMBERS_CHANGED" then
+            for i = 1, 4 do unit("party" .. i) end
+        elseif event == "RAID_ROSTER_UPDATE" then
+            for i = 1, 40 do unit("raid" .. i) end
+        elseif event == "GUILD_ROSTER_UPDATE" then
+            for i = 1, GetNumGuildMembers(true) or 0 do
+                local name, _, _, _, locClass = GetGuildRosterInfo(i)
+                put(name, locClass)
+            end
+        elseif event == "WHO_LIST_UPDATE" then
+            for i = 1, GetNumWhoResults() or 0 do
+                local name, _, _, locRace, locClass = GetWhoInfo(i)
+                put(name, locClass, nil, locRace)
+            end
+        elseif event == "FRIENDLIST_UPDATE" then
+            for i = 1, GetNumFriends() or 0 do
+                local name, _, locClass = GetFriendInfo(i)
+                put(name, locClass)
+            end
+        else
+            unit("player")
+        end
+    end)
+    -- GetPlayerInfoByName(name) -> localizedClass, englishClass, localizedRace, englishRace, sex
+    function C_PlayerCache.GetPlayerInfoByName(name)
+        if not name then return end
+        local e = cache[name]
+        if not e then
+            local _, _, short = string.find(name, "^([^%-]+)%-")
+            e = short and cache[short]
+        end
+        if not e then return end
+        return e[1], e[2], e[3], e[4], e[5]
+    end
+    function C_PlayerCache.GetPlayerInfoByGUID(guid)
+        if not (guid and UnitExists(guid)) then return end
+        unit(guid)
+        local name = UnitName(guid)
+        local e = cache[name]
+        if not e then return end
+        return e[1], e[2], e[3], e[4], e[5], name, ""
+    end
+end

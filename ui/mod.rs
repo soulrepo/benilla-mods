@@ -106,6 +106,30 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     creature::install(lua)?;
     auras::install(lua)?;
     message_frame::install(lua)?;
+    // __classicapi_item_class(itemID) -> classID, subClassID, off the item template cache; asks
+    // for an uncached one, as GetItemInfo does.
+    g.set(
+        "__classicapi_item_class",
+        lua.create_function(|lua, id: Value| {
+            let id = match id {
+                Value::Integer(i) => u32::try_from(i).ok(),
+                Value::Number(n) if n >= 0.0 => Some(n as u32),
+                _ => None,
+            };
+            let Some(id) = id.filter(|i| *i != 0) else { return Ok(MultiValue::new()) };
+            let mut model = lua.app_data_mut::<Model>().expect("model app_data");
+            match model.item_templates.get(&id).map(|t| (t.class, t.subclass)) {
+                Some((c, s)) => Ok(MultiValue::from_vec(vec![
+                    Value::Integer(i64::from(c)),
+                    Value::Integer(i64::from(s)),
+                ])),
+                None => {
+                    model.item_stat_reads.insert(id);
+                    Ok(MultiValue::new())
+                }
+            }
+        })?,
+    )?;
     // GetInventoryItemDurability(slot) -> current, maximum; nothing for an item without.
     g.set(
         "GetInventoryItemDurability",
