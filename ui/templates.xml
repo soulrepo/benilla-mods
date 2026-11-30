@@ -1,0 +1,15 @@
+<Ui>
+    <!-- Later clients' templates the installed addons create frames from (ClassicAPI ships
+         them). Behaviour lives in the matching mixins in lua/templates.lua. -->
+    <Button name="PanelResizeButtonTemplate" virtual="true">
+        <Size><AbsDimension x="16" y="16"/></Size>
+        <NormalTexture file="Interface\ChatFrame\UI-ChatIM-SizeGrabber-Up"/>
+        <HighlightTexture file="Interface\ChatFrame\UI-ChatIM-SizeGrabber-Highlight"/>
+        <PushedTexture file="Interface\ChatFrame\UI-ChatIM-SizeGrabber-Down"/>
+        <Scripts>
+            <OnLoad>Mixin(this, PanelResizeButtonMixin)</OnLoad>
+            <OnMouseDown>this:OnMouseDown(arg1)</OnMouseDown>
+            <OnMouseUp>this:OnMouseUp(arg1)</OnMouseUp>
+        </Scripts>
+    </Button>
+</Ui>

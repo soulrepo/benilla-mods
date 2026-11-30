@@ -12,9 +12,12 @@ use crate::script::Model;
 /// The Lua half, run in this order once per in-game VM, after the stock surface.
 const CHUNKS: &[(&str, &str)] = &[
     ("lua51.lua", include_str!("lua/lua51.lua")),
+    ("strings.lua", include_str!("lua/strings.lua")),
+    ("namespaces.lua", include_str!("lua/namespaces.lua")),
     ("mixins.lua", include_str!("lua/mixins.lua")),
     ("callbacks.lua", include_str!("lua/callbacks.lua")),
     ("compat.lua", include_str!("lua/compat.lua")),
+    ("templates.lua", include_str!("lua/templates.lua")),
     ("ref_math.lua", include_str!("lua/ref_math.lua")),
     ("ref_pixel.lua", include_str!("lua/ref_pixel.lua")),
     ("ref_pools.lua", include_str!("lua/ref_pools.lua")),
@@ -33,6 +36,34 @@ const CHUNKS: &[(&str, &str)] = &[
     ("ref_print.lua", include_str!("lua/ref_print.lua")),
     ("ref_numbers.lua", include_str!("lua/ref_numbers.lua")),
     ("ref_duration.lua", include_str!("lua/ref_duration.lua")),
+    ("ref_data.lua", include_str!("lua/ref_data.lua")),
+    ("ref_group.lua", include_str!("lua/ref_group.lua")),
+    ("ref_item.lua", include_str!("lua/ref_item.lua")),
+    ("ref_container.lua", include_str!("lua/ref_container.lua")),
+    ("ref_itemutil.lua", include_str!("lua/ref_itemutil.lua")),
+    ("ref_stat_names.lua", include_str!("lua/ref_stat_names.lua")),
+    ("ref_interface_options.lua", include_str!("lua/ref_interface_options.lua")),
+    ("ref_cast_duration.lua", include_str!("lua/ref_cast_duration.lua")),
+    ("ref_class.lua", include_str!("lua/ref_class.lua")),
+    ("ref_state.lua", include_str!("lua/ref_state.lua")),
+    ("ref_player_info.lua", include_str!("lua/ref_player_info.lua")),
+    ("ref_unit_misc.lua", include_str!("lua/ref_unit_misc.lua")),
+    ("ref_action_bar.lua", include_str!("lua/ref_action_bar.lua")),
+    ("ref_input.lua", include_str!("lua/ref_input.lua")),
+    ("ref_social.lua", include_str!("lua/ref_social.lua")),
+    ("ref_quest.lua", include_str!("lua/ref_quest.lua")),
+    ("ref_autocomplete.lua", include_str!("lua/ref_autocomplete.lua")),
+    ("ref_player_util.lua", include_str!("lua/ref_player_util.lua")),
+    ("ref_animation.lua", include_str!("lua/ref_animation.lua")),
+    ("ref_widgets_region.lua", include_str!("lua/ref_widgets_region.lua")),
+    ("ref_widgets_flags.lua", include_str!("lua/ref_widgets_flags.lua")),
+    ("ref_widgets_kinds.lua", include_str!("lua/ref_widgets_kinds.lua")),
+    ("ref_widgets_intrinsic.lua", include_str!("lua/ref_widgets_intrinsic.lua")),
+    ("ref_widgets_cooldown.lua", include_str!("lua/ref_widgets_cooldown.lua")),
+    ("ref_widgets_templates.lua", include_str!("lua/ref_widgets_templates.lua")),
+    ("ref_icons.lua", include_str!("lua/ref_icons.lua")),
+    ("ref_macros.lua", include_str!("lua/ref_macros.lua")),
+
     ("timer.lua", include_str!("lua/timer.lua")),
     ("unit.lua", include_str!("lua/unit.lua")),
     ("attributes.lua", include_str!("lua/attributes.lua")),
@@ -100,6 +131,16 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         if let Err(e) = lua.load(*src).set_name(format!("@ClassicAPI\\{name}")).exec() {
             eprintln!("classicapi: {name} failed to load: {e}");
         }
+    }
+    // The later clients' XML templates (ui/templates.xml).
+    match crate::framexml::parse(include_str!("templates.xml")) {
+        Ok(doc) => {
+            let report = crate::loader::load_into(lua, &doc, "", &|_| None);
+            for e in report.errors.iter().take(5) {
+                eprintln!("classicapi: templates.xml: {e:?}");
+            }
+        }
+        Err(e) => eprintln!("classicapi: templates.xml does not parse: {e:?}"),
     }
     Ok(())
 }

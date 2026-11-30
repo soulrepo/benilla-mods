@@ -37,7 +37,66 @@ pub fn set_spells(rows: HashMap<u32, SpellRow>) {
     let _ = SPELLS.set(Table { rows, by_name });
 }
 
+fn row_of(lua: &Lua, spell: &Value) -> Option<(u32, &'static SpellRow)> {
+    let table = SPELLS.get()?;
+    let id = match spell {
+        Value::String(s) => {
+            let t = s.to_str().ok()?;
+            match t.parse::<u32>() {
+                Ok(id) => id,
+                Err(_) => *table.by_name.get(&t.to_lowercase())?,
+            }
+        }
+        _ => {
+            let n = crate::script::binding_abi::is_number(lua, spell.clone())?;
+            (n >= 0.0 && n.is_finite()).then_some(n as u32)?
+        }
+    };
+    table.rows.get(&id).map(|r| (id, r))
+}
+
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+    // C_Spell: the later clients' spell readers, by id or name, over Spell.dbc. Casting state and
+    // cooldowns of other units are not known to this half yet: those answer nil.
+    let c = lua.create_table()?;
+    c.set(
+        "GetSpellName",
+        lua.create_function(|lua, spell: Value| Ok(row_of(lua, &spell).map(|(_, r)| r.name.clone())))?,
+    )?;
+    c.set(
+        "GetSpellSubtext",
+        lua.create_function(|lua, spell: Value| Ok(row_of(lua, &spell).map(|(_, r)| r.rank.clone())))?,
+    )?;
+    c.set(
+        "GetSpellTexture",
+        lua.create_function(|lua, spell: Value| Ok(row_of(lua, &spell).and_then(|(_, r)| r.icon.clone())))?,
+    )?;
+    c.set(
+        "GetSpellInfo",
+        lua.create_function(|lua, spell: Value| {
+            let Some((id, r)) = row_of(lua, &spell) else { return Ok(None) };
+            let t = lua.create_table()?;
+            t.set("name", r.name.as_str())?;
+            t.set("spellID", id)?;
+            if let Some(icon) = &r.icon {
+                t.set("iconID", icon.as_str())?;
+                t.set("originalIconID", icon.as_str())?;
+            }
+            if let Some(ms) = r.cast_ms {
+                t.set("castTime", ms)?;
+            }
+            if let Some((min, max)) = r.range {
+                t.set("minRange", min)?;
+                t.set("maxRange", max)?;
+            }
+            Ok(Some(t))
+        })?,
+    )?;
+    for name in ["UnitCastingInfo", "UnitChannelInfo", "CastingInfo"] {
+        c.set(name, lua.create_function(|_, _: mlua::MultiValue| Ok(()))?)?;
+    }
+    lua.globals().set("C_Spell", c)?;
+
     lua.globals().set(
         "GetSpellInfo",
         lua.create_function(|lua, spell: Value| {
