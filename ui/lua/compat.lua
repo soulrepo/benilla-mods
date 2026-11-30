@@ -102,7 +102,8 @@ local function patch_scripts(methods)
         if stock ~= nil and h ~= nil then return h end
         return stock
     end
-    for name, script in pairs({ Enable = "OnEnable", Disable = "OnDisable" }) do
+    for method_name, script_name in pairs({ Enable = "OnEnable", Disable = "OnDisable" }) do
+        local name, script = method_name, script_name
         local stock = methods[name]
         if stock and methods.IsEnabled then
             local want = name == "Enable"
@@ -363,23 +364,28 @@ do
             local _, _, n = string.find(link, "%[(.-)%]")
             return n
         end
-        for setter, linker in pairs(LINKS) do
-            local orig = methods[setter]
+        for setter_name, linker_fn in pairs(LINKS) do
+            -- 5.0's loop variables are one pair for the whole loop: copy them for the closure
+            local linker = linker_fn
+            local orig = methods[setter_name]
             if type(orig) == "function" then
-                methods[setter] = function(self, a, b, c, d)
+                methods[setter_name] = function(self, a, b, c, d)
                     local ok2, link = pcall(linker, a, b, c, d)
+                    -- recorded after the setter, which clears the tooltip through ClearLines
+                    local r1, r2, r3 = orig(self, a, b, c, d)
                     self.__classicapi_item = ok2 and link or nil
                     self.__classicapi_unit = nil
-                    return orig(self, a, b, c, d)
+                    return r1, r2, r3
                 end
             end
         end
         local orig_unit = methods.SetUnit
         if type(orig_unit) == "function" then
             methods.SetUnit = function(self, unit, a, b)
+                local r1, r2, r3 = orig_unit(self, unit, a, b)
                 self.__classicapi_unit = unit
                 self.__classicapi_item = nil
-                return orig_unit(self, unit, a, b)
+                return r1, r2, r3
             end
         end
         local orig_clear = methods.ClearLines

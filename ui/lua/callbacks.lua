@@ -422,7 +422,8 @@ function EventUtil.ContinueAfterAllEvents(callback, ...)
         end
         waiting[frameEvent] = true
     end
-    for frameEvent in pairs(waiting) do
+    for name in pairs(waiting) do
+        local frameEvent = name -- 5.0 shares the loop variable across iterations
         EventRegistry:RegisterFrameEventAndCallback(frameEvent, function()
             EventRegistry:UnregisterFrameEventAndCallback(frameEvent, owner)
             if waiting[frameEvent] then
