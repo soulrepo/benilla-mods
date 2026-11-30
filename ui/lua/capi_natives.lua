@@ -455,3 +455,59 @@ do
     V.SpeakText = V.SpeakText or function() end
     V.StopSpeakingText = V.StopSpeakingText or function() end
 end
+
+-- FontString:IsTruncated(): the text is wider (or taller) than the string's box.
+do
+    local host = CreateFrame("Frame")
+    host:Hide()
+    local fm = getmetatable(host:CreateFontString()).__index
+    fm.IsTruncated = fm.IsTruncated or function(self)
+        local w = self:GetWidth() or 0
+        return w > 0 and (self:GetStringWidth() or 0) > w + 0.5
+    end
+end
+
+-- GameTooltip:GetOwner(): the frame SetOwner named.
+do
+    local tt = CreateFrame("GameTooltip")
+    tt:Hide()
+    local m = getmetatable(tt).__index
+    if not m.GetOwner then
+        local stock = m.SetOwner
+        m.SetOwner = function(self, owner, a, b, c)
+            self.__owner = owner
+            return stock(self, owner, a, b, c)
+        end
+        m.GetOwner = function(self) return self.__owner end
+    end
+end
+
+-- Chat names coloured by class, per chat type (pfUI colours names itself; this keeps the setting).
+do
+    local byClass = {}
+    SetChatColorNameByClass = SetChatColorNameByClass or function(chatType, on)
+        byClass[chatType] = on and true or false
+        if ChatTypeInfo and ChatTypeInfo[chatType] then ChatTypeInfo[chatType].colorNameByClass = on and true or false end
+    end
+    GetChatColorNameByClass = GetChatColorNameByClass or function(chatType) return byClass[chatType] or false end
+end
+
+-- Macro icons: C_Macro.GetMacroIcon(slot) and the icon lists the icon picker fills.
+do
+    local M = ns("C_Macro")
+    M.GetMacroIcon = M.GetMacroIcon or function(slot)
+        local _, texture = GetMacroInfo(slot)
+        return texture
+    end
+    local function fill(t)
+        for i = 1, (GetNumMacroIcons and GetNumMacroIcons() or 0) do
+            local tex = GetMacroIconInfo(i)
+            if tex then table.insert(t, tex) end
+        end
+        return t
+    end
+    GetLooseMacroIcons = GetLooseMacroIcons or fill
+    GetLooseMacroItemIcons = GetLooseMacroItemIcons or function(t) return t end
+    GetMacroIcons = GetMacroIcons or fill
+    GetMacroItemIcons = GetMacroItemIcons or function(t) return t end
+end
