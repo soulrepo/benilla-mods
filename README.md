@@ -17,7 +17,8 @@ is the reference.
 
 | Surface | State |
 |---|---|
-| `SUPERWOW_VERSION`, `SUPERWOW_STRING` | done |
+| `SUPERWOW_VERSION`, `SUPERWOW_STRING` (also on the login screens) | done |
+| `ImportFile`, `ExportFile` (in `benilla-config/Imports`, never the install) | done |
 | `GetQuestIDForLogIndex`, `GetQuestLinkForLogIndex`, `GetQuestLinkForID` | done (log only) |
 | GUID unit tokens (`0x...` in any unit function), `UnitExists` guid return | done (core patch 0001) |
 | Unit ids `mark1`–`mark8`, `owner` | todo |

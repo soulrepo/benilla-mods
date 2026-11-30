@@ -19,6 +19,63 @@ pub struct SpellRow {
     pub range: Option<(f32, f32)>,
 }
 
+/// Where `ImportFile`/`ExportFile` read and write: `<benilla-config>/Imports`, set by the app
+/// half at startup. SuperWoW uses the install's `Imports` folder; benilla never writes there.
+static IMPORTS_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+/// Seat the Imports folder (`app/mod.rs`).
+pub fn set_imports_dir(dir: std::path::PathBuf) {
+    let _ = IMPORTS_DIR.set(dir);
+}
+
+/// `<Imports>/<name>.txt` for a plain file name, `None` for one that tries to leave the folder.
+fn import_path(name: &str) -> Option<std::path::PathBuf> {
+    let ok = !name.is_empty()
+        && !name.contains(['/', '\\', ':'])
+        && !name.starts_with('.');
+    let dir = IMPORTS_DIR.get()?;
+    ok.then(|| dir.join(format!("{name}.txt")))
+}
+
+/// What the login screens and the game share: the detection globals and the file pair.
+fn install_common(lua: &Lua) -> mlua::Result<()> {
+    install_common(lua)?;
+    let g = lua.globals();
+
+    // ImportFile(name) -> the text of Imports/<name>.txt, nil when there is none.
+    g.set(
+        "ImportFile",
+        lua.create_function(|lua, name: Value| {
+            let name = crate::script::binding_abi::string_arg(lua, name, "Usage: ImportFile(filename)")?;
+            Ok(import_path(&name).and_then(|p| std::fs::read(p).ok()).map(|bytes| {
+                lua.create_string(&bytes)
+            }).transpose()?)
+        })?,
+    )?;
+    // ExportFile(name, text): write Imports/<name>.txt, replacing it.
+    g.set(
+        "ExportFile",
+        lua.create_function(|lua, (name, text): (Value, Value)| {
+            let name = crate::script::binding_abi::string_arg(lua, name, "Usage: ExportFile(filename, text)")?;
+            let text = crate::script::binding_abi::string_arg(lua, text, "Usage: ExportFile(filename, text)")?;
+            if let Some(path) = import_path(&name) {
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = std::fs::write(path, text.as_bytes());
+            }
+            Ok(())
+        })?,
+    )?;
+    Ok(())
+}
+
+/// The login, realm and character screens: SuperWoW's detection and its file pair, which the
+/// realm's own AutoLogin account manager checks for.
+pub(crate) fn install_glue(lua: &Lua) -> mlua::Result<()> {
+    install_common(lua)
+}
+
 /// Every spell the client data holds, set once by this mod's app half when the DBCs load.
 static SPELLS: OnceLock<HashMap<u32, SpellRow>> = OnceLock::new();
 

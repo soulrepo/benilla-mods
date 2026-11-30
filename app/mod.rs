@@ -4,9 +4,12 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
-use benilla_ui::script::octo_mods::superwow::{set_spells, SpellRow};
+use benilla_ui::script::octo_mods::superwow::{set_imports_dir, set_spells, SpellRow};
 
 pub(crate) fn build(app: &mut App) {
+    if let Some(home) = crate::local_state::home() {
+        set_imports_dir(home.join("Imports"));
+    }
     app.add_systems(Update, seat_spell_table);
 }
 
