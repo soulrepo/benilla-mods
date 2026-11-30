@@ -24,6 +24,10 @@ pub struct UnitGeo {
     pub in_sight: Option<bool>,
     /// Radians between the camera's forward and the direction to the unit.
     pub view_angle: f32,
+    /// What the unit targets (0 none), whether it is fighting, whether it moved this frame.
+    pub target: u64,
+    pub in_combat: bool,
+    pub moving: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -98,14 +102,25 @@ fn metered(a: &UnitGeo, b: &UnitGeo, meter: &str) -> f64 {
     }
 }
 
-/// The flat angle between `subject`'s facing and the direction to `other`: 0 dead ahead.
-fn rear_angle(subject: &UnitGeo, other: &UnitGeo) -> f32 {
+/// The flat angle between `subject`'s forward and the direction to `other`: 0 dead ahead. As the
+/// mod does, a creature fighting in place faces its target, whatever its facing field says (the
+/// server does not update it mid-fight).
+fn rear_angle(subject: &UnitGeo, other: &UnitGeo, board: &Board) -> f32 {
     let (dx, dy) = (other.pos[0] - subject.pos[0], other.pos[1] - subject.pos[1]);
     if dx == 0.0 && dy == 0.0 {
         return 0.0;
     }
+    let mut forward = subject.facing;
+    if !subject.is_player && subject.in_combat && !subject.moving && subject.target != 0 {
+        if let Some(t) = board.units.get(&subject.target) {
+            let (tx, ty) = (t.pos[0] - subject.pos[0], t.pos[1] - subject.pos[1]);
+            if tx != 0.0 || ty != 0.0 {
+                forward = ty.atan2(tx);
+            }
+        }
+    }
     let to = dy.atan2(dx);
-    let mut d = (to - subject.facing).rem_euclid(std::f32::consts::TAU);
+    let mut d = (to - forward).rem_euclid(std::f32::consts::TAU);
     if d > std::f32::consts::PI {
         d = std::f32::consts::TAU - d;
     }
@@ -142,9 +157,9 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 return Ok(None);
             };
             if g1 == g2 {
-                return Ok(Some(false));
+                return Ok(None);
             }
-            Ok(Some(rear_angle(&b, &a) > std::f32::consts::FRAC_PI_2))
+            Ok(read(|board| rear_angle(&b, &a, board) >= std::f32::consts::FRAC_PI_2))
         })?,
     )?;
 
@@ -209,6 +224,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 let t = lua.create_table()?;
                 t.set("guid", format!("0x{guid:016X}"))?;
                 t.set("distance", metered(&player, u, ""))?;
+                t.set("center", metered(&player, u, "Gaussian"))?;
                 t.set("melee", metered(&player, u, "meleeAutoAttack"))?;
                 t.set("inSight", u.in_sight.unwrap_or(false))?;
                 t.set("view", u.view_angle)?;

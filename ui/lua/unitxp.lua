@@ -45,10 +45,11 @@ local function step(current, list, back, key)
     return list[1] and list[1].guid
 end
 
+-- nearest by the centre distance, as the mod's nearestEnemy and worldBoss measure it
 local function nearest_of(list)
     local best
     for _, u in ipairs(list) do
-        if not best or u.distance < best.distance then best = u end
+        if not best or u.center < best.center then best = u end
     end
     return best and best.guid
 end
@@ -108,7 +109,7 @@ local function target_mode(sub, arg)
     elseif mode == "mostHP" then
         local best
         for _, u in ipairs(pool) do
-            if u.distance <= far then
+            if u.center <= far then
                 local hp = UnitHealth(u.guid) or 0
                 if not best or hp > best.hp then best = { guid = u.guid, hp = hp } end
             end
@@ -242,15 +243,12 @@ COMMANDS["addCombatText"] = function() return true end
 COMMANDS["screenshot"] = function() return true end
 COMMANDS["onEvent"] = function() return nil end
 
+-- The mod's gate: two or more arguments make a command; an unknown command, or one argument,
+-- is the stock UnitXP(unit).
 function UnitXP(command, a, b, c, d)
-    local f = type(command) == "string" and COMMANDS[command]
-    if f and (a ~= nil or command == "nop" or command == "cameraPosition" or command == "version"
-        or command == "onEvent") then
-        return f(a, b, c, d)
-    end
-    if f == nil and type(command) == "string" and a ~= nil and command ~= "player" then
-        -- an unknown command word: the mod raises, which its callers pcall
-        error("UnitXP: unknown command " .. command, 2)
+    if a ~= nil and type(command) == "string" then
+        local f = COMMANDS[command]
+        if f then return f(a, b, c, d) end
     end
     if stock then return stock(command) end
     return 0

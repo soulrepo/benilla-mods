@@ -30,6 +30,7 @@ fn publish(
     collide: benilla_world::collision::WorldCollision,
     time: Res<Time>,
     mut sight: Local<HashMap<u64, (f32, bool)>>,
+    mut last_pos: Local<HashMap<u64, Vec3>>,
 ) {
     let Ok((me_guid, me_tf)) = me.single() else { return };
     let now = time.elapsed_secs();
@@ -89,11 +90,19 @@ fn publish(
                 is_player: benilla_protocol::guid::is_player(guid.0),
                 in_sight,
                 view_angle,
+                target: store.0.unit_target().unwrap_or(0),
+                in_combat: store.0.unit_flags() & 0x0008_0000 != 0,
+                moving: last_pos
+                    .insert(guid.0, tf.translation)
+                    .is_some_and(|p| p.distance_squared(tf.translation) > 1e-4),
             },
         );
     }
     if sight.len() > 512 {
         sight.retain(|g, _| board.units.contains_key(g));
+    }
+    if last_pos.len() > 512 {
+        last_pos.retain(|g, _| board.units.contains_key(g));
     }
     set_board(board);
 }
