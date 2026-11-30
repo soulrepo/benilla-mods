@@ -1,0 +1,7 @@
+# A benilla-octo mod: link it into a benilla-octo checkout with `octo/octo mod-add <this folder>`.
+name = "superwow"
+title = "SuperWoW"
+# What the real mod is, and the version this code answers to (octo/octo scan checks it).
+upstream = "https://github.com/balakethelock/SuperWoW"
+dll = "SuperWoWhook.dll"
+ported_version = "2.2"

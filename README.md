@@ -1,0 +1,24 @@
+# benilla-superwow
+
+[SuperWoW](https://github.com/balakethelock/SuperWoW)'s Lua surface, built into
+[benilla-octo](../../benilla) as a mod. benilla has no `WoW.exe`, so it can't load
+`SuperWoWhook.dll`. This mod rewrites what addons call instead.
+
+- `ui/` is compiled into benilla-ui's script host (`crate::script::octo_mods::superwow`).
+- `app/` (when present) is compiled into benilla-app.
+- `patches/` holds the small hooks this mod needs in benilla's own files. `octo assemble` applies
+  them, and `octo save-patches superwow` writes them back here after you edit them.
+- `dll-snapshot.json` records the DLL this code was last ported against (`octo scan --accept`).
+
+grom's [benilla-octo](https://octowow.st/git/grom/benilla-octo), `script/compat/superwow.rs`,
+is the reference.
+
+## Status
+
+| Surface | State |
+|---|---|
+| `SUPERWOW_VERSION`, `SUPERWOW_STRING` | done |
+| `GetQuestIDForLogIndex`, `GetQuestLinkForLogIndex`, `GetQuestLinkForID` | done (log only) |
+| Unit ids `mark1`–`mark8`, `owner`, GUID tokens | todo (needs a unit-token hook) |
+| `UnitPosition`, `CursorPosition`, `SetMouseoverUnit`, `SpellInfo`, ... | todo |
+| `UNIT_CASTEVENT`, `RAW_COMBATLOG`, `CREATE_CHATBUBBLE` | todo (app side) |

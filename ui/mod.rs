@@ -1,0 +1,85 @@
+//! SuperWoW (<https://github.com/balakethelock/SuperWoW>): its detection globals and the
+//! functions it adds. Ported from grom's benilla-octo `script/compat/superwow.rs`, onto current
+//! upstream benilla's script host.
+
+use mlua::{Lua, Value};
+
+use crate::script::Model;
+
+/// `SuperWoWhook.dll` carries `superwowInfo.lua`, which assigns these verbatim. The version is a
+/// string, as the DLL's: addons read it through `tonumber` or for truthiness.
+const SUPERWOW_VERSION: &str = "2.2";
+const SUPERWOW_STRING: &str = "SuperWoW 2.2 by Balake";
+
+/// A quest chat link in the DLL's own format, `|cffffff00|Hquest:%d:%d|h[%s]|h|r`.
+fn quest_link(quest_id: u32, level: u32, title: &str) -> String {
+    format!("|cffffff00|Hquest:{quest_id}:{level}|h[{title}]|h|r")
+}
+
+/// A row or id argument under the DLL's `lua_isnumber` test: a number or numeric string is the
+/// value, anything else raises the usage line. A negative or fractional number names no row.
+fn id_arg(lua: &Lua, v: Value, usage: &'static str) -> mlua::Result<Option<u32>> {
+    match crate::script::binding_abi::is_number(lua, v) {
+        Some(n) => Ok((n >= 0.0 && n.is_finite() && n <= f64::from(u32::MAX)).then_some(n as u32)),
+        None => Err(mlua::Error::RuntimeError(usage.into())),
+    }
+}
+
+/// The 1-based quest log row `index` and its quest record, `None` on a header or past the end.
+fn quest_at(model: &Model, index: u32) -> Option<(u32, &crate::script::quest_log::QuestRecordView)> {
+    let row = (index as usize)
+        .checked_sub(1)
+        .and_then(|i| model.quest_log.entries.get(i))?;
+    if row.is_header || row.quest_id == 0 {
+        return None;
+    }
+    Some((row.quest_id, model.quest_store.records.get(&row.quest_id)?))
+}
+
+pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
+    let g = lua.globals();
+    g.set("SUPERWOW_VERSION", SUPERWOW_VERSION)?;
+    g.set("SUPERWOW_STRING", SUPERWOW_STRING)?;
+
+    // GetQuestIDForLogIndex(index): the row's quest id, 0 on a header, nil past the end.
+    g.set(
+        "GetQuestIDForLogIndex",
+        lua.create_function(|lua, index: Value| {
+            let index = id_arg(lua, index, "Usage: GetQuestIDForLogIndex(questIndex)")?;
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            Ok(index
+                .and_then(|i| (i as usize).checked_sub(1))
+                .and_then(|i| model.quest_log.entries.get(i))
+                .map(|row| row.quest_id))
+        })?,
+    )?;
+
+    // GetQuestLinkForLogIndex(index): the row as a chat link; a header has none.
+    g.set(
+        "GetQuestLinkForLogIndex",
+        lua.create_function(|lua, index: Value| {
+            let index = id_arg(lua, index, "Usage: GetQuestLinkForLogIndex(questIndex)")?;
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            Ok(index
+                .and_then(|i| quest_at(&model, i))
+                .map(|(id, r)| quest_link(id, r.level, &r.title)))
+        })?,
+    )?;
+
+    // GetQuestLinkForID(questID): the same for a quest named by id. Partial: answered from the
+    // quest records the client holds (the log's), nil for any other quest. The DLL asks the
+    // server for those, which is the same nil on its first call.
+    g.set(
+        "GetQuestLinkForID",
+        lua.create_function(|lua, quest_id: Value| {
+            let quest_id = id_arg(lua, quest_id, "Usage: GetQuestLinkForID(questID)")?;
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            Ok(quest_id
+                .filter(|id| *id != 0)
+                .and_then(|id| model.quest_store.records.get(&id).map(|r| (id, r)))
+                .map(|(id, r)| quest_link(id, r.level, &r.title)))
+        })?,
+    )?;
+
+    Ok(())
+}
