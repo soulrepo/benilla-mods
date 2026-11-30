@@ -1,0 +1,13 @@
+{
+ "id": "UnitXP_SP3",
+ "dll": "UnitXP_SP3.dll",
+ "present": true,
+ "sha256": "74a0a80aef02be28187fd67e9ec3945d54828ef3302a827754b4c40b69cdaed8",
+ "size": 202240,
+ "version": "v89",
+ "names": [
+  "LAYER_LEAVING_WB",
+  "PW_R",
+  "RtlUnDp"
+ ]
+}
