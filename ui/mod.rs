@@ -37,6 +37,11 @@ fn quest_link(quest_id: u32, level: u32, title: &str) -> String {
     format!("|cffffff00|Hquest:{quest_id}:{level}|h[{title}]|h|r")
 }
 
+/// A guid as SuperWoW writes it: `0x` and 16 upper-case hex digits.
+pub fn guid_string(guid: u64) -> String {
+    format!("0x{guid:016X}")
+}
+
 /// A row or id argument under the DLL's `lua_isnumber` test: a number or numeric string is the
 /// value, anything else raises the usage line. A negative or fractional number names no row.
 fn id_arg(lua: &Lua, v: Value, usage: &'static str) -> mlua::Result<Option<u32>> {
@@ -99,6 +104,31 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 .filter(|id| *id != 0)
                 .and_then(|id| model.quest_store.records.get(&id).map(|r| (id, r)))
                 .map(|(id, r)| quest_link(id, r.level, &r.title)))
+        })?,
+    )?;
+
+    // UnitExists(unit) -> 1, guid: SuperWoW adds the unit's guid as a second return, the string
+    // every guid-taking function accepts back ("0x" and 16 hex digits).
+    let stock: mlua::Function = g.get("UnitExists")?;
+    g.set(
+        "UnitExists",
+        lua.create_function(move |lua, token: Value| {
+            let exists: Value = stock.call(token.clone())?;
+            if matches!(exists, Value::Nil | Value::Boolean(false)) {
+                return Ok(MultiValue::from_vec(vec![exists]));
+            }
+            let guid = match crate::script::binding_abi::optional_string(lua, &token) {
+                Some(t) => {
+                    let model = lua.app_data_ref::<Model>().expect("model app_data");
+                    crate::script::unit::guid_of(lua, &model, &t)?
+                }
+                None => None,
+            };
+            let guid = match guid {
+                Some(g) => Value::String(lua.create_string(guid_string(g))?),
+                None => Value::Nil,
+            };
+            Ok(MultiValue::from_vec(vec![exists, guid]))
         })?,
     )?;
 

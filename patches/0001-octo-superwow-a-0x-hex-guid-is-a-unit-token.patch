@@ -1,0 +1,106 @@
+From bf497da63758bd1aba449489ac734abdf4fe21b7 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 10:05:54 +0100
+Subject: [PATCH] octo/superwow: a 0x<hex> guid is a unit token
+
+SuperWoW lets every unit function take a unit's guid in place of a token. The
+resolver parses 0x and up to 16 hex digits as UnitBase::Guid, which names the unit
+while the client holds it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/model.rs        |  4 ++-
+ crates/benilla-ui/src/script/unit/resolve.rs | 31 +++++++++++++++++++-
+ 2 files changed, 33 insertions(+), 2 deletions(-)
+
+diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
+index f2df4abd..34309b96 100644
+--- a/crates/benilla-ui/src/script/model.rs
++++ b/crates/benilla-ui/src/script/model.rs
+@@ -1323,7 +1323,9 @@ impl Model {
+     /// a hop is the app's to push, base by base, and reads nothing here.
+     fn chained_unit(&self, token: &str) -> Option<&UnitState> {
+         match parse_unit_token(token) {
+-            UnitTokenParse::Unit { base, hops } if hops > 0 || base == UnitBase::Target => {
++            UnitTokenParse::Unit { base, hops }
++                if hops > 0 || base == UnitBase::Target || matches!(base, UnitBase::Guid(_)) =>
++            {
+                 let guid = self.unit_guids.resolve_unit(base, hops)?;
+                 self.units_by_guid.get(&guid)
+             }
+diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
+index 8df604cf..02413280 100644
+--- a/crates/benilla-ui/src/script/unit/resolve.rs
++++ b/crates/benilla-ui/src/script/unit/resolve.rs
+@@ -95,6 +95,13 @@ pub fn resolve_unit_in(
+             objects.target_of(guid)?;
+             guid
+         }
++        // benilla-octo (SuperWoW): a guid token names that unit while it is held.
++        UnitBase::Guid(guid) => {
++            if guid != objects.active_player() {
++                objects.target_of(guid)?;
++            }
++            guid
++        }
+     };
+     follow(objects, guid, hops)
+ }
+@@ -327,6 +334,7 @@ fn reads_objects(base: UnitBase, hops: usize) -> bool {
+                 | UnitBase::PartyPet(_)
+                 | UnitBase::RaidPet(_)
+                 | UnitBase::Mouseover
++                | UnitBase::Guid(_)
+         )
+ }
+ 
+@@ -571,6 +579,9 @@ pub enum UnitBase {
+     PartyPet(u32),
+     Raid(u32),
+     RaidPet(u32),
++    /// benilla-octo (SuperWoW): a unit named by its guid, `0x` and hex digits, as SuperWoW lets
++    /// any unit function take one.
++    Guid(u64),
+ }
+ 
+ /// What `0x515970` makes of a token's text, before it reads any state.
+@@ -599,10 +610,21 @@ fn base_of(token: &[u8]) -> Option<(Base, usize)> {
+         .map(|&(p, b)| (b, p.len()))
+ }
+ 
++/// benilla-octo (SuperWoW): the guid a `0x<hex>` token names, `None` for any other text.
++pub fn guid_token(token: &str) -> Option<u64> {
++    let hex = token.strip_prefix("0x").or_else(|| token.strip_prefix("0X"))?;
++    if hex.is_empty() || hex.len() > 16 {
++        return None;
++    }
++    u64::from_str_radix(hex, 16).ok().filter(|g| *g != 0)
++}
++
+ /// Whether the resolver recognises the token, not whether it names a unit: `"party5"` solo is
+ /// recognised and answers nil, and only a token none of its nine compares match raises.
+ pub(crate) fn token_recognised(token: &str) -> bool {
+-    token.eq_ignore_ascii_case("npc") || base_of(token.as_bytes()).is_some()
++    token.eq_ignore_ascii_case("npc")
++        || base_of(token.as_bytes()).is_some()
++        || guid_token(token).is_some()
+ }
+ 
+ /// The inline base-10 parse after `party`, `partypet`, `raid` and `raidpet`, then `dec` to a
+@@ -625,6 +647,13 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
+     if bytes.is_empty() {
+         return UnitTokenParse::Nobody;
+     }
++    // benilla-octo (SuperWoW): `0x` and up to 16 hex digits is a guid token.
++    if let Some(guid) = guid_token(token) {
++        return UnitTokenParse::Unit {
++            base: UnitBase::Guid(guid),
++            hops: 0,
++        };
++    }
+     let Some((base, len)) = base_of(bytes) else {
+         return if token.eq_ignore_ascii_case("npc") {
+             UnitTokenParse::Unit {
+-- 
+2.56.1
+
