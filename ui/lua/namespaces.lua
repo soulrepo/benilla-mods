@@ -148,3 +148,133 @@ GetTotemInfo = GetTotemInfo or function() return false, "", 0, 0, "" end
 
 -- C_QuestLog.IsQuestDataCachedByID: quest text is asked for on demand here; report it cached.
 C_QuestLog.IsQuestDataCachedByID = C_QuestLog.IsQuestDataCachedByID or function() return true end
+
+-- C_QuestLog.GetQuestIDForLogIndex (SuperWoW's global when present) and
+-- C_Item.IsItemDataCachedByID (whether GetItemInfo answers yet).
+C_QuestLog.GetQuestIDForLogIndex = C_QuestLog.GetQuestIDForLogIndex
+    or function(i) return GetQuestIDForLogIndex and GetQuestIDForLogIndex(i) end
+C_Item.IsItemDataCachedByID = C_Item.IsItemDataCachedByID
+    or function(item) return GetItemInfo(tonumber(item) or item) ~= nil end
+
+-- GetActionInfo(slot) -> "spell", spellID | "macro", macroIndex | "item", itemID; nil for an
+-- empty slot. 1.12 cannot say what a slot holds, so the slot's tooltip names it, and the name is
+-- looked up: a macro by its text, an item through GetItemInfo, else the spell of that name.
+do
+    local scan
+    function GetActionInfo(slot)
+        if not HasAction(slot) then return nil end
+        local macro = GetActionText(slot)
+        if macro then
+            return "macro", GetMacroIndexByName and GetMacroIndexByName(macro) or nil
+        end
+        if not scan then
+            scan = CreateFrame("GameTooltip", "ClassicAPIActionScan", nil, "GameTooltipTemplate")
+            scan:SetOwner(WorldFrame, "ANCHOR_NONE")
+        end
+        scan:ClearLines()
+        scan:SetOwner(WorldFrame, "ANCHOR_NONE")
+        scan:SetAction(slot)
+        local line = getglobal("ClassicAPIActionScanTextLeft1")
+        local name = line and line:GetText()
+        if not name then return nil end
+        local _, link = GetItemInfo(name)
+        if link then
+            local _, _, id = string.find(link, "item:(%d+)")
+            return "item", tonumber(id)
+        end
+        local _, _, _, _, _, _, id = GetSpellInfo(name)
+        return "spell", id
+    end
+end
+
+-- ── The rest of what the Aegis addons call, over 1.12's API ──
+C_GossipInfo = C_GossipInfo or {}
+C_EventUtils = C_EventUtils or {}
+C_Macro = C_Macro or {}
+
+C_QuestLog.IsOnQuest = C_QuestLog.IsOnQuest or function(id)
+    for i = 1, GetNumQuestLogEntries() do
+        if C_QuestLog.GetQuestIDForLogIndex(i) == id then return true end
+    end
+    return false
+end
+C_QuestLog.GetTitleForQuestID = C_QuestLog.GetTitleForQuestID or function(id)
+    for i = 1, GetNumQuestLogEntries() do
+        if C_QuestLog.GetQuestIDForLogIndex(i) == id then return (GetQuestLogTitle(i)) end
+    end
+end
+-- Quest details are not cached here: nil, which callers read as "not loaded yet".
+C_QuestLog.GetQuestDetails = C_QuestLog.GetQuestDetails or function() return nil end
+
+-- C_Item.GetItemCount(item[, includeBank]): the bags' count of an item id, name or link.
+C_Item.GetItemCount = C_Item.GetItemCount or function(item)
+    local want = item_id(item)
+    local wantName = type(item) == "string" and not want and item or nil
+    local n = 0
+    for bag = 0, 4 do
+        for slot = 1, GetContainerNumSlots(bag) do
+            local link = GetContainerItemLink(bag, slot)
+            if link then
+                local _, _, id = string.find(link, "item:(%d+)")
+                local _, _, name = string.find(link, "%[(.-)%]")
+                if (want and tonumber(id) == want) or (wantName and name == wantName) then
+                    local _, count = GetContainerItemInfo(bag, slot)
+                    n = n + (count or 1)
+                end
+            end
+        end
+    end
+    return n
+end
+GetItemCount = GetItemCount or C_Item.GetItemCount
+C_Item.GetItemInfo = C_Item.GetItemInfo or GetItemInfo
+C_Item.RequestLoadItemDataByID = C_Item.RequestLoadItemDataByID or function(item)
+    local id = item_id(item)
+    if id then GetItemInfo(id) end
+end
+C_Item.GetItemSellPriceByID = C_Item.GetItemSellPriceByID or function() return nil end
+C_Item.GetDetailedItemLevelInfo = C_Item.GetDetailedItemLevelInfo or function() return nil end
+
+C_Spell.IsSpellInRange = C_Spell.IsSpellInRange or function() return nil end
+C_Spell.GetSpellCooldown = C_Spell.GetSpellCooldown or function() return nil end
+
+C_UnitAuras.GetUnitAuras = C_UnitAuras.GetUnitAuras or function(unit, filter)
+    local out, i = {}, 1
+    while true do
+        local a = C_UnitAuras.GetAuraDataByIndex(unit, i, filter)
+        if not a then break end
+        out[i] = a
+        i = i + 1
+    end
+    return out
+end
+
+local function gossip_list(f)
+    local out, r, i = {}, { f() }, 1
+    while r[i] do
+        table.insert(out, { title = r[i], questLevel = r[i + 1] })
+        i = i + 2
+    end
+    return out
+end
+C_GossipInfo.GetAvailableQuests = C_GossipInfo.GetAvailableQuests
+    or function() return gossip_list(GetGossipAvailableQuests) end
+C_GossipInfo.GetActiveQuests = C_GossipInfo.GetActiveQuests
+    or function() return gossip_list(GetGossipActiveQuests) end
+C_GossipInfo.SelectAvailableQuest = C_GossipInfo.SelectAvailableQuest or SelectGossipAvailableQuest
+C_GossipInfo.SelectActiveQuest = C_GossipInfo.SelectActiveQuest or SelectGossipActiveQuest
+
+C_LossOfControl.GetActiveLossOfControlDataCount = C_LossOfControl.GetActiveLossOfControlDataCount
+    or function() return 0 end
+C_LossOfControl.GetActiveLossOfControlData = C_LossOfControl.GetActiveLossOfControlData
+    or function() return nil end
+
+C_EventUtils.IsEventValid = C_EventUtils.IsEventValid or function(event)
+    local f = CreateFrame("Frame")
+    local ok = pcall(f.RegisterEvent, f, event)
+    if ok then f:UnregisterEvent(event) end
+    return ok
+end
+
+C_Macro.CreateMacro = C_Macro.CreateMacro or CreateMacro
+C_Macro.EditMacro = C_Macro.EditMacro or EditMacro
