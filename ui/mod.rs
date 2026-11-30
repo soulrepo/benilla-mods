@@ -2,6 +2,7 @@
 //! 1.12. Built from what the installed addons actually call (`octo/octo survey`), not the whole
 //! DLL. grom's benilla-octo `script/compat/classic_api/` is the reference.
 
+pub mod creature;
 pub mod spell;
 
 use mlua::{Lua, Value};
@@ -11,6 +12,27 @@ use crate::script::Model;
 /// The Lua half, run in this order once per in-game VM, after the stock surface.
 const CHUNKS: &[(&str, &str)] = &[
     ("lua51.lua", include_str!("lua/lua51.lua")),
+    ("mixins.lua", include_str!("lua/mixins.lua")),
+    ("callbacks.lua", include_str!("lua/callbacks.lua")),
+    ("compat.lua", include_str!("lua/compat.lua")),
+    ("ref_math.lua", include_str!("lua/ref_math.lua")),
+    ("ref_pixel.lua", include_str!("lua/ref_pixel.lua")),
+    ("ref_pools.lua", include_str!("lua/ref_pools.lua")),
+    ("ref_color.lua", include_str!("lua/ref_color.lua")),
+    ("ref_tables.lua", include_str!("lua/ref_tables.lua")),
+    ("ref_strings.lua", include_str!("lua/ref_strings.lua")),
+    ("ref_textures.lua", include_str!("lua/ref_textures.lua")),
+    ("ref_time.lua", include_str!("lua/ref_time.lua")),
+    ("ref_functions.lua", include_str!("lua/ref_functions.lua")),
+    ("ref_constants.lua", include_str!("lua/ref_constants.lua")),
+    ("ref_geometry.lua", include_str!("lua/ref_geometry.lua")),
+    ("ref_formatting.lua", include_str!("lua/ref_formatting.lua")),
+    ("ref_frames.lua", include_str!("lua/ref_frames.lua")),
+    ("ref_continuables.lua", include_str!("lua/ref_continuables.lua")),
+    ("ref_vector2d.lua", include_str!("lua/ref_vector2d.lua")),
+    ("ref_print.lua", include_str!("lua/ref_print.lua")),
+    ("ref_numbers.lua", include_str!("lua/ref_numbers.lua")),
+    ("ref_duration.lua", include_str!("lua/ref_duration.lua")),
     ("timer.lua", include_str!("lua/timer.lua")),
     ("unit.lua", include_str!("lua/unit.lua")),
     ("attributes.lua", include_str!("lua/attributes.lua")),
@@ -19,6 +41,7 @@ const CHUNKS: &[(&str, &str)] = &[
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();
     spell::install(lua)?;
+    creature::install(lua)?;
 
     // The two globals this mod's parser patch compiles 5.1 syntax into (patches/0001).
     // `#e`: a string's length, else the table's size as 1.12 counts it.
@@ -73,7 +96,10 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
 
     for (name, src) in CHUNKS {
-        lua.load(*src).set_name(format!("@ClassicAPI\\{name}")).exec()?;
+        // One file that fails to load is reported and the rest still run.
+        if let Err(e) = lua.load(*src).set_name(format!("@ClassicAPI\\{name}")).exec() {
+            eprintln!("classicapi: {name} failed to load: {e}");
+        }
     }
     Ok(())
 }

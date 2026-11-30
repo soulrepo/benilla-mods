@@ -1,6 +1,9 @@
 -- The Lua 5.1 library pieces ClassicAPI backports and 5.1-era addons call, over 1.12's 5.0.
 -- Written in 5.0 (the file runs before the parser patch matters to anyone).
 
+-- _G: 1.12 has none; later clients' code reads globals through it.
+_G = _G or getfenv(0)
+
 -- select(n, ...) / select("#", ...)
 if not select then
     function select(n, ...)
@@ -13,6 +16,19 @@ if not select then
         for i = n, arg.n do out[i - n + 1] = arg[i] end
         out.n = arg.n - n + 1
         return unpack(out)
+    end
+end
+
+-- unpack(t, i, j): 5.1's range form; 5.0's takes the table alone.
+do
+    local stock = unpack
+    local function range(t, i, j)
+        if i > j then return end
+        return t[i], range(t, i + 1, j)
+    end
+    function unpack(t, i, j)
+        if i == nil and j == nil then return stock(t) end
+        return range(t, i or 1, j or table.getn(t))
     end
 end
 

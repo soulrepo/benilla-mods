@@ -1,0 +1,59 @@
+From ee92b7fd528886af5b0c5716bc9b9c5b132a1c51 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 12:02:11 +0100
+Subject: [PATCH] octo/classicapi: Lua 5.1's hex number literals (0x1F)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-lua/src/lex.rs | 20 ++++++++++++++++++++
+ crates/benilla-lua/src/lib.rs |  3 ++-
+ 2 files changed, 22 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-lua/src/lex.rs b/crates/benilla-lua/src/lex.rs
+index 8846442b..db7ce8be 100644
+--- a/crates/benilla-lua/src/lex.rs
++++ b/crates/benilla-lua/src/lex.rs
+@@ -533,6 +533,26 @@ impl<'a> Lexer<'a> {
+                 l.pos += 1;
+             }
+         };
++        // benilla-octo (ClassicAPI): 5.1's hex literal, `0x` and hex digits.
++        if !comma
++            && self.ch() == b'0' as i32
++            && matches!(self.src.get(self.pos + 1), Some(b'x' | b'X'))
++        {
++            self.pos += 2;
++            let mut n: f64 = 0.0;
++            let mut any = false;
++            while let Some(d) = self.src.get(self.pos).and_then(|&c| (c as char).to_digit(16)) {
++                n = n * 16.0 + f64::from(d);
++                any = true;
++                self.pos += 1;
++            }
++            if !any {
++                return Err(self.lex_error("malformed number", false));
++            }
++            let mut t = Self::tok(Tok::Number);
++            t.num = n;
++            return Ok(t);
++        }
+         digits(self);
+         if self.ch() == b'.' as i32 {
+             self.buff.push(b'.');
+diff --git a/crates/benilla-lua/src/lib.rs b/crates/benilla-lua/src/lib.rs
+index 7588ac19..ae585084 100644
+--- a/crates/benilla-lua/src/lib.rs
++++ b/crates/benilla-lua/src/lib.rs
+@@ -261,7 +261,8 @@ mod tests {
+         assert!(check(b"--[==[ x = 1 ]==]", b"=t").is_ok());
+         assert!(check(b"--[[ a [[ b ]] c ]] x = 1", b"=t").is_ok());
+         assert!(check(b"x = 'a\rb'", b"=t").is_ok());
+-        assert_eq!(err("x = 0x10"), "t:1: `=' expected near `<eof>'");
++        // benilla-octo (ClassicAPI): 5.1's hex literal reads.
++        assert!(check(b"x = 0x10 + 0XfF", b"=t").is_ok());
+         assert!(check(b"a=1b=2", b"=t").is_ok());
+         assert_eq!(err("x = 1\ry = +"), "t:1: unexpected symbol near `+'");
+         assert_eq!(err("x = 1\r\ny = +"), "t:2: unexpected symbol near `+'");
+-- 
+2.56.1
+

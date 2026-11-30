@@ -1,0 +1,84 @@
+From 533b9ef3f3031bc71a8815b8a4ca6789a6d9f4e1 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 11:56:30 +0100
+Subject: [PATCH] octo/classicapi: read <name>_Turtle.toc, else
+ <name>_ClassicAPI.toc, as the DLL redirects
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/addon_harness/mod.rs | 23 ++++++++++++---------
+ crates/benilla-app/src/ui_script/addons.rs  | 20 +++++++++++++-----
+ 2 files changed, 28 insertions(+), 15 deletions(-)
+
+diff --git a/crates/benilla-app/src/addon_harness/mod.rs b/crates/benilla-app/src/addon_harness/mod.rs
+index af80a473..6db36c4e 100644
+--- a/crates/benilla-app/src/addon_harness/mod.rs
++++ b/crates/benilla-app/src/addon_harness/mod.rs
+@@ -222,16 +222,19 @@ fn methods_defined_by<'a>(
+ /// `<root>/<name>/<name>.toc`, matched case-insensitively: a 1.12 addon may ship
+ /// `MyAddon/myaddon.toc`.
+ fn manifest_path(root: &Path, name: &str) -> Option<PathBuf> {
+-    let want = format!("{name}.toc");
+-    std::fs::read_dir(root.join(name))
+-        .ok()?
+-        .flatten()
+-        .find(|e| {
+-            e.file_name()
+-                .to_str()
+-                .is_some_and(|f| f.eq_ignore_ascii_case(&want))
+-        })
+-        .map(|e| e.path())
++    // benilla-octo (ClassicAPI): the redirected TOC first, as the game's discovery reads it.
++    let entries: Vec<_> = std::fs::read_dir(root.join(name)).ok()?.flatten().collect();
++    crate::ui_script::addons::OCTO_TOC_SUFFIXES.iter().find_map(|suffix| {
++        let want = format!("{name}{suffix}.toc");
++        entries
++            .iter()
++            .find(|e| {
++                e.file_name()
++                    .to_str()
++                    .is_some_and(|f| f.eq_ignore_ascii_case(&want))
++            })
++            .map(|e| e.path())
++    })
+ }
+ 
+ /// The per-addon VM-instruction bound, shared with the live client's world-entry arming (the
+diff --git a/crates/benilla-app/src/ui_script/addons.rs b/crates/benilla-app/src/ui_script/addons.rs
+index 58e42b4e..374067ad 100644
+--- a/crates/benilla-app/src/ui_script/addons.rs
++++ b/crates/benilla-app/src/ui_script/addons.rs
+@@ -437,15 +437,25 @@ fn discover_in(root: &Path) -> Vec<Addon> {
+         .collect()
+ }
+ 
++/// benilla-octo (ClassicAPI): the TOC names tried in order ([`manifest_in`]).
++pub(crate) const OCTO_TOC_SUFFIXES: [&str; 3] = ["_Turtle", "_ClassicAPI", ""];
++
+ /// `<dir>/<name>.toc`, matched case-insensitively as on the reference's Windows filesystem
+ /// (`MyAddon/myaddon.toc` is an addon there). Decoded, not read as UTF-8: one cp1252 byte in a
+ /// `## Notes:` line must not make the addon vanish.
++///
++/// benilla-octo (ClassicAPI): the DLL redirects an addon's TOC read to `<name>_Turtle.toc` on a
++/// Turtle-based client, which OctoWoW's is, else `<name>_ClassicAPI.toc`, when the addon ships
++/// one (pfUI's plain `pfUI.toc` only loads a "ClassicAPI is missing" notice).
+ fn manifest_in(dir: &Path, name: &str) -> Option<String> {
+-    let want = format!("{name}.toc");
+-    let entry = std::fs::read_dir(dir).ok()?.flatten().find(|e| {
+-        e.file_name()
+-            .to_str()
+-            .is_some_and(|f| f.eq_ignore_ascii_case(&want))
++    let entries: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().collect();
++    let entry = OCTO_TOC_SUFFIXES.iter().find_map(|suffix| {
++        let want = format!("{name}{suffix}.toc");
++        entries.iter().find(|e| {
++            e.file_name()
++                .to_str()
++                .is_some_and(|f| f.eq_ignore_ascii_case(&want))
++        })
+     })?;
+     let bytes = std::fs::read(entry.path()).ok()?;
+     Some(benilla_ui::source::decode(&bytes).into_owned())
+-- 
+2.56.1
+

@@ -1,4 +1,4 @@
-From 6fd82ba059887e5608938356b96306bf6b84d46c Mon Sep 17 00:00:00 2001
+From ed51ef47c006a94bd1b64301e650622342ce9456 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:14:52 +0100
 Subject: [PATCH] octo/classicapi: set the string metatable through

@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use benilla_ui::script::octo_mods::classicapi::spell::{set_spells, SpellRow};
 
 pub(crate) fn build(app: &mut App) {
-    app.add_systems(Update, seat_spell_table);
+    app.add_systems(Update, (seat_spell_table, seat_creature_tables));
 }
 
 /// Hand `GetSpellInfo` the client's Spell.dbc, once, when the spell catalogs have loaded.
@@ -31,5 +31,43 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
         })
         .collect();
     set_spells(rows);
+    *done = true;
+}
+
+/// Hand `C_CreatureInfo` the client's ChrRaces (with each race's side) and ChrClasses, once.
+fn seat_creature_tables(
+    races: Option<Res<crate::chr_classes::ChrRaceTable>>,
+    classes: Option<Res<crate::chr_classes::ChrClassTable>>,
+    teams: Option<Res<crate::chr_classes::RacePvpTeams>>,
+    mut done: Local<bool>,
+) {
+    use benilla_ui::script::octo_mods::classicapi::creature::{set_tables, Class, Race};
+    if *done {
+        return;
+    }
+    let (Some(races), Some(classes)) = (races, classes) else { return };
+    let mut race_rows: Vec<Race> = races
+        .0
+        .names_by_id()
+        .filter_map(|(id, name)| {
+            let (_, file) = races.0.names(id)?;
+            Some(Race {
+                id,
+                name: name.to_string(),
+                file: file.to_string(),
+                group: teams.as_ref().and_then(|t| t.faction_group(id as u8)),
+            })
+        })
+        .collect();
+    race_rows.sort_by_key(|r| r.id);
+    let mut class_rows: Vec<Class> = classes
+        .0
+        .names_by_id()
+        .filter_map(|(id, name)| {
+            Some(Class { id, name: name.to_string(), file: classes.0.file(id)?.to_string() })
+        })
+        .collect();
+    class_rows.sort_by_key(|c| c.id);
+    set_tables(race_rows, class_rows);
     *done = true;
 }

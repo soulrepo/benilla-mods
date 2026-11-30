@@ -13,3 +13,11 @@ addons call (`octo/octo survey` ranks them), not by porting the whole DLL.
 | String methods `("x"):match()` (VM patch 0002), `select`, `string.match`, `string.gmatch` | done |
 | Lua 5.1 syntax (`#`, `...`, `%`) | done (parser patches 0001, 0003; `...` in a file is the addon name and a private table) |
 | `C_Item`, `C_UnitAuras`, `C_Spell`, `C_NamePlate`, `C_LossOfControl` | todo |
+
+## pfUI
+
+OctoWoW's pfUI (brues-code's fork) is built on ClassicAPI. Its plain `pfUI.toc` only loads a
+"ClassicAPI is missing" notice, and the real addon loads from `pfUI_Turtle.toc` through the
+DLL's TOC redirect (core patch). That puts most of ClassicAPI's Lua layer on pfUI's load path.
+This mod ports it from grom's `classic_api/lua/*.lua` (MIT OR Apache-2.0) and fixes pfUI's load
+errors one by one with `octo/octo survey --probe pfUI`.
