@@ -13,7 +13,8 @@ pub(crate) fn build(app: &mut App) {
     app.net_handler(K::SpellStart, spell_events)
         .net_handler(K::SpellGo, spell_events)
         .net_handler(K::SpellFailedOther, spell_events)
-        .net_handler(K::SpellDelayed, spell_events);
+        .net_handler(K::SpellDelayed, spell_events)
+        .net_handler(K::SpellGo, aura_cast_events);
 }
 
 fn guid_str(g: u64) -> benilla_ui::script::ScriptValue {
@@ -181,4 +182,57 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
         .collect();
     set_spells(rows);
     *done = true;
+}
+
+/// nampower's AURA_CAST_ON_SELF / AURA_CAST_ON_OTHER (EVENTS.md): one per aura-applying effect
+/// (APPLY_AURA 6, APPLY_AREA_AURA 35) per unit the spell hit, or the caster when it hit none.
+/// Args: spellId, casterGuid, targetGuid, effect, effectAuraName, effectAmplitude,
+/// effectMiscValue, durationMs (the base, without the caster's modifiers), auraCapStatus (0).
+fn aura_cast_events(
+    In(ev): In<benilla_protocol::SessionEvent>,
+    me: Res<crate::net::SelfGuid>,
+    spells: Option<Res<crate::ui_action::Spells>>,
+    mut vm: crate::script_calls::VmWith<()>,
+) {
+    let benilla_protocol::SessionEvent::SpellGo { caster, spell_id, hits, .. } = ev else {
+        return;
+    };
+    let Some(spells) = spells else { return };
+    let Some(d) = spells.catalog.get(spell_id) else { return };
+    let me = me.0.unwrap_or(0);
+    let duration = spells.durations.get(d.duration_index).map_or(0, |r| r.base_ms.max(0));
+    let targets: Vec<u64> = if hits.is_empty() { vec![caster] } else { hits };
+    let mut out = Vec::new();
+    for (i, &effect) in d.effects.iter().enumerate() {
+        if effect != 6 && effect != 35 {
+            continue;
+        }
+        for &t in &targets {
+            let name = if t == me { "AURA_CAST_ON_SELF" } else { "AURA_CAST_ON_OTHER" };
+            out.push((
+                name,
+                vec![
+                    int(spell_id),
+                    guid_str(caster),
+                    guid_str(t),
+                    int(effect),
+                    int(d.effect_apply_aura[i]),
+                    int(d.effect_amplitude[i]),
+                    int(d.effect_misc_value[i]),
+                    int(duration),
+                    int(0),
+                ],
+            ));
+        }
+    }
+    if out.is_empty() {
+        return;
+    }
+    vm.run(|script| {
+        if let Some(script) = script {
+            for (name, args) in out {
+                script.fire_event(name, args);
+            }
+        }
+    });
 }

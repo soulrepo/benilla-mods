@@ -12,4 +12,5 @@ the installed addons call it (`octo/octo survey`).
 | The 48 `NP_*` settings as CVars (README defaults) | done (stored; the queue ones do nothing yet) |
 | `BUFF/DEBUFF_ADDED/REMOVED_SELF/OTHER` (aura slot diff each frame) | done (app half), untested in-game |
 | `SPELL_START_*`, `SPELL_GO_*`, `SPELL_FAILED_OTHER`, `SPELL_DELAYED_*` | done (app half), untested in-game |
-| Spell queue (`SPELL_QUEUE_EVENT`, `QueueSpellByName`), `AURA_CAST_ON_*`, `IsSpellInRange`, combat-log events | todo |
+| `AURA_CAST_ON_SELF/OTHER` (base duration, cap status 0) | done (app half), untested in-game |
+| Spell queue (`SPELL_QUEUE_EVENT`, `QueueSpellByName`), `IsSpellInRange`, combat-log events | todo |
