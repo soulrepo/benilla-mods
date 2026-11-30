@@ -14,6 +14,13 @@ use crate::script::Model;
 const CHUNKS: &[(&str, &str)] = &[("book.lua", include_str!("lua/book.lua"))];
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
+    crate::script::glue::octo_add_events(&[
+        "SPELL_START_SELF", "SPELL_START_OTHER", "SPELL_GO_SELF", "SPELL_GO_OTHER",
+        "SPELL_FAILED_OTHER", "SPELL_DELAYED_SELF", "SPELL_DELAYED_OTHER",
+        "BUFF_ADDED_SELF", "BUFF_ADDED_OTHER", "BUFF_REMOVED_SELF", "BUFF_REMOVED_OTHER",
+        "DEBUFF_ADDED_SELF", "DEBUFF_ADDED_OTHER", "DEBUFF_REMOVED_SELF", "DEBUFF_REMOVED_OTHER",
+        "AURA_CAST_ON_SELF", "AURA_CAST_ON_OTHER",
+    ]);
     spell::install(lua)?;
 
     // GetUnitField(unit, field[, copy]): "aura" is the unit's 48 aura slots, 1-based (debuffs
@@ -60,6 +67,20 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 t.raw_set(i64::from(i), i64::from(v))?;
             }
             Ok(Value::Table(t))
+        })?,
+    )?;
+
+    // __nampower_register_cvar(name, default): RegisterCVar outside the 30-CVar Lua limit.
+    lua.globals().set(
+        "__nampower_register_cvar",
+        lua.create_function(|lua, (name, value): (String, String)| {
+            let before = lua.app_data_ref::<crate::script::Model>().expect("model").cvar_lua_created;
+            let r = lua
+                .globals()
+                .get::<mlua::Function>("RegisterCVar")?
+                .call::<()>((name, value));
+            lua.app_data_mut::<crate::script::Model>().expect("model").cvar_lua_created = before;
+            r
         })?,
     )?;
 

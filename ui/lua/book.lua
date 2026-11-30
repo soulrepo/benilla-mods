@@ -105,7 +105,9 @@ do
     { "NP_SpellQueueWindowMs", "500" },
     { "NP_TargetingQueueWindowMs", "500" }
     }
+    -- The DLL registers these natively; 1.12 lets Lua create only 30 CVars in all, which
+    -- addons already use, so the Rust half lifts the count around each one.
     for _, row in ipairs(CVARS) do
-        if RegisterCVar then pcall(RegisterCVar, row[1], row[2]) end
+        __nampower_register_cvar(row[1], row[2])
     end
 end
