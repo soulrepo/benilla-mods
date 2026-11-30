@@ -88,7 +88,6 @@ end
 do
     local stock = CreateFrame
     function CreateFrame(kind, ...)
-        if kind == "EventFrame" then kind = "Frame" end
         if kind == "Cooldown" then
             -- A later client's Cooldown: 1.12's cooldown Model, with the Cooldown methods.
             local name, parent, template = arg[1], arg[2], arg[3]
@@ -131,11 +130,6 @@ do
                 "SetCountdownFormatter", "SetCountdownAbbrevThreshold", "Pause", "Resume" }) do
                 f[m] = f[m] or function() end
             end
-            return f
-        end
-        if kind == "DropdownButton" then
-            local f = stock("Button", unpack(arg))
-            if ClassicAPI_InitDropdownButton then ClassicAPI_InitDropdownButton(f) end
             return f
         end
         return stock(kind, unpack(arg))
