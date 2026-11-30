@@ -511,3 +511,87 @@ do
     GetMacroIcons = GetMacroIcons or fill
     GetMacroItemIcons = GetMacroItemIcons or function(t) return t end
 end
+
+-- ── The rest of C_AddOns, over 1.12's AddOn API ──────────────────────────────────────────────
+do
+    local A = C_AddOns
+    local function info(a)
+        local ok, name, title, notes, enabled, loadable, reason, security = pcall(GetAddOnInfo, a)
+        if not ok or not name then return nil end
+        return name, title, notes, enabled, loadable, reason, security
+    end
+    A.GetAddOnTitle = A.GetAddOnTitle or function(a) local _, t = info(a); return t end
+    A.GetAddOnNotes = A.GetAddOnNotes or function(a) local _, _, n = info(a); return n end
+    A.GetAddOnSecurity = A.GetAddOnSecurity or function(a) local _, _, _, _, _, _, s = info(a); return s or "INSECURE" end
+    A.IsAddOnLoadable = A.IsAddOnLoadable or function(a)
+        local name, _, _, _, loadable, reason = info(a)
+        if not name then return false, "MISSING" end
+        return loadable and true or false, reason
+    end
+    A.IsAddOnDefaultEnabled = A.IsAddOnDefaultEnabled or function() return true end
+    A.GetAddOnInterfaceVersion = A.GetAddOnInterfaceVersion or function(a)
+        local ok, v = pcall(GetAddOnMetadata, a, "Interface")
+        return ok and tonumber(v) or 11200
+    end
+    A.DoesAddOnHaveLoadError = A.DoesAddOnHaveLoadError or function() return false end
+    A.EnableAllAddOns = A.EnableAllAddOns or EnableAllAddOns or function()
+        for i = 1, GetNumAddOns() do EnableAddOn(i) end
+    end
+    A.DisableAllAddOns = A.DisableAllAddOns or DisableAllAddOns or function()
+        for i = 1, GetNumAddOns() do DisableAddOn(i) end
+    end
+    A.ResetAddOns = A.ResetAddOns or ResetAddOns or function() end
+    A.ResetDisabledAddOns = A.ResetDisabledAddOns or ResetDisabledAddOns or function() end
+    A.SaveAddOns = A.SaveAddOns or SaveAddOns or function() end
+    A.GetScriptsDisallowedForBeta = A.GetScriptsDisallowedForBeta or function() return false end
+    A.GetAddOnLocalTable = A.GetAddOnLocalTable or function() return nil end
+    -- the later-client GetAddOnInfo: name, title, notes, loadable, reason, security, updateAvailable
+    A.GetAddOnInfo = function(a)
+        local name, title, notes, _, loadable, reason, security = info(a)
+        if not name then return nil end
+        return name, title, notes, loadable and true or false, reason, security or "INSECURE", false
+    end
+
+    local P = ns("C_AddOnProfiler")
+    P.IsEnabled = P.IsEnabled or function() return false end
+    P.GetAddOnMetric = P.GetAddOnMetric or function() return 0 end
+    P.GetApplicationMetric = P.GetApplicationMetric or function() return 0 end
+    P.GetOverallMetric = P.GetOverallMetric or function() return 0 end
+end
+
+-- C_AddOns.GetAddOnMetadata(addon, field): the TOC field; "Group" defaults to the addon this one
+-- extends (a dependency whose name starts its own), else its own name, as ClassicAPI groups them.
+do
+    local stock = GetAddOnMetadata
+    C_AddOns.GetAddOnMetadata = function(a, field)
+        local ok, v = pcall(stock, a, field)
+        v = ok and v or nil
+        if v ~= nil or field ~= "Group" then return v end
+        local name = GetAddOnInfo(a)
+        if not name then return nil end
+        for _, dep in ipairs({ GetAddOnDependencies(a) }) do
+            if string.sub(name, 1, string.len(dep)) == dep and dep ~= name then return dep end
+        end
+        return name
+    end
+end
+
+do
+    local probe = CreateFrame("EditBox")
+    probe:Hide()
+    local m = getmetatable(probe).__index
+    m.HasText = m.HasText or function(self) return (self:GetText() or "") ~= "" end
+end
+
+-- Dismount(): cancel the mount aura (a buff whose spell applies SPELL_AURA_MOUNTED).
+Dismount = Dismount or function()
+    for i = 1, 32 do
+        local aura = C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL")
+        if not aura then return end
+        if aura.spellId and C_Spell.IsMountSpell(aura.spellId) then
+            local index = GetPlayerBuff(i - 1, "HELPFUL")
+            if index and index >= 0 then CancelPlayerBuff(index) end
+            return
+        end
+    end
+end

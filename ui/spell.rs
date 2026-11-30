@@ -23,6 +23,8 @@ pub struct SpellRow {
     pub school_mask: u32,
     /// `PowerType` and `ManaCost` / `ManaCostPct` (percent of base mana).
     pub power: (u32, u32, u32),
+    /// Applies `SPELL_AURA_MOUNTED` (78): a mount.
+    pub mount: bool,
 }
 
 struct Table {
@@ -121,6 +123,10 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             }
             Ok(Some(t))
         })?,
+    )?;
+    c.set(
+        "IsMountSpell",
+        lua.create_function(|lua, spell: Value| Ok(row_of(lua, &spell).is_some_and(|(_, r)| r.mount)))?,
     )?;
     c.set(
         "IsNextMeleeSpell",

@@ -1,0 +1,27 @@
+From afad3ed422b4c4fa0708fe9aab560cb9a04bdbde Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 21:58:44 +0100
+Subject: [PATCH] octo/classicapi: benilla-ui depends on miniz_oxide
+ (C_EncodingUtil compression)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/Cargo.toml | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/crates/benilla-ui/Cargo.toml b/crates/benilla-ui/Cargo.toml
+index 45f4df9e0..ea0edd05c 100644
+--- a/crates/benilla-ui/Cargo.toml
++++ b/crates/benilla-ui/Cargo.toml
+@@ -15,6 +15,8 @@ test-support = []
+ 
+ [dependencies]
+ roxmltree = "0.20"
++# benilla-octo (ClassicAPI): C_EncodingUtil.CompressString / DecompressString.
++miniz_oxide = "0.8"
+ # The script host's Lua: benilla's own interpreter, through a crate that answers to the name
+ # `mlua` (`src/lib.rs`).
+ benilla-mlua = { path = "../benilla-mlua" }
+-- 
+2.56.1
+

@@ -4,6 +4,7 @@
 
 pub mod auras;
 pub mod creature;
+pub mod encoding;
 pub mod loot;
 pub mod message_frame;
 pub mod spell;
@@ -84,6 +85,13 @@ const CHUNKS: &[(&str, &str)] = &[
 
 static SPELL_BONUS: std::sync::RwLock<[i32; 7]> = std::sync::RwLock::new([0; 7]);
 
+static FACING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The player's heading (radians, 0 north, counter-clockwise), from the app half.
+pub fn set_facing(f: f32) {
+    FACING.store(f.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
 static MOUNTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether the player rides a mount (`UNIT_FIELD_MOUNTDISPLAYID`), from the app half.
@@ -135,6 +143,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     auras::install(lua)?;
     message_frame::install(lua)?;
     loot::install(lua)?;
+    encoding::install(lua)?;
     // __classicapi_item_class(itemID) -> classID, subClassID, inventoryType, itemLevel, maxCount,
     // quality, off the item template cache; asks
     // for an uncached one, as GetItemInfo does.
@@ -210,6 +219,13 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         )?;
         g.set("C_XMLUtil", xml)?;
     }
+    // GetPlayerFacing(): the player's heading in radians, 0 north, counter-clockwise.
+    g.set(
+        "GetPlayerFacing",
+        lua.create_function(|_, ()| {
+            Ok(f64::from(f32::from_bits(FACING.load(std::sync::atomic::Ordering::Relaxed))))
+        })?,
+    )?;
     // IsMounted(): the player rides a mount.
     g.set(
         "IsMounted",

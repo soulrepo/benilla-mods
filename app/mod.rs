@@ -11,7 +11,7 @@ mod combatlog;
 mod loot;
 
 pub(crate) fn build(app: &mut App) {
-    app.add_systems(Update, (seat_spell_table, seat_creature_tables, publish_spell_bonus));
+    app.add_systems(Update, (seat_spell_table, seat_creature_tables, publish_spell_bonus, publish_facing));
     combatlog::build(app);
     // ClassicAPI's own embedded addon (!!!ClassicAPI: its Util, FrameXML, Menu and Settings Lua).
     let embed = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/classicapi/embed/AddOns"));
@@ -42,6 +42,7 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
                 attributes: d.attributes,
                 school_mask: 1 << d.school.min(6),
                 power: (d.power_type, d.mana_cost, d.mana_cost_pct),
+                mount: d.effect_apply_aura.contains(&78),
             };
             (id, row)
         })
@@ -102,4 +103,11 @@ fn publish_spell_bonus(
     }
     benilla_ui::script::octo_mods::classicapi::set_spell_bonus(bonus);
     benilla_ui::script::octo_mods::classicapi::set_mounted(f.unit_mount_display_id() != 0);
+}
+
+/// `GetPlayerFacing`: the player's heading, each frame.
+fn publish_facing(me: Query<&Transform, With<crate::net::SelfPlayer>>) {
+    let Ok(tf) = me.single() else { return };
+    let f = tf.forward();
+    benilla_ui::script::octo_mods::classicapi::set_facing((-f.x).atan2(-f.z).rem_euclid(std::f32::consts::TAU));
 }
