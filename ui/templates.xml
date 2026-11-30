@@ -3,9 +3,9 @@
          them). Behaviour lives in the matching mixins in lua/templates.lua. -->
     <Button name="PanelResizeButtonTemplate" virtual="true">
         <Size><AbsDimension x="16" y="16"/></Size>
-        <NormalTexture file="Interface\ChatFrame\UI-ChatIM-SizeGrabber-Up"/>
-        <HighlightTexture file="Interface\ChatFrame\UI-ChatIM-SizeGrabber-Highlight"/>
-        <PushedTexture file="Interface\ChatFrame\UI-ChatIM-SizeGrabber-Down"/>
+        <NormalTexture file="Interface\Buttons\UI-ScrollBar-ScrollDownButton-Up"/>
+        <HighlightTexture file="Interface\Buttons\UI-ScrollBar-ScrollDownButton-Highlight" alphaMode="ADD"/>
+        <PushedTexture file="Interface\Buttons\UI-ScrollBar-ScrollDownButton-Down"/>
         <Scripts>
             <OnLoad>Mixin(this, PanelResizeButtonMixin)</OnLoad>
             <OnMouseDown>this:OnMouseDown(arg1)</OnMouseDown>

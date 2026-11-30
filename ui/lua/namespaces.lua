@@ -58,3 +58,37 @@ C_Container.GetContainerItemID = C_Container.GetContainerItemID or function(bag,
     local _, _, id = string.find(link, "item:(%d+)")
     return tonumber(id)
 end
+
+-- C_Item.GetItemName(item) / GetItemIconByID / GetItemQualityByID over 1.12's GetItemInfo.
+local function item_id(item)
+    if type(item) == "number" then return item end
+    if type(item) == "string" then
+        local _, _, id = string.find(item, "item:(%d+)")
+        return tonumber(id or item)
+    end
+end
+C_Item.GetItemName = C_Item.GetItemName or function(item)
+    local id = item_id(item)
+    return id and (GetItemInfo(id))
+end
+C_Item.GetItemQualityByID = C_Item.GetItemQualityByID or function(item)
+    local id = item_id(item)
+    if not id then return nil end
+    local _, _, quality = GetItemInfo(id)
+    return quality
+end
+C_Item.GetItemIconByID = C_Item.GetItemIconByID or function(item)
+    local id = item_id(item)
+    if not id then return nil end
+    local _, _, _, _, _, _, _, _, icon = GetItemInfo(id)
+    return icon
+end
+
+-- CreateFrame("EventFrame", ...): a later client's plain frame for event handling.
+do
+    local stock = CreateFrame
+    function CreateFrame(kind, ...)
+        if kind == "EventFrame" then kind = "Frame" end
+        return stock(kind, unpack(arg))
+    end
+end
