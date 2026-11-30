@@ -72,3 +72,87 @@ function GetCurrentChatEvent()
     end
     return nil
 end
+
+-- IsSpellOverlayed(spellID): the later clients' proc glow; 1.12 has none.
+IsSpellOverlayed = IsSpellOverlayed or function() return false end
+
+-- DirtiableMixin: MarkDirty defers the dirty method to the next frame, once however many marks.
+DirtiableMixin = DirtiableMixin or {}
+function DirtiableMixin:SetDirtyMethod(method) self.dirtyMethod = method end
+function DirtiableMixin:IsDirty() return self.isDirty == true end
+function DirtiableMixin:MarkClean() self.isDirty = false end
+function DirtiableMixin:MarkDirty()
+    if self.isDirty then return end
+    self.isDirty = true
+    local owner = self
+    RunNextFrame(function() owner:Clean() end)
+end
+function DirtiableMixin:Clean()
+    if not self.isDirty then return end
+    self:MarkClean()
+    if self.dirtyMethod then self.dirtyMethod(self) end
+end
+
+-- GetCoinTextureString(copper): the later clients draw coin icons with |T escapes, which 1.12's
+-- text has none of; the coins are coloured letters here (12g 34s 56c).
+local function coin_string(money)
+    money = math.floor(tonumber(money) or 0)
+    local g, s, c = math.floor(money / 10000), math.floor(math.mod(money, 10000) / 100), math.mod(money, 100)
+    local out = {}
+    if g > 0 then table.insert(out, "|cffffd700" .. g .. "g|r") end
+    if s > 0 then table.insert(out, "|cffc7c7cf" .. s .. "s|r") end
+    if c > 0 or table.getn(out) == 0 then table.insert(out, "|cffeda55f" .. c .. "c|r") end
+    return table.concat(out, " ")
+end
+GetCoinTextureString = GetCoinTextureString or coin_string
+GetMoneyString = GetMoneyString or coin_string
+C_CurrencyInfo = C_CurrencyInfo or {}
+C_CurrencyInfo.GetCoinTextureString = C_CurrencyInfo.GetCoinTextureString or coin_string
+
+-- C_UnitAuras.GetAuraDispelTypeColor(dispelType): DebuffTypeColor's colour as a ColorMixin.
+C_UnitAuras = C_UnitAuras or {}
+C_UnitAuras.GetAuraDispelTypeColor = C_UnitAuras.GetAuraDispelTypeColor or function(kind)
+    local t = DebuffTypeColor or {}
+    local c = (kind and kind ~= "" and t[kind]) or t["none"] or { r = 0.8, g = 0, b = 0 }
+    return CreateColor(c.r, c.g, c.b, 1)
+end
+UnitAuraBySlot = UnitAuraBySlot or C_UnitAuras.UnitAuraBySlot
+
+-- Later clients' constants.
+COMBAT_LABEL = COMBAT_LABEL or COMBAT or "Combat"
+INVSLOT_FIRST_EQUIPPED = INVSLOT_FIRST_EQUIPPED or 1
+INVSLOT_LAST_EQUIPPED = INVSLOT_LAST_EQUIPPED or 19
+INVSLOT_AMMO = INVSLOT_AMMO or 0
+INVSLOT_HEAD = INVSLOT_HEAD or 1
+INVSLOT_NECK = INVSLOT_NECK or 2
+INVSLOT_SHOULDER = INVSLOT_SHOULDER or 3
+INVSLOT_BODY = INVSLOT_BODY or 4
+INVSLOT_CHEST = INVSLOT_CHEST or 5
+INVSLOT_WAIST = INVSLOT_WAIST or 6
+INVSLOT_LEGS = INVSLOT_LEGS or 7
+INVSLOT_FEET = INVSLOT_FEET or 8
+INVSLOT_WRIST = INVSLOT_WRIST or 9
+INVSLOT_HAND = INVSLOT_HAND or 10
+INVSLOT_FINGER1 = INVSLOT_FINGER1 or 11
+INVSLOT_FINGER2 = INVSLOT_FINGER2 or 12
+INVSLOT_TRINKET1 = INVSLOT_TRINKET1 or 13
+INVSLOT_TRINKET2 = INVSLOT_TRINKET2 or 14
+INVSLOT_BACK = INVSLOT_BACK or 15
+INVSLOT_MAINHAND = INVSLOT_MAINHAND or 16
+INVSLOT_OFFHAND = INVSLOT_OFFHAND or 17
+INVSLOT_RANGED = INVSLOT_RANGED or 18
+INVSLOT_TABARD = INVSLOT_TABARD or 19
+
+-- UnitHasIncomingResurrection(unit): 1.12 sends no resurrection-pending state.
+UnitHasIncomingResurrection = UnitHasIncomingResurrection or function() return false end
+
+-- UnitPower(unit [, powerType]) / UnitPowerMax: the unit's own power type is what 1.12 sends
+-- (UnitMana); another type reads 0.
+UnitPower = UnitPower or function(unit, kind)
+    if kind == nil or kind == UnitPowerType(unit) then return UnitMana(unit) or 0 end
+    return 0
+end
+UnitPowerMax = UnitPowerMax or function(unit, kind)
+    if kind == nil or kind == UnitPowerType(unit) then return UnitManaMax(unit) or 0 end
+    return 0
+end

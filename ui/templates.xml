@@ -65,4 +65,24 @@
     <EditBox name="SearchBoxTemplate" inherits="ClassicAPISearchBoxTemplate" virtual="true"/>
 
     <Frame name="MinimalScrollBar" inherits="VerticalScrollBarTemplate" virtual="true"/>
+    <!-- ScrollingEditBoxTemplate: a multi-line edit box in a scroll frame that answers the
+         ScrollBox calls (lua/scrollbox.lua, ScrollingEditBoxMixin). -->
+    <Frame name="ScrollingEditBoxTemplate" mixin="ScrollingEditBoxMixin" virtual="true">
+        <Frames>
+            <ScrollFrame parentKey="ScrollBox" mixin="ScrollingEditBoxScrollMixin" setAllPoints="true">
+                <ScrollChild>
+                    <EditBox parentKey="EditBox" multiLine="true" autoFocus="false">
+                        <Size><AbsDimension x="100" y="20"/></Size>
+                        <FontString inherits="ChatFontNormal"/>
+                    </EditBox>
+                </ScrollChild>
+                <Scripts>
+                    <OnLoad>ScrollingEditBoxScrollMixin.OnLoad(this)</OnLoad>
+                </Scripts>
+            </ScrollFrame>
+        </Frames>
+        <Scripts>
+            <OnLoad>ScrollingEditBoxMixin.OnLoad(this)</OnLoad>
+        </Scripts>
+    </Frame>
 </Ui>

@@ -6,8 +6,11 @@ use bevy::prelude::*;
 
 use benilla_ui::script::octo_mods::classicapi::spell::{set_spells, SpellRow};
 
+mod combatlog;
+
 pub(crate) fn build(app: &mut App) {
     app.add_systems(Update, (seat_spell_table, seat_creature_tables));
+    combatlog::build(app);
 }
 
 /// Hand `GetSpellInfo` the client's Spell.dbc, once, when the spell catalogs have loaded.
@@ -26,6 +29,7 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
                 icon: d.icon.clone(),
                 cast_ms: spells.cast_times.get(d.casting_time_index).map(|c| c.base_ms.max(0)),
                 range: spells.ranges.get(d.range_index).map(|r| (r.min, r.max)),
+                reagents: d.reagents.iter().filter(|r| r.0 != 0).copied().collect(),
             };
             (id, row)
         })

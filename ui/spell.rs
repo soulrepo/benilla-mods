@@ -15,6 +15,8 @@ pub struct SpellRow {
     /// The base cast time in ms (no haste or level scaling); `None` without a cast-time row.
     pub cast_ms: Option<i32>,
     pub range: Option<(f32, f32)>,
+    /// `Reagent[8]`/`ReagentCount[8]`: the consumed items and counts, empty slots left out.
+    pub reagents: Vec<(u32, u32)>,
 }
 
 struct Table {
@@ -88,6 +90,21 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             if let Some((min, max)) = r.range {
                 t.set("minRange", min)?;
                 t.set("maxRange", max)?;
+            }
+            Ok(Some(t))
+        })?,
+    )?;
+    // GetSpellReagents(spell) -> { { itemID, quantity }, ... }, nil for an unknown spell.
+    c.set(
+        "GetSpellReagents",
+        lua.create_function(|lua, spell: Value| {
+            let Some((_, r)) = row_of(lua, &spell) else { return Ok(None) };
+            let t = lua.create_table()?;
+            for (i, &(item, count)) in r.reagents.iter().enumerate() {
+                let e = lua.create_table()?;
+                e.set("itemID", item)?;
+                e.set("quantity", count)?;
+                t.raw_set(i + 1, e)?;
             }
             Ok(Some(t))
         })?,

@@ -1,4 +1,4 @@
-From 462431d7106790dbbe5d25cf1239dcaa13f62f64 Mon Sep 17 00:00:00 2001
+From 63f02b05dbb9a15a0b66e705ba2cf0205867aac2 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 14:59:37 +0100
 Subject: [PATCH] octo/classicapi: the later clients' XML: parentKey,

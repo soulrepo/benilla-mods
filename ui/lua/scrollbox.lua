@@ -433,7 +433,7 @@ end
 
 function ScrollUtil.RegisterScrollBoxWithScrollBar(box, bar)
     ensure_bar(bar)
-    if not box.frames then Mixin(box, ScrollBoxListMixin); ScrollBoxListMixin.OnLoad(box) end
+    if not box.GetScrollPercentage then Mixin(box, ScrollBoxListMixin); ScrollBoxListMixin.OnLoad(box) end
     box:RegisterCallback("OnScroll", function()
         bar:SetVisibleExtentPercentage(box:GetVisibleExtentPercentage())
         bar:SetScrollPercentage(box:GetScrollPercentage())
@@ -475,3 +475,137 @@ BaseScrollBoxEvents = BaseScrollBoxEvents or {
     OnScroll = "OnScroll", OnLayout = "OnLayout", OnAllowScrollChanged = "OnAllowScrollChanged",
     OnSizeChanged = "OnSizeChanged",
 }
+
+-- ── ScrollingEditBox ─────────────────────────────────────────────────────────────────────────
+-- The template's ScrollBox is a ScrollFrame around the edit box that answers the ScrollBox
+-- calls a scroll bar makes (percentages, OnScroll).
+
+ScrollingEditBoxScrollMixin = CreateFromMixins(CallbackRegistryMixin)
+ScrollingEditBoxScrollMixin:GenerateCallbackEvents({ "OnScroll", "OnLayout", "OnAllowScrollChanged" })
+
+function ScrollingEditBoxScrollMixin:OnLoad()
+    if self.__editScroll then return end
+    self.__editScroll = true
+    CallbackRegistryMixin.OnLoad(self)
+    self:EnableMouseWheel(true)
+    self:SetScript("OnMouseWheel", function() this:ScrollStepInDirection(-(arg1 or 0)) end)
+    self:SetScript("OnScrollRangeChanged", function() this:FullUpdate() end)
+    self:SetScript("OnSizeChanged", function() this:FullUpdate() end)
+    self:SetScript("OnMouseDown", function() if this.EditBox then this.EditBox:SetFocus() end end)
+end
+function ScrollingEditBoxScrollMixin:GetScrollRange() return self:GetVerticalScrollRange() or 0 end
+function ScrollingEditBoxScrollMixin:GetVisibleExtent() return self:GetHeight() or 0 end
+function ScrollingEditBoxScrollMixin:GetExtent() return self:GetScrollRange() + self:GetVisibleExtent() end
+function ScrollingEditBoxScrollMixin:HasScrollableExtent() return self:GetScrollRange() > 0.5 end
+function ScrollingEditBoxScrollMixin:GetDerivedScrollOffset() return self:GetVerticalScroll() or 0 end
+function ScrollingEditBoxScrollMixin:GetScrollPercentage()
+    local range = self:GetScrollRange()
+    if range <= 0 then return 0 end
+    return (self:GetVerticalScroll() or 0) / range
+end
+function ScrollingEditBoxScrollMixin:GetVisibleExtentPercentage()
+    local ext = self:GetExtent()
+    if ext <= 0 then return 1 end
+    return math.min(1, self:GetVisibleExtent() / ext)
+end
+function ScrollingEditBoxScrollMixin:SetScrollPercentage(p)
+    p = math.max(0, math.min(1, p or 0))
+    self:SetVerticalScroll(p * self:GetScrollRange())
+    self:TriggerEvent("OnScroll", p)
+end
+function ScrollingEditBoxScrollMixin:ScrollStepInDirection(dir)
+    local range = self:GetScrollRange()
+    if range <= 0 then return end
+    local v = math.max(0, math.min(range, (self:GetVerticalScroll() or 0) + (dir or 0) * 30))
+    self:SetVerticalScroll(v)
+    self:TriggerEvent("OnScroll", v / range)
+end
+function ScrollingEditBoxScrollMixin:ScrollInDirection(p, dir) self:ScrollStepInDirection(dir) end
+function ScrollingEditBoxScrollMixin:ScrollToBegin() self:SetScrollPercentage(0) end
+function ScrollingEditBoxScrollMixin:ScrollToEnd() self:FullUpdate(); self:SetScrollPercentage(1) end
+function ScrollingEditBoxScrollMixin:FullUpdate()
+    local eb = self.EditBox
+    local w = self:GetWidth()
+    if eb and w and w > 0 then eb:SetWidth(w) end
+    if self.UpdateScrollChildRect then self:UpdateScrollChildRect() end
+    local range = self:GetScrollRange()
+    if (self:GetVerticalScroll() or 0) > range then self:SetVerticalScroll(range) end
+    self:TriggerEvent("OnScroll", self:GetScrollPercentage())
+end
+ScrollingEditBoxScrollMixin.Update = ScrollingEditBoxScrollMixin.FullUpdate
+function ScrollingEditBoxScrollMixin:Layout() self:FullUpdate() end
+function ScrollingEditBoxScrollMixin:SetInterpolateScroll() end
+function ScrollingEditBoxScrollMixin:GetScrollTarget() return self.EditBox end
+
+ScrollingEditBoxMixin = CreateFromMixins(CallbackRegistryMixin)
+ScrollingEditBoxMixin:GenerateCallbackEvents({ "OnTabPressed", "OnTextChanged", "OnCursorChanged",
+    "OnFocusGained", "OnFocusLost", "OnEnterPressed", "OnEscapePressed" })
+
+function ScrollingEditBoxMixin:OnLoad()
+    if self.__editBoxLoaded then return end
+    self.__editBoxLoaded = true
+    CallbackRegistryMixin.OnLoad(self)
+    local box = self:GetScrollBox()
+    if box and not box.__editScroll then Mixin(box, ScrollingEditBoxScrollMixin); box:OnLoad() end
+    local eb = self:GetEditBox()
+    if not eb then return end
+    local owner = self
+    eb:SetAutoFocus(false)
+    if self.maxLetters and self.maxLetters > 0 then eb:SetMaxLetters(self.maxLetters) end
+    if self.fontName and _G[self.fontName] then eb:SetFontObject(_G[self.fontName]) end
+    if self.textColor then eb:SetTextColor(self.textColor:GetRGB()) end
+    eb:SetScript("OnTextChanged", function()
+        box:FullUpdate()
+        owner:TriggerEvent("OnTextChanged", eb, arg1)
+    end)
+    eb:SetScript("OnEscapePressed", function()
+        eb:ClearFocus()
+        owner:TriggerEvent("OnEscapePressed", eb)
+    end)
+    eb:SetScript("OnEnterPressed", function() owner:TriggerEvent("OnEnterPressed", eb) end)
+    eb:SetScript("OnTabPressed", function() owner:TriggerEvent("OnTabPressed", eb) end)
+    eb:SetScript("OnEditFocusGained", function() owner:TriggerEvent("OnFocusGained", eb) end)
+    eb:SetScript("OnEditFocusLost", function() owner:TriggerEvent("OnFocusLost", eb) end)
+    eb:SetScript("OnCursorChanged", function()
+        -- keep the caret's line in view: arg2 is its y (negative, from the top), arg4 its height
+        local y, h = -(arg2 or 0), arg4 or 0
+        local top = box:GetVerticalScroll() or 0
+        local view = box:GetHeight() or 0
+        if y < top then
+            box:SetVerticalScroll(y)
+        elseif y + h > top + view then
+            box:SetVerticalScroll(math.min(box:GetScrollRange(), y + h - view))
+        end
+        owner:TriggerEvent("OnCursorChanged", eb, arg1, arg2, arg3, arg4)
+    end)
+    box:FullUpdate()
+end
+function ScrollingEditBoxMixin:GetScrollBox() return self.ScrollBox end
+function ScrollingEditBoxMixin:GetEditBox() return self.ScrollBox and self.ScrollBox.EditBox end
+function ScrollingEditBoxMixin:SetText(text) self:GetEditBox():SetText(text or "") end
+function ScrollingEditBoxMixin:GetText() return self:GetEditBox():GetText() end
+ScrollingEditBoxMixin.GetInputText = ScrollingEditBoxMixin.GetText
+function ScrollingEditBoxMixin:ClearText() self:SetText("") end
+function ScrollingEditBoxMixin:SetFocus() self:GetEditBox():SetFocus() end
+function ScrollingEditBoxMixin:ClearFocus() self:GetEditBox():ClearFocus() end
+function ScrollingEditBoxMixin:HasFocus() local eb = self:GetEditBox(); return eb.HasFocus and eb:HasFocus() end
+function ScrollingEditBoxMixin:SetFontObject(font) self:GetEditBox():SetFontObject(font) end
+function ScrollingEditBoxMixin:GetFontObject() local eb = self:GetEditBox(); return eb.GetFontObject and eb:GetFontObject() end
+function ScrollingEditBoxMixin:SetTextColor(r, g, b, a) self:GetEditBox():SetTextColor(r, g, b, a) end
+function ScrollingEditBoxMixin:SetCursorPosition(pos)
+    local eb = self:GetEditBox()
+    if eb.SetCursorPosition then eb:SetCursorPosition(pos) end
+end
+function ScrollingEditBoxMixin:GetCursorPosition()
+    local eb = self:GetEditBox()
+    return eb.GetCursorPosition and eb:GetCursorPosition() or 0
+end
+function ScrollingEditBoxMixin:SetEnabled(on)
+    local eb = self:GetEditBox()
+    if on then eb:EnableMouse(true) else eb:ClearFocus(); eb:EnableMouse(false) end
+end
+function ScrollingEditBoxMixin:SetDefaultText() end
+function ScrollingEditBoxMixin:SetDefaultTextEnabled() end
+function ScrollingEditBoxMixin:SetInterpolateScroll() end
+function ScrollingEditBoxMixin:ScrollToBegin() self:GetScrollBox():ScrollToBegin() end
+function ScrollingEditBoxMixin:ScrollToEnd() self:GetScrollBox():ScrollToEnd() end

@@ -188,6 +188,19 @@ do
         methods.GetUnscaledWidth = methods.GetUnscaledWidth or function(self) return self:GetWidth() end
         methods.GetUnscaledHeight = methods.GetUnscaledHeight or function(self) return self:GetHeight() end
         methods.SetIgnoreParentAlpha = methods.SetIgnoreParentAlpha or noop
+        -- IsMouseOver([top, bottom, left, right]): the cursor inside the frame's rect, each edge
+        -- moved out by its offset (top and right up and right, bottom and left down and left).
+        if methods.GetLeft and methods.GetEffectiveScale then
+            methods.IsMouseOver = methods.IsMouseOver or function(self, top, bottom, left, right)
+                local l, r, t, b = self:GetLeft(), self:GetRight(), self:GetTop(), self:GetBottom()
+                if not (l and r and t and b) then return false end
+                local x, y = GetCursorPosition()
+                local s = self:GetEffectiveScale()
+                x, y = x / s, y / s
+                return x >= l + (left or 0) and x <= r + (right or 0)
+                    and y >= b + (bottom or 0) and y <= t + (top or 0)
+            end
+        end
         methods.SetIgnoreParentScale = methods.SetIgnoreParentScale or noop
         methods.SetSnapToPixelGrid = methods.SetSnapToPixelGrid or noop
         methods.SetTexelSnappingBias = methods.SetTexelSnappingBias or noop
@@ -198,6 +211,11 @@ do
                 or function(self, on) self:EnableMouse(on) end
             methods.SetMouseMotionEnabled = methods.SetMouseMotionEnabled
                 or function(self, on) self:EnableMouse(on) end
+        end
+        if methods.SetTextFontObject and not methods.SetNormalFontObject then
+            methods.SetNormalFontObject = function(self, font) return self:SetTextFontObject(font) end
+            methods.GetNormalFontObject = methods.GetNormalFontObject
+                or function(self) return self.GetTextFontObject and self:GetTextFontObject() end
         end
         if methods.SetText then
             methods.SetFormattedText = methods.SetFormattedText

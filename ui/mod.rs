@@ -4,9 +4,10 @@
 
 pub mod auras;
 pub mod creature;
+pub mod message_frame;
 pub mod spell;
 
-use mlua::{Lua, Value};
+use mlua::{Lua, MultiValue, Value};
 
 use crate::script::Model;
 
@@ -70,10 +71,15 @@ const CHUNKS: &[(&str, &str)] = &[
     ("timer.lua", include_str!("lua/timer.lua")),
     ("unit.lua", include_str!("lua/unit.lua")),
     ("attributes.lua", include_str!("lua/attributes.lua")),
+    ("combatlog.lua", include_str!("lua/combatlog.lua")),
     ("late.lua", include_str!("lua/late.lua")),
 ];
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
+    crate::script::glue::octo_add_events(&[
+        "CLASSICAPI_COMBAT_LOG_RAW", "COMBAT_LOG_EVENT_UNFILTERED", "COMBAT_LOG_EVENT",
+        "ACTION_RANGE_CHECK_UPDATE",
+    ]);
     let g = lua.globals();
     // __classicapi_fire(event, ...): raise an event to the frames registered for it, from the Lua
     // half (the later clients' events this mod produces in Lua).
@@ -99,6 +105,30 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     spell::install(lua)?;
     creature::install(lua)?;
     auras::install(lua)?;
+    message_frame::install(lua)?;
+    // GetInventoryItemDurability(slot) -> current, maximum; nothing for an item without.
+    g.set(
+        "GetInventoryItemDurability",
+        lua.create_function(|lua, slot: Value| {
+            let slot = match slot {
+                Value::Integer(i) => i,
+                Value::Number(n) => n as i64,
+                _ => return Ok(MultiValue::new()),
+            };
+            let Ok(slot) = usize::try_from(slot) else { return Ok(MultiValue::new()) };
+            let d = {
+                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                crate::script::char_stats::own_inv_view(lua, &model, slot).and_then(|v| v.durability)
+            };
+            Ok(match d {
+                Some((cur, max)) if max > 0 => MultiValue::from_vec(vec![
+                    Value::Integer(i64::from(cur)),
+                    Value::Integer(i64::from(max)),
+                ]),
+                _ => MultiValue::new(),
+            })
+        })?,
+    )?;
 
     // The two globals this mod's parser patch compiles 5.1 syntax into (patches/0001).
     // `#e`: a string's length, else the table's size as 1.12 counts it.
@@ -178,6 +208,48 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                     if let Err(e) = installer.call::<()>(t) {
                         eprintln!("classicapi: {name} installer: {e}");
                     }
+                }
+            }
+            // grom's region and flag installers take `W`, the method tables by class name; here
+            // `W.Frame` writes to every frame kind's table, and only what a table lacks.
+            Ok(Value::Function(installer))
+                if *name == "ref_widgets_region.lua" || *name == "ref_widgets_flags.lua" =>
+            {
+                let w: mlua::Table = lua
+                    .load(
+                        r#"local function methods(o) local mt = o and getmetatable(o)
+                            local m = mt and mt.__index; if type(m) == "table" then return m end end
+                        local function writer(list)
+                            return setmetatable({}, {
+                                __index = function(_, k) return list[1] and list[1][k] end,
+                                __newindex = function(_, k, v)
+                                    for _, m in ipairs(list) do if m[k] == nil then rawset(m, k, v) end end
+                                end })
+                        end
+                        local host = CreateFrame("Frame"); host:Hide()
+                        local by, frames, seen = {}, {}, {}
+                        for _, k in ipairs({ "Frame", "Button", "CheckButton", "EditBox", "ScrollFrame",
+                            "Slider", "StatusBar", "MessageFrame", "ScrollingMessageFrame", "Model",
+                            "PlayerModel", "GameTooltip", "ColorSelect", "SimpleHTML", "Minimap" }) do
+                            local ok, f = pcall(CreateFrame, k)
+                            local m = ok and methods(f)
+                            if m then by[k] = m; if not seen[m] then seen[m] = true; table.insert(frames, m) end end
+                            if ok and f.Hide then f:Hide() end
+                        end
+                        local W = { Frame = writer(frames) }
+                        for k, m in pairs(by) do if k ~= "Frame" then W[k] = writer({ m }) end end
+                        W.LootButton = W.Button
+                        W.DressUpModel = W.PlayerModel or W.Model
+                        W.TabardModel = W.PlayerModel or W.Model
+                        W.PlayerModel = W.PlayerModel or W.Model
+                        W.Texture = writer({ methods(host:CreateTexture()) })
+                        W.FontString = writer({ methods(host:CreateFontString()) })
+                        return W"#,
+                    )
+                    .set_name("@ClassicAPI\\widget-tables")
+                    .call(())?;
+                if let Err(e) = installer.call::<()>(w) {
+                    eprintln!("classicapi: {name} installer: {e}");
                 }
             }
             Ok(_) => {}

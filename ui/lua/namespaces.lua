@@ -154,6 +154,20 @@ C_AddOns.LoadAddOn = C_AddOns.LoadAddOn or LoadAddOn
 C_AddOns.EnableAddOn = C_AddOns.EnableAddOn or EnableAddOn
 C_AddOns.DisableAddOn = C_AddOns.DisableAddOn or DisableAddOn
 C_AddOns.IsAddOnLoadOnDemand = C_AddOns.IsAddOnLoadOnDemand or IsAddOnLoadOnDemand
+C_AddOns.GetAddOnDependencies = C_AddOns.GetAddOnDependencies or GetAddOnDependencies
+-- GetAddOnOptionalDependencies(index | name): the .toc's OptionalDeps, one return each.
+C_AddOns.GetAddOnOptionalDependencies = C_AddOns.GetAddOnOptionalDependencies or function(a)
+    local name = a
+    if type(a) == "number" then name = GetAddOnInfo(a) end
+    if not name then return end
+    local ok, raw = pcall(GetAddOnMetadata, name, "OptionalDeps")
+    if not (ok and raw) then ok, raw = pcall(GetAddOnMetadata, name, "OptionalDependencies") end
+    if not (ok and raw) then return end
+    local out = {}
+    for dep in string.gfind(raw, "[^,%s]+") do table.insert(out, dep) end
+    return unpack(out)
+end
+GetAddOnOptionalDependencies = GetAddOnOptionalDependencies or C_AddOns.GetAddOnOptionalDependencies
 
 -- C_ColorUtil: color codes and the HSV helpers ColorMixin uses.
 C_ColorUtil = C_ColorUtil or {}

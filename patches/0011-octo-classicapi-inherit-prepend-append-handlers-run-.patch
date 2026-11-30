@@ -1,0 +1,30 @@
+From 8fc1f3c0bf44cb4fad31884ddec58a0080b88e9a Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 15:37:57 +0100
+Subject: [PATCH] octo/classicapi: inherit=prepend/append handlers run (a 5.0
+ main chunk has no varargs)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/loader/octo_xml.rs | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/crates/benilla-ui/src/loader/octo_xml.rs b/crates/benilla-ui/src/loader/octo_xml.rs
+index e3304cc74..3c1daf883 100644
+--- a/crates/benilla-ui/src/loader/octo_xml.rs
++++ b/crates/benilla-ui/src/loader/octo_xml.rs
+@@ -138,7 +138,9 @@ pub(super) fn combine(
+         Some("append") => (old, new),
+         _ => return Some(new),
+     };
+-    lua.load("local a, b = ...; return function(...) a(unpack(arg)); return b(unpack(arg)) end")
+-        .call::<mlua::Function>(order)
++    // A 5.0 main chunk has no varargs, so the pair goes in through a returned function.
++    lua.load("return function(a, b) return function(...) a(unpack(arg)); return b(unpack(arg)) end end")
++        .call::<mlua::Function>(())
++        .and_then(|make| make.call::<mlua::Function>(order))
+         .ok()
+ }
+-- 
+2.56.1
+
