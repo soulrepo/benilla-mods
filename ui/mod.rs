@@ -2,6 +2,8 @@
 //! 1.12. Built from what the installed addons actually call (`octo/octo survey`), not the whole
 //! DLL. grom's benilla-octo `script/compat/classic_api/` is the reference.
 
+pub mod spell;
+
 use mlua::{Lua, Value};
 
 use crate::script::Model;
@@ -10,10 +12,12 @@ use crate::script::Model;
 const CHUNKS: &[(&str, &str)] = &[
     ("lua51.lua", include_str!("lua/lua51.lua")),
     ("timer.lua", include_str!("lua/timer.lua")),
+    ("unit.lua", include_str!("lua/unit.lua")),
 ];
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();
+    spell::install(lua)?;
 
     // The two globals this mod's parser patch compiles 5.1 syntax into (patches/0001).
     // `#e`: a string's length, else the table's size as 1.12 counts it.

@@ -7,7 +7,8 @@ addons call (`octo/octo survey` ranks them), not by porting the whole DLL.
 | Surface | State |
 |---|---|
 | `C_Timer.After`, `NewTimer`, `NewTicker` | done (Lua) |
-| `UnitGUID` | done |
+| `UnitGUID`, `UnitClassBase`, `UnitRaceBase` | done |
+| `GetSpellInfo` (id or name) | done (Spell.dbc, fed by the app half; untested in-game) |
 | String methods `("x"):match()` (VM patch 0002), `select`, `string.match`, `string.gmatch` | done |
 | Lua 5.1 syntax (`#`, `...`) | done (parser patch 0001; `...` in a file is the addon name and a private table) |
 | `C_Item`, `C_UnitAuras`, `C_Spell`, `C_NamePlate`, `C_LossOfControl` | todo |
