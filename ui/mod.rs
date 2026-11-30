@@ -4,6 +4,7 @@
 
 pub mod auras;
 pub mod creature;
+pub mod loot;
 pub mod message_frame;
 pub mod spell;
 
@@ -89,7 +90,7 @@ pub fn set_spell_bonus(bonus: [i32; 7]) {
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     crate::script::glue::octo_add_events(&[
         "CLASSICAPI_COMBAT_LOG_RAW", "COMBAT_LOG_EVENT_UNFILTERED", "COMBAT_LOG_EVENT",
-        "ACTION_RANGE_CHECK_UPDATE", "PLAYER_SWING", "PLAYER_SWING_RANGE_UPDATE",
+        "ACTION_RANGE_CHECK_UPDATE", "PLAYER_SWING", "PLAYER_SWING_RANGE_UPDATE", "LOOT_SCAN_COMPLETED",
     ]);
     let g = lua.globals();
     // __classicapi_fire(event, ...): raise an event to the frames registered for it, from the Lua
@@ -117,6 +118,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     creature::install(lua)?;
     auras::install(lua)?;
     message_frame::install(lua)?;
+    loot::install(lua)?;
     // __classicapi_item_class(itemID) -> classID, subClassID, inventoryType, itemLevel, maxCount,
     // quality, off the item template cache; asks
     // for an uncached one, as GetItemInfo does.

@@ -1,0 +1,45 @@
+From 80638d5a41825cf0b42ae6b17b3b45574d767628 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 17:54:37 +0100
+Subject: [PATCH] octo/classicapi: a corpse the C_Loot walk opened answers the
+ walk, not the loot window
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_loot/mod.rs | 4 ++++
+ crates/benilla-app/src/ui_loot/net.rs | 4 ++++
+ 2 files changed, 8 insertions(+)
+
+diff --git a/crates/benilla-app/src/ui_loot/mod.rs b/crates/benilla-app/src/ui_loot/mod.rs
+index 548d4fc85..eeaf307f4 100644
+--- a/crates/benilla-app/src/ui_loot/mod.rs
++++ b/crates/benilla-app/src/ui_loot/mod.rs
+@@ -960,6 +960,10 @@ impl Default for LootConfig {
+     }
+ }
+ 
++/// benilla-octo (ClassicAPI): the corpse `C_Loot.LootAllCorpses` is walking, 0 for none. Its
++/// `SMSG_LOOT_RESPONSE` is the walk's (the classicapi mod's app half), not the loot window's.
++pub(crate) static OCTO_QUIET_LOOT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
+ /// The loot-target latch, the reference's `[player+0x1d28]` guid: a loot session is open on this
+ /// object; kneeling is [`LootKneel`]'s question. Armed at the `CMSG_LOOT` send
+ /// (`0x5df253`/`0x5df40d`), at `SMSG_SPELL_GO` for an `OPEN_LOCK` on a chest (`0x6e831b`), by an
+diff --git a/crates/benilla-app/src/ui_loot/net.rs b/crates/benilla-app/src/ui_loot/net.rs
+index 066a05da5..4654be5ec 100644
+--- a/crates/benilla-app/src/ui_loot/net.rs
++++ b/crates/benilla-app/src/ui_loot/net.rs
+@@ -52,6 +52,10 @@ fn on_response(
+     else {
+         return;
+     };
++    // benilla-octo (ClassicAPI): a corpse the loot walk opened answers the walk alone.
++    if guid != 0 && guid == super::OCTO_QUIET_LOOT.load(std::sync::atomic::Ordering::Relaxed) {
++        return;
++    }
+     let Some(latch_before) = set.p0().select(guid, loot_type) else {
+         return;
+     };
+-- 
+2.56.1
+
