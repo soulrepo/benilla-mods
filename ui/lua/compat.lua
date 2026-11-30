@@ -174,10 +174,25 @@ end
 -- C_Item.GetItemSetID(item): no item-set column reaches this half yet; nil is "not in a set".
 C_Item.GetItemSetID = C_Item.GetItemSetID or function() return nil end
 
--- securecallfunction(f, ...): call f, its errors to the error handler; 1.12 has no taint.
+-- securecallfunction(f, ...) / securecall(f, ...): call f; an error goes to the error handler
+-- and the caller goes on (pfUI loads each module and skin this way, so one failing module does
+-- not stop the rest). 1.12 has no taint.
 if not securecallfunction then
     function securecallfunction(f, ...)
-        return f(unpack(arg))
+        local r = { pcall(f, unpack(arg)) }
+        if not r[1] then
+            local handler = geterrorhandler and geterrorhandler()
+            if handler then handler(r[2]) end
+            return
+        end
+        table.remove(r, 1)
+        return unpack(r)
+    end
+end
+if not securecall then
+    function securecall(f, ...)
+        if type(f) == "string" then f = getglobal(f) end
+        return securecallfunction(f, unpack(arg))
     end
 end
 
