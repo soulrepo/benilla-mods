@@ -1,0 +1,58 @@
+From 6fd82ba059887e5608938356b96306bf6b84d46c Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 11:14:52 +0100
+Subject: [PATCH] octo/classicapi: set the string metatable through
+ setmetatable("", t), no new global
+
+A new base global moved the client's _G layout; setmetatable taking a string as
+its first argument does the same job without one.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-lua/src/lib_base.rs | 22 ++++++++++------------
+ 1 file changed, 10 insertions(+), 12 deletions(-)
+
+diff --git a/crates/benilla-lua/src/lib_base.rs b/crates/benilla-lua/src/lib_base.rs
+index 582b03e4..58e2ad1b 100644
+--- a/crates/benilla-lua/src/lib_base.rs
++++ b/crates/benilla-lua/src/lib_base.rs
+@@ -36,7 +36,6 @@ pub fn open(vm: &mut Vm, host: crate::heap::NativeFn) {
+     vm.register("error", error);
+     vm.register("getmetatable", getmetatable);
+     vm.register("setmetatable", setmetatable);
+-    vm.register("__benilla_setstringmeta", set_string_meta);
+     vm.register("getfenv", getfenv);
+     vm.register("setfenv", setfenv);
+     vm.register("next", next);
+@@ -97,18 +96,17 @@ fn getmetatable(vm: &mut Vm, nargs: usize) -> R<usize> {
+     }))
+ }
+ 
+-/// benilla-octo (ClassicAPI): `__benilla_setstringmeta(t)` makes `t` (or nil) the metatable all
+-/// strings share, which 5.0 has no other way to set.
+-fn set_string_meta(vm: &mut Vm, nargs: usize) -> R<usize> {
+-    vm.heap.string_meta = match vm.arg(nargs, 0).unpack() {
+-        V::Table(m) => Some(m),
+-        V::Nil => None,
+-        _ => return Err(vm.arg_error(1, "nil or table expected")),
+-    };
+-    Ok(0)
+-}
+-
+ fn setmetatable(vm: &mut Vm, nargs: usize) -> R<usize> {
++    // benilla-octo (ClassicAPI): `setmetatable("", t)` sets the metatable every string shares,
++    // which 5.1's string methods need and 5.0 has no other way to set.
++    if let V::Str(_) = vm.arg(nargs, 0).unpack() {
++        vm.heap.string_meta = match vm.arg(nargs, 1).unpack() {
++            V::Table(m) => Some(m),
++            V::Nil => None,
++            _ => return Err(vm.arg_error(2, "nil or table expected")),
++        };
++        return Ok(vm.ret1(vm.arg(nargs, 0)));
++    }
+     let mt = vm.arg(nargs, 1);
+     let t = vm.check_table(nargs, 1)?;
+     let mt = match mt.unpack() {
+-- 
+2.56.1
+

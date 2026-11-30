@@ -1,0 +1,51 @@
+From caa499f0db3b693aa35fb42aa0e9f9ce3cbd0769 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 11:14:52 +0100
+Subject: [PATCH] octo/classicapi: 5.1's 60 upvalues, not 5.0's 32
+
+Code written for ClassicAPI's 5.1 closes over more than 32 upvalues (VuhDo).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-lua/src/parse.rs   | 5 +++--
+ crates/benilla-lua/tests/lua50.rs | 7 ++++---
+ 2 files changed, 7 insertions(+), 5 deletions(-)
+
+diff --git a/crates/benilla-lua/src/parse.rs b/crates/benilla-lua/src/parse.rs
+index ec933bf4..c8105c3b 100644
+--- a/crates/benilla-lua/src/parse.rs
++++ b/crates/benilla-lua/src/parse.rs
+@@ -13,8 +13,9 @@ use crate::proto::*;
+ 
+ /// The client's `MAXVARS` (`0x6fd8fc`): active locals per function.
+ const MAXVARS: usize = 200;
+-/// The client's `MAXUPVALUES`, 5.0's 32 (`0x6fdfdc`).
+-const MAXUPVALUES: usize = 32;
++/// The client's `MAXUPVALUES` is 5.0's 32 (`0x6fdfdc`); benilla-octo (ClassicAPI) takes 5.1's
++/// 60, which code written for ClassicAPI's 5.1 reaches.
++const MAXUPVALUES: usize = 60;
+ /// The client's `LUA_MAXPARAMS`, 5.0's 100 (`0x6fdac7`): a function's parameters, `self` among
+ /// them and `arg` not.
+ const MAXPARAMS: usize = 100;
+diff --git a/crates/benilla-lua/tests/lua50.rs b/crates/benilla-lua/tests/lua50.rs
+index cf5eef69..5451e835 100644
+--- a/crates/benilla-lua/tests/lua50.rs
++++ b/crates/benilla-lua/tests/lua50.rs
+@@ -81,10 +81,11 @@ fn parser_limits_are_the_clients() {
+             .join(",")
+     };
+     let ups = |n: usize| format!("local {}\nf = function() return {} end", names(n), names(n));
+-    assert_eq!(compile_error(&ups(32)), "ok");
++    // benilla-octo (ClassicAPI): 5.1's 60, not the client's 32.
++    assert_eq!(compile_error(&ups(60)), "ok");
+     assert_eq!(
+-        compile_error(&ups(33)),
+-        "t:2: too many upvalues (limit=32) near `end'"
++        compile_error(&ups(61)),
++        "t:2: too many upvalues (limit=60) near `end'"
+     );
+     let params = |pre: &str, n: usize, post: &str| {
+         compile_error(&format!("function {pre}({}{post}) end", names(n)))
+-- 
+2.56.1
+

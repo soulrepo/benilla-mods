@@ -39,6 +39,5 @@ if not math.fmod then math.fmod = math.mod end
 if not table.wipe and wipe then table.wipe = wipe end
 
 -- ("x"):upper(): every string indexes the string library.
-if __benilla_setstringmeta then
-    __benilla_setstringmeta({ __index = string })
-end
+-- (The VM patch lets setmetatable take a string for this.)
+pcall(setmetatable, "", { __index = string })
