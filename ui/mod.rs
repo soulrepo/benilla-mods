@@ -2,9 +2,30 @@
 //! functions it adds. Ported from grom's benilla-octo `script/compat/superwow.rs`, onto current
 //! upstream benilla's script host.
 
-use mlua::{Lua, Value};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use mlua::{Lua, MultiValue, Value};
 
 use crate::script::Model;
+
+/// One `Spell.dbc` row as `SpellInfo` answers it.
+pub struct SpellRow {
+    pub name: String,
+    /// The rank text, empty for a rankless spell (as 1.12's `GetSpellName` answers there).
+    pub rank: String,
+    pub icon: Option<String>,
+    /// The `SpellRange.dbc` row's min and max, unmodified.
+    pub range: Option<(f32, f32)>,
+}
+
+/// Every spell the client data holds, set once by this mod's app half when the DBCs load.
+static SPELLS: OnceLock<HashMap<u32, SpellRow>> = OnceLock::new();
+
+/// Seat the spell table (`app/mod.rs`); a second call is ignored.
+pub fn set_spells(rows: HashMap<u32, SpellRow>) {
+    let _ = SPELLS.set(rows);
+}
 
 /// `SuperWoWhook.dll` carries `superwowInfo.lua`, which assigns these verbatim. The version is a
 /// string, as the DLL's: addons read it through `tonumber` or for truthiness.
@@ -78,6 +99,32 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 .filter(|id| *id != 0)
                 .and_then(|id| model.quest_store.records.get(&id).map(|r| (id, r)))
                 .map(|(id, r)| quest_link(id, r.level, &r.title)))
+        })?,
+    )?;
+
+    // SpellInfo(spellId) -> name, rank, texture, minRange, maxRange, for any spell in the
+    // client's Spell.dbc, not only the player's book. Nothing for an unknown id. Without a range
+    // row the pair is nil, not 0, which an addon would read as melee.
+    g.set(
+        "SpellInfo",
+        lua.create_function(|lua, spell_id: Value| {
+            let id = crate::script::binding_abi::is_number(lua, spell_id)
+                .filter(|n| *n >= 0.0 && n.is_finite())
+                .map(|n| n as u32);
+            let Some(row) = id.and_then(|id| SPELLS.get()?.get(&id)) else {
+                return Ok(MultiValue::new());
+            };
+            let s = |t: &str| lua.create_string(t).map(Value::String);
+            Ok(MultiValue::from_vec(vec![
+                s(&row.name)?,
+                s(&row.rank)?,
+                match &row.icon {
+                    Some(icon) => s(icon)?,
+                    None => Value::Nil,
+                },
+                row.range.map_or(Value::Nil, |(min, _)| Value::Number(f64::from(min))),
+                row.range.map_or(Value::Nil, |(_, max)| Value::Number(f64::from(max))),
+            ]))
         })?,
     )?;
 

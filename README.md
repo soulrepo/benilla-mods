@@ -20,5 +20,6 @@ is the reference.
 | `SUPERWOW_VERSION`, `SUPERWOW_STRING` | done |
 | `GetQuestIDForLogIndex`, `GetQuestLinkForLogIndex`, `GetQuestLinkForID` | done (log only) |
 | Unit ids `mark1`–`mark8`, `owner`, GUID tokens | todo (needs a unit-token hook) |
-| `UnitPosition`, `CursorPosition`, `SetMouseoverUnit`, `SpellInfo`, ... | todo |
+| `SpellInfo` | done (any spell in Spell.dbc) |
+| `UnitPosition`, `CursorPosition`, `SetMouseoverUnit`, ... | todo |
 | `UNIT_CASTEVENT`, `RAW_COMBATLOG`, `CREATE_CHATBUBBLE` | todo (app side) |
