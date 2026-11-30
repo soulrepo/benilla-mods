@@ -27,5 +27,7 @@ is the reference.
 | Unit id `owner` | todo |
 | `SpellInfo` | done (any spell in Spell.dbc) |
 | `SetMouseoverUnit` (core patch 0003) | done |
+| `CastSpellByName(spell, unit)` (cast on a unit or guid; Puppeteer) | done (clear target, cast, target the unit, restore) |
+| GUID tokens with `target` hops (core patch 0004) | done |
 | `UnitPosition`, `CursorPosition`, ... | todo |
 | `UNIT_CASTEVENT`, `RAW_COMBATLOG`, `CREATE_CHATBUBBLE` | todo (app side) |

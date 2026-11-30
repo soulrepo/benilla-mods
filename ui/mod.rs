@@ -205,6 +205,38 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             end
             SetCVar("autoLootDefault", (on and on ~= 0 and on ~= "0") and "1" or "0")
         end
+        -- CastSpellByName(spell[, unit]): SuperWoW's second argument may name a unit (or a guid)
+        -- to cast on, not just 1.12's onSelf flag. Done the way pre-SuperWoW healing addons did:
+        -- cast with no target in the way, put the spell on the unit, then restore the target.
+        do
+            local stock = CastSpellByName
+            function CastSpellByName(spell, unit)
+                if type(unit) ~= "string" or unit == "" then
+                    return stock(spell, unit)
+                end
+                if not UnitExists(unit) then
+                    return stock(spell)
+                end
+                if UnitIsUnit(unit, "player") then
+                    return stock(spell, 1)
+                end
+                if UnitExists("target") and UnitIsUnit(unit, "target") then
+                    return stock(spell)
+                end
+                local hadTarget = UnitExists("target")
+                if hadTarget then ClearTarget() end
+                stock(spell)
+                if SpellIsTargeting() then
+                    if SpellCanTargetUnit == nil or SpellCanTargetUnit(unit) then
+                        SpellTargetUnit(unit)
+                    else
+                        SpellStopTargeting()
+                    end
+                end
+                if hadTarget then TargetLastTarget() end
+            end
+        end
+
         -- Clickthrough([0|1]): click through lootless corpses. Stored and answered only for now:
         -- the world pick does not read it yet.
         local clickthrough = 0
