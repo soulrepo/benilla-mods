@@ -114,3 +114,37 @@ C_AddOns.LoadAddOn = C_AddOns.LoadAddOn or LoadAddOn
 C_AddOns.EnableAddOn = C_AddOns.EnableAddOn or EnableAddOn
 C_AddOns.DisableAddOn = C_AddOns.DisableAddOn or DisableAddOn
 C_AddOns.IsAddOnLoadOnDemand = C_AddOns.IsAddOnLoadOnDemand or IsAddOnLoadOnDemand
+
+-- C_ColorUtil: color codes and the HSV helpers ColorMixin uses.
+C_ColorUtil = C_ColorUtil or {}
+local function byte(v) v = math.floor((tonumber(v) or 0) * 255 + 0.5); if v < 0 then return 0 elseif v > 255 then return 255 end return v end
+C_ColorUtil.GenerateTextColorCode = C_ColorUtil.GenerateTextColorCode or function(c)
+    return string.format("%02x%02x%02x%02x", byte(c.a or 1), byte(c.r), byte(c.g), byte(c.b))
+end
+C_ColorUtil.WrapTextInColor = C_ColorUtil.WrapTextInColor or function(text, c)
+    return "|c" .. C_ColorUtil.GenerateTextColorCode(c) .. tostring(text) .. "|r"
+end
+C_ColorUtil.ConvertRGBToHSV = C_ColorUtil.ConvertRGBToHSV or function(r, g, b)
+    local max, min = math.max(r, g, b), math.min(r, g, b)
+    local d, h = max - min, 0
+    if d > 0 then
+        if max == r then h = math.mod((g - b) / d, 6)
+        elseif max == g then h = (b - r) / d + 2
+        else h = (r - g) / d + 4 end
+        h = h * 60
+        if h < 0 then h = h + 360 end
+    end
+    return h, (max > 0) and d / max or 0, max
+end
+C_ColorUtil.ConvertHSVToHSL = C_ColorUtil.ConvertHSVToHSL or function(h, s, v)
+    local l = v * (1 - s / 2)
+    local sl = (l == 0 or l == 1) and 0 or (v - l) / math.min(l, 1 - l)
+    return h, sl, l
+end
+
+-- Totem slots: 1.12 reports none to the UI, so no slot holds a totem.
+GetTotemTimeLeft = GetTotemTimeLeft or function() return 0 end
+GetTotemInfo = GetTotemInfo or function() return false, "", 0, 0, "" end
+
+-- C_QuestLog.IsQuestDataCachedByID: quest text is asked for on demand here; report it cached.
+C_QuestLog.IsQuestDataCachedByID = C_QuestLog.IsQuestDataCachedByID or function() return true end
