@@ -246,3 +246,71 @@ do
         return e[1], e[2], e[3], e[4], e[5], name, ""
     end
 end
+
+-- C_SwingTimer: PLAYER_SWING comes from the combat log (combatlog.lua). No range check is made
+-- here, which the API answers as nil ("no check could be made", not out of range).
+C_SwingTimer = C_SwingTimer or {}
+C_SwingTimer.EnableRangeCheck = C_SwingTimer.EnableRangeCheck or function() end
+C_SwingTimer.IsTargetWithinSwingRange = C_SwingTimer.IsTargetWithinSwingRange or function() return nil end
+
+-- StatusBar:SetTimerDuration(duration [, interpolation [, direction]]): the bar follows a
+-- C_DurationUtil duration every frame, filling with the time gone (ElapsedTime, 0) or the time
+-- left (RemainingTime, 1).
+do
+    local ok, probe = pcall(CreateFrame, "StatusBar")
+    local m = ok and getmetatable(probe) and getmetatable(probe).__index
+    if ok and probe.Hide then probe:Hide() end
+    if type(m) == "table" and not m.SetTimerDuration then
+        local running = setmetatable({}, { __mode = "k" })
+        local ticker
+        local function update(bar, t)
+            local d = t.duration
+            local total = d:GetTotalDuration() or 0
+            if total <= 0 then
+                bar:SetMinMaxValues(0, 1)
+                bar:SetValue(t.direction == 1 and 0 or 1)
+                return
+            end
+            bar:SetMinMaxValues(0, total)
+            if t.direction == 1 then
+                bar:SetValue(d:GetRemainingDuration() or 0)
+            else
+                bar:SetValue(math.min(total, d:GetElapsedDuration() or 0))
+            end
+        end
+        local function tick()
+            for bar, t in pairs(running) do
+                if bar:IsVisible() then update(bar, t) end
+            end
+        end
+        function m.SetTimerDuration(self, duration, interpolation, direction)
+            if not duration then running[self] = nil; return end
+            running[self] = { duration = duration, direction = direction or 0 }
+            if not ticker then
+                ticker = CreateFrame("Frame")
+                ticker:SetScript("OnUpdate", tick)
+            end
+            update(self, running[self])
+        end
+        function m.ClearTimerDuration(self) running[self] = nil end
+        function m.GetTimerDuration(self)
+            local t = running[self]
+            if t then return t.duration, t.direction end
+        end
+    end
+end
+
+-- C_Spell.GetSchoolString(schoolMask): the school's name.
+do
+    local names = { [1] = "Physical", [2] = "Holy", [4] = "Fire", [8] = "Nature", [16] = "Frost",
+        [32] = "Shadow", [64] = "Arcane" }
+    C_Spell.GetSchoolString = C_Spell.GetSchoolString or function(mask)
+        mask = tonumber(mask) or 0
+        if names[mask] then return names[mask] end
+        local out = {}
+        for bit_value, name in pairs(names) do
+            if bit.band(mask, bit_value) ~= 0 then table.insert(out, name) end
+        end
+        return table.concat(out, ", ")
+    end
+end

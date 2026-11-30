@@ -281,13 +281,26 @@ C_Item.GetItemCount = C_Item.GetItemCount or function(item)
     return n
 end
 GetItemCount = GetItemCount or C_Item.GetItemCount
-C_Item.GetItemInfo = C_Item.GetItemInfo or GetItemInfo
+-- C_Item.GetItemInfo(item): the later clients' order (name, link, quality, itemLevel, minLevel,
+-- itemType, itemSubType, stackCount, equipLoc, texture, sellPrice, classID, subclassID), with a
+-- full hyperlink; nothing for no item. The global GetItemInfo keeps 1.12's order.
+C_Item.GetItemInfo = C_Item.GetItemInfo or function(item)
+    local id = item_id(item)
+    if not id then return end
+    local name, _, quality, minLevel, itemType, subType, stack, equipLoc, texture = GetItemInfo(id)
+    if not name then return end
+    local class, subclass, _, itemLevel = __classicapi_item_class(id)
+    local _, _, _, hex = GetItemQualityColor(quality or 1)
+    local link = (hex or "|cffffffff") .. "|Hitem:" .. id .. ":0:0:0|h[" .. name .. "]|h|r"
+    if type(item) == "string" and string.find(item, "|Hitem:", 1, true) then link = item end
+    return name, link, quality, itemLevel or 0, minLevel, itemType, subType, stack, equipLoc,
+        texture, 0, class, subclass
+end
 C_Item.RequestLoadItemDataByID = C_Item.RequestLoadItemDataByID or function(item)
     local id = item_id(item)
     if id then GetItemInfo(id) end
 end
 C_Item.GetItemSellPriceByID = C_Item.GetItemSellPriceByID or function() return nil end
-C_Item.GetDetailedItemLevelInfo = C_Item.GetDetailedItemLevelInfo or function() return nil end
 
 C_Spell.IsSpellInRange = C_Spell.IsSpellInRange or function() return nil end
 C_Spell.GetSpellCooldown = C_Spell.GetSpellCooldown or function() return nil end

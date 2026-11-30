@@ -66,6 +66,33 @@ end
 
 local function count() return last - first + 1 end
 
+-- PLAYER_SWING(seconds, swingType): the player's swing landed (or missed), so the next is a
+-- full weapon speed away. Ranged swings are Auto Shot and Shoot casts.
+local RANGED_SWINGS = { [75] = true, [5019] = true, [2764] = true, [3018] = true }
+local player_guid
+local function swing_of(e)
+    player_guid = player_guid or UnitGUID("player")
+    if not player_guid or e[4] ~= player_guid then return end
+    local kind
+    if e[2] == "SWING_DAMAGE" then
+        kind = e[21] and 1 or 0
+    elseif e[2] == "SWING_MISSED" then
+        kind = e[13] and 1 or 0
+    elseif e[2] == "SPELL_CAST_SUCCESS" and RANGED_SWINGS[e[12]] then
+        kind = 2
+    else
+        return
+    end
+    local speed
+    if kind == 2 then
+        speed = UnitRangedDamage("player")
+    else
+        local mh, oh = UnitAttackSpeed("player")
+        speed = kind == 1 and oh or mh
+    end
+    if speed and speed > 0 then __classicapi_fire("PLAYER_SWING", speed, kind) end
+end
+
 local listener = CreateFrame("Frame")
 listener:RegisterEvent("CLASSICAPI_COMBAT_LOG_RAW")
 listener:SetScript("OnEvent", function()
@@ -80,6 +107,7 @@ listener:SetScript("OnEvent", function()
     entries[last] = e
     if count() > MAX then entries[first] = nil; first = first + 1 end
     current = e
+    swing_of(e)
     __classicapi_fire("COMBAT_LOG_EVENT_UNFILTERED", unpack(e, 1, e.n))
     if passes(e) then
         __classicapi_fire("COMBAT_LOG_EVENT", unpack(e, 1, e.n))

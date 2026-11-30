@@ -70,13 +70,14 @@ fn packet(
                     8 => "DEFLECT",
                     _ => "MISS",
                 };
-                out.push(vec![s("SWING_MISSED"), g(a.attacker), g(a.victim), s(miss), V::Nil, V::Nil]);
+                out.push(vec![s("SWING_MISSED"), g(a.attacker), g(a.victim), s(miss), b(a.hit_info & 0x4 != 0), V::Nil]);
             } else {
                 out.push(vec![
                     s("SWING_DAMAGE"), g(a.attacker), g(a.victim),
                     i(a.damage), i(-1), school,
                     i(a.resist.max(0)), i(a.blocked), i(a.absorb),
                     b(a.hit_info & 0x200 != 0), b(a.hit_info & 0x4000 != 0), b(a.hit_info & 0x8000 != 0),
+                    b(a.hit_info & 0x4 != 0),
                 ]);
             }
         }

@@ -604,6 +604,7 @@ function ScrollingEditBoxMixin:SetEnabled(on)
     local eb = self:GetEditBox()
     if on then eb:EnableMouse(true) else eb:ClearFocus(); eb:EnableMouse(false) end
 end
+function ScrollingEditBoxMixin:SetTextInsets(l, r, t, b) self:GetEditBox():SetTextInsets(l, r, t, b) end
 function ScrollingEditBoxMixin:SetDefaultText() end
 function ScrollingEditBoxMixin:SetDefaultTextEnabled() end
 function ScrollingEditBoxMixin:SetInterpolateScroll() end

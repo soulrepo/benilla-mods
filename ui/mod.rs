@@ -16,6 +16,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("lua51.lua", include_str!("lua/lua51.lua")),
     ("strings.lua", include_str!("lua/strings.lua")),
     ("namespaces.lua", include_str!("lua/namespaces.lua")),
+    ("ref_enums.lua", include_str!("lua/ref_enums.lua")),
     ("mixins.lua", include_str!("lua/mixins.lua")),
     ("compat.lua", include_str!("lua/compat.lua")),
     ("callbacks.lua", include_str!("lua/callbacks.lua")),
@@ -73,12 +74,13 @@ const CHUNKS: &[(&str, &str)] = &[
     ("attributes.lua", include_str!("lua/attributes.lua")),
     ("combatlog.lua", include_str!("lua/combatlog.lua")),
     ("late.lua", include_str!("lua/late.lua")),
+    ("apis.lua", include_str!("lua/apis.lua")),
 ];
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     crate::script::glue::octo_add_events(&[
         "CLASSICAPI_COMBAT_LOG_RAW", "COMBAT_LOG_EVENT_UNFILTERED", "COMBAT_LOG_EVENT",
-        "ACTION_RANGE_CHECK_UPDATE",
+        "ACTION_RANGE_CHECK_UPDATE", "PLAYER_SWING", "PLAYER_SWING_RANGE_UPDATE",
     ]);
     let g = lua.globals();
     // __classicapi_fire(event, ...): raise an event to the frames registered for it, from the Lua
@@ -106,7 +108,8 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     creature::install(lua)?;
     auras::install(lua)?;
     message_frame::install(lua)?;
-    // __classicapi_item_class(itemID) -> classID, subClassID, off the item template cache; asks
+    // __classicapi_item_class(itemID) -> classID, subClassID, inventoryType, itemLevel, maxCount,
+    // quality, off the item template cache; asks
     // for an uncached one, as GetItemInfo does.
     g.set(
         "__classicapi_item_class",
@@ -118,11 +121,10 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             };
             let Some(id) = id.filter(|i| *i != 0) else { return Ok(MultiValue::new()) };
             let mut model = lua.app_data_mut::<Model>().expect("model app_data");
-            match model.item_templates.get(&id).map(|t| (t.class, t.subclass)) {
-                Some((c, s)) => Ok(MultiValue::from_vec(vec![
-                    Value::Integer(i64::from(c)),
-                    Value::Integer(i64::from(s)),
-                ])),
+            match model.item_templates.get(&id).map(|t| {
+                [t.class, t.subclass, t.inventory_type, t.item_level, t.max_count, t.quality]
+            }) {
+                Some(v) => Ok(MultiValue::from_iter(v.into_iter().map(|x| Value::Integer(i64::from(x))))),
                 None => {
                     model.item_stat_reads.insert(id);
                     Ok(MultiValue::new())

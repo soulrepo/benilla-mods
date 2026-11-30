@@ -30,6 +30,9 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
                 cast_ms: spells.cast_times.get(d.casting_time_index).map(|c| c.base_ms.max(0)),
                 range: spells.ranges.get(d.range_index).map(|r| (r.min, r.max)),
                 reagents: d.reagents.iter().filter(|r| r.0 != 0).copied().collect(),
+                attributes: d.attributes,
+                school_mask: 1 << d.school.min(6),
+                power: (d.power_type, d.mana_cost, d.mana_cost_pct),
             };
             (id, row)
         })

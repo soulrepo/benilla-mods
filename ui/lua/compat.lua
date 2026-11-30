@@ -83,20 +83,43 @@ local function patch_scripts(methods)
             hook_setters(self, script)
             return
         end
-        if type(f) == "function" then
-            return stockSet(self, script, wrap(script, f))
+        local ok, err = pcall(stockSet, self, script, type(f) == "function" and wrap(script, f) or f)
+        if not ok then
+            -- A script this kind lacks in 1.12 (a Button's OnEnable): kept for GetScript, and
+            -- OnEnable / OnDisable run from Enable / Disable below.
+            if string.find(tostring(err), "have a", 1, true) then return end
+            error(err, 2)
         end
-        return stockSet(self, script, f)
     end
     methods.GetScript = function(self, script)
         local per = raw[self]
         local h = per and per[script]
         if EMULATED[script] then return h end
-        local stock = stockGet(self, script)
+        local ok, stock = pcall(stockGet, self, script)
+        if not ok then return h end
         -- The handler as it was set, while the frame still holds one (a handler that failed to
         -- compile reads nil, as 1.12's does).
         if stock ~= nil and h ~= nil then return h end
         return stock
+    end
+    for name, script in pairs({ Enable = "OnEnable", Disable = "OnDisable" }) do
+        local stock = methods[name]
+        if stock and methods.IsEnabled then
+            local want = name == "Enable"
+            methods[name] = function(self, a1, a2)
+                local was = self.IsEnabled and self:IsEnabled() and true or false
+                stock(self, a1, a2)
+                local per = raw[self]
+                local h = per and per[script]
+                if h and was ~= want then
+                    local saved = this
+                    this = self
+                    local ok, err = pcall(h, self)
+                    this = saved
+                    if not ok and geterrorhandler then geterrorhandler()(err) end
+                end
+            end
+        end
     end
     if not methods.HookScript then
         methods.HookScript = function(self, script, hook)
@@ -217,6 +240,14 @@ do
             methods.GetNormalFontObject = methods.GetNormalFontObject
                 or function(self) return self.GetTextFontObject and self:GetTextFontObject() end
         end
+        if methods.SetText and methods.GetStringWidth then
+            methods.SetTextToFit = methods.SetTextToFit or function(self, text)
+                self:SetText(text)
+                self:SetWidth(self:GetStringWidth())
+            end
+            methods.GetUnboundedStringWidth = methods.GetUnboundedStringWidth
+                or function(self) return self:GetStringWidth() end
+        end
         if methods.SetText then
             methods.SetFormattedText = methods.SetFormattedText
                 or function(self, fmt, ...) self:SetText(string.format(fmt, unpack(arg))) end
@@ -228,6 +259,10 @@ do
                 or function(self, r, g, b, a) self:SetTexture(r, g, b, a or 1) end
             methods.SetAtlas = methods.SetAtlas or noop
             methods.GetAtlas = methods.GetAtlas or noop
+        end
+        if methods.SetStatusBarColor then
+            methods.SetColorFill = methods.SetColorFill
+                or function(self, r, g, b, a) self:SetStatusBarColor(r, g, b, a or 1) end
         end
         methods.SetSize = methods.SetSize or function(self, w, h)
             self:SetWidth(w)

@@ -69,6 +69,11 @@ function ElementDescriptionMixin:QueueSpacer() return self:CreateSpacer() end
 
 -- ── The open menu ────────────────────────────────────────────────────────────────────────────
 
+-- MenuVariants: an addon's hooks for the default style and for drawing check boxes and radios.
+MenuVariants = MenuVariants or {}
+MenuVariants.GetDefaultMenuMixin = MenuVariants.GetDefaultMenuMixin or function() return nil end
+MenuVariants.GetDefaultContextMenuMixin = MenuVariants.GetDefaultContextMenuMixin or function() return nil end
+
 local ROW = 16
 local open -- { frame, owner, description, generator }
 local rows = {}
@@ -121,6 +126,24 @@ local function rowFrame(i, parent)
         r.highlight = r:CreateTexture(nil, "HIGHLIGHT")
         r.highlight:SetAllPoints(r)
         r.highlight:SetTexture(1, 1, 1, .15)
+        -- AttachTexture / AttachFontString: regions that live until the row is drawn again
+        r.attached = { textures = {}, fonts = {}, nt = 0, nf = 0 }
+        function r.AttachTexture(self)
+            local a = self.attached
+            a.nt = a.nt + 1
+            local t = a.textures[a.nt]
+            if not t then t = self:CreateTexture(nil, "ARTWORK"); a.textures[a.nt] = t end
+            t:ClearAllPoints(); t:SetTexture(nil); t:SetVertexColor(1, 1, 1, 1); t:Show()
+            return t
+        end
+        function r.AttachFontString(self)
+            local a = self.attached
+            a.nf = a.nf + 1
+            local fs = a.fonts[a.nf]
+            if not fs then fs = self:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); a.fonts[a.nf] = fs end
+            fs:ClearAllPoints(); fs:SetText(""); fs:SetTextColor(1, 1, 1); fs:Show()
+            return fs
+        end
         rows[i] = r
     end
     r:SetParent(parent)
@@ -143,6 +166,12 @@ local function render()
         r:SetPoint("TOPLEFT", f, "TOPLEFT", 4, -y)
         r:SetPoint("RIGHT", f, "RIGHT", -4, 0)
         r.description = e
+        local a = r.attached
+        for k = 1, a.nt do a.textures[k]:Hide() end
+        for k = 1, a.nf do a.fonts[k]:Hide() end
+        a.nt, a.nf = 0, 0
+        r.fontString = nil
+        r.text:Show()
         r.text:SetText(e.text or "")
         r.text:SetTextColor(1, 1, 1)
         r.check:Hide(); r.divider:Hide(); r.highlight:Show()
@@ -154,11 +183,21 @@ local function render()
         elseif e.kind == "title" then
             r.text:SetTextColor(1, .82, 0); r.highlight:Hide()
         elseif e.kind == "radio" or e.kind == "checkbox" then
-            if e:IsSelected() then r.check:Show() end
+            local draw = e.kind == "radio" and MenuVariants.CreateRadio or MenuVariants.CreateCheckbox
+            if draw then
+                r.text:Hide()
+                local ok, err = pcall(draw, e.text or "", r, function(data)
+                    return e.isSelected and e.isSelected(data) and true or false
+                end, e.data)
+                if not ok then r.text:Show(); if e:IsSelected() then r.check:Show() end end
+            elseif e:IsSelected() then
+                r.check:Show()
+            end
         end
         if not e:IsEnabled() then r.text:SetTextColor(.5, .5, .5) end
         r:SetHeight(h)
-        local tw = (r.text:GetStringWidth() or 0) + 30
+        local label = r.fontString or r.text
+        local tw = (label:GetStringWidth() or 0) + 30
         if tw > width then width = tw end
         r:SetScript("OnClick", function()
             local desc = this.description
@@ -204,6 +243,7 @@ MenuUtil = MenuUtil or {}
 function MenuUtil.CreateContextMenu(owner, generator)
     local style = owner and owner.menuMixin
     if type(style) == "string" then style = getglobal(style) end
+    style = style or MenuVariants.GetDefaultContextMenuMixin()
     return openMenu(owner, generator, style, nil)
 end
 function MenuUtil.CreateRootMenuDescription(style)
@@ -259,6 +299,7 @@ end
 function DropdownButtonMixin:OpenMenu()
     local style = self.menuMixin
     if type(style) == "string" then style = getglobal(style) end
+    style = style or MenuVariants.GetDefaultMenuMixin()
     openMenu(self, self.menuGenerator, style, self)
 end
 function DropdownButtonMixin:CloseMenu() if self:IsMenuOpen() then MenuManager:CloseMenus() end end

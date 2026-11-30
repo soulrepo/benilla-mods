@@ -17,6 +17,12 @@ pub struct SpellRow {
     pub range: Option<(f32, f32)>,
     /// `Reagent[8]`/`ReagentCount[8]`: the consumed items and counts, empty slots left out.
     pub reagents: Vec<(u32, u32)>,
+    /// `Attributes`: 0x4 / 0x400 lands on the next swing, 0x40 passive.
+    pub attributes: u32,
+    /// `SchoolMask` as a bit (1 physical, 2 holy, ...).
+    pub school_mask: u32,
+    /// `PowerType` and `ManaCost` / `ManaCostPct` (percent of base mana).
+    pub power: (u32, u32, u32),
 }
 
 struct Table {
@@ -93,6 +99,44 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             }
             Ok(Some(t))
         })?,
+    )?;
+    // GetSpellPowerCost(spell) -> { { type, name, cost, minCost, costPercent, ... } }
+    c.set(
+        "GetSpellPowerCost",
+        lua.create_function(|lua, spell: Value| {
+            let Some((_, r)) = row_of(lua, &spell) else { return Ok(None) };
+            let (kind, cost, pct) = r.power;
+            let t = lua.create_table()?;
+            if cost > 0 || pct > 0 {
+                let e = lua.create_table()?;
+                e.set("type", kind)?;
+                e.set("name", ["MANA", "RAGE", "FOCUS", "ENERGY", "HAPPINESS"].get(kind as usize).copied().unwrap_or("MANA"))?;
+                e.set("cost", cost)?;
+                e.set("minCost", cost)?;
+                e.set("costPercent", pct)?;
+                e.set("costPerSec", 0)?;
+                e.set("hasRequiredAura", false)?;
+                e.set("requiredAuraID", 0)?;
+                t.raw_set(1, e)?;
+            }
+            Ok(Some(t))
+        })?,
+    )?;
+    c.set(
+        "IsNextMeleeSpell",
+        lua.create_function(|lua, spell: Value| {
+            Ok(row_of(lua, &spell).is_some_and(|(_, r)| r.attributes & (0x4 | 0x400) != 0))
+        })?,
+    )?;
+    c.set(
+        "IsSpellPassive",
+        lua.create_function(|lua, spell: Value| {
+            Ok(row_of(lua, &spell).is_some_and(|(_, r)| r.attributes & 0x40 != 0))
+        })?,
+    )?;
+    c.set(
+        "GetSpellSchool",
+        lua.create_function(|lua, spell: Value| Ok(row_of(lua, &spell).map(|(_, r)| r.school_mask)))?,
     )?;
     // GetSpellReagents(spell) -> { { itemID, quantity }, ... }, nil for an unknown spell.
     c.set(
