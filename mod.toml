@@ -1,0 +1,3 @@
+name = "octorealm"
+title = "OctoWoW client extensions"
+# Not a DLL: the Lua API OctoWoW's own client (Turtle-based WoW.exe) adds, which its interface uses.
