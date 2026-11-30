@@ -189,6 +189,26 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
+    // SetAutoloot([0|1]): SuperWoW's switch for 1.12's hard-coded shift-to-loot, over the
+    // autoLootDefault CVar benilla's loot already reads. No argument asks: 1 or 0.
+    lua.load(
+        r#"function SetAutoloot(on)
+            if on == nil then
+                return (GetCVar("autoLootDefault") == "1") and 1 or 0
+            end
+            SetCVar("autoLootDefault", (on and on ~= 0 and on ~= "0") and "1" or "0")
+        end
+        -- Clickthrough([0|1]): click through lootless corpses. Stored and answered only for now:
+        -- the world pick does not read it yet.
+        local clickthrough = 0
+        function Clickthrough(on)
+            if on ~= nil then clickthrough = (on ~= 0 and on ~= "0") and 1 or 0 end
+            return clickthrough
+        end"#,
+    )
+    .set_name("@SuperWoW\\autoloot")
+    .exec()?;
+
     // SpellInfo(spellId) -> name, rank, texture, minRange, maxRange, for any spell in the
     // client's Spell.dbc, not only the player's book. Nothing for an unknown id. Without a range
     // row the pair is nil, not 0, which an addon would read as melee.
