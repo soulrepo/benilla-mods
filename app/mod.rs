@@ -7,6 +7,13 @@ use bevy::prelude::*;
 use benilla_ui::script::octo_mods::superwow::{set_imports_dir, set_raid_marks, set_spells, SpellRow};
 
 pub(crate) fn build(app: &mut App) {
+    use crate::net::handlers::NetHandlerApp as _;
+    use benilla_protocol::SessionEventKind as K;
+    app.net_handler(K::SpellStart, cast_event)
+        .net_handler(K::SpellGo, cast_event)
+        .net_handler(K::SpellFailedOther, cast_event)
+        .net_handler(K::CastResult, cast_event)
+        .net_handler(K::ChannelStart, cast_event);
     if let Some(home) = crate::local_state::home() {
         set_imports_dir(home.join("Imports"));
     }
@@ -45,4 +52,47 @@ fn publish_raid_marks(group: Option<Res<crate::ui_party::GroupState>>, mut last:
         *last = group.raid_targets;
         set_raid_marks(group.raid_targets);
     }
+}
+
+/// SuperWoW's `UNIT_CASTEVENT(casterGuid, targetGuid, event, spellId, castDurationMs)` for every
+/// unit's cast: "START" at a cast's start, "CAST" when it goes off, "FAIL" when it fails, and
+/// "CHANNEL" when our channel starts. Guids are "0x" and 16 hex digits.
+fn cast_event(
+    In(ev): In<benilla_protocol::SessionEvent>,
+    me: Res<crate::net::SelfGuid>,
+    mut vm: crate::script_calls::VmWith<()>,
+) {
+    use benilla_protocol::SessionEvent as E;
+    let (caster, target, kind, spell, ms) = match ev {
+        E::SpellStart { caster, spell_id, cast_time_ms, target, .. } => {
+            (caster, target.unwrap_or(0), "START", spell_id, cast_time_ms)
+        }
+        E::SpellGo { caster, spell_id, target, go_target, .. } => {
+            (caster, target.or(go_target).unwrap_or(0), "CAST", spell_id, 0)
+        }
+        E::SpellFailedOther { caster, spell_id } => (caster, 0, "FAIL", spell_id, 0),
+        E::CastResult { spell_id, success: false, .. } => {
+            (me.0.unwrap_or(0), 0, "FAIL", spell_id, 0)
+        }
+        E::ChannelStart { spell_id, duration_ms } => {
+            (me.0.unwrap_or(0), 0, "CHANNEL", spell_id, duration_ms)
+        }
+        _ => return,
+    };
+    if caster == 0 {
+        return;
+    }
+    let guid = |g: u64| benilla_ui::script::ScriptValue::Str(format!("0x{g:016X}"));
+    let args = vec![
+        guid(caster),
+        guid(target),
+        benilla_ui::script::ScriptValue::Str(kind.to_string()),
+        benilla_ui::script::ScriptValue::Int(i64::from(spell)),
+        benilla_ui::script::ScriptValue::Int(i64::from(ms)),
+    ];
+    vm.run(|script| {
+        if let Some(script) = script {
+            script.fire_event("UNIT_CASTEVENT", args);
+        }
+    });
 }

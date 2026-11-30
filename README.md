@@ -31,4 +31,5 @@ is the reference.
 | GUID tokens with `target` hops (core patch 0004) | done |
 | `UnitPosition` | partial (players only, z = 0) |
 | `CursorPosition`, ... | todo |
-| `UNIT_CASTEVENT`, `RAW_COMBATLOG`, `CREATE_CHATBUBBLE` | todo (app side) |
+| `UNIT_CASTEVENT` (START, CAST, FAIL, CHANNEL; not yet MAINHAND/OFFHAND swings) | done (app half), untested in-game |
+| `RAW_COMBATLOG`, `CREATE_CHATBUBBLE` | todo |
