@@ -1,0 +1,5 @@
+name = "nampower"
+title = "nampower"
+upstream = "https://github.com/Emyrk/nampower"
+dll = "nampower.dll"
+ported_version = "v4.6.3"
