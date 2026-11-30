@@ -104,3 +104,13 @@ GetInventoryItemID = GetInventoryItemID or function(unit, slot)
     local _, _, id = string.find(link, "item:(%d+)")
     return tonumber(id)
 end
+
+-- C_AddOns over 1.12's AddOn API.
+C_AddOns.IsAddOnLoaded = C_AddOns.IsAddOnLoaded or function(a) return IsAddOnLoaded(a) and true or false end
+C_AddOns.GetAddOnMetadata = C_AddOns.GetAddOnMetadata or GetAddOnMetadata
+C_AddOns.GetNumAddOns = C_AddOns.GetNumAddOns or GetNumAddOns
+C_AddOns.GetAddOnInfo = C_AddOns.GetAddOnInfo or GetAddOnInfo
+C_AddOns.LoadAddOn = C_AddOns.LoadAddOn or LoadAddOn
+C_AddOns.EnableAddOn = C_AddOns.EnableAddOn or EnableAddOn
+C_AddOns.DisableAddOn = C_AddOns.DisableAddOn or DisableAddOn
+C_AddOns.IsAddOnLoadOnDemand = C_AddOns.IsAddOnLoadOnDemand or IsAddOnLoadOnDemand
