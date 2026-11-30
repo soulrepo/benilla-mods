@@ -2,6 +2,7 @@
 //! 1.12. Built from what the installed addons actually call (`octo/octo survey`), not the whole
 //! DLL. grom's benilla-octo `script/compat/classic_api/` is the reference.
 
+pub mod auras;
 pub mod creature;
 pub mod spell;
 
@@ -73,6 +74,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();
     spell::install(lua)?;
     creature::install(lua)?;
+    auras::install(lua)?;
 
     // The two globals this mod's parser patch compiles 5.1 syntax into (patches/0001).
     // `#e`: a string's length, else the table's size as 1.12 counts it.

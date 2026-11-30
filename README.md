@@ -18,7 +18,9 @@ addons call (`octo/octo survey` ranks them), not by porting the whole DLL.
 | Mixins, `EventRegistry`, `CallbackRegistryMixin`, `hooksecurefunc`, `strsplit`/`strjoin`/`strtrim`, `IsLoggedIn`, `IsInRaid` | done |
 | Frame `SetSize`, `SetResizeBounds`, `RegisterUnitEvent`/`RegisterGUIDEvent` (unfiltered) | done |
 | ScrollBox (`CreateScrollBoxList*View`, `ScrollUtil`): pfUI's config window | todo |
-| `C_Item`, `C_UnitAuras`, `C_NamePlate`, `C_LossOfControl` | partial / todo |
+| `C_UnitAuras.UnitAura`, `GetAuraDataByIndex`; `C_FriendList`; `C_Container.GetContainerItemID` | done |
+| `## LoadSavedVariablesFirst` (core patch) | done |
+| `C_Item`, `C_NamePlate`, `C_LossOfControl` | partial / todo |
 
 ## pfUI
 

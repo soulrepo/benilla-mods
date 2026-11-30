@@ -2,7 +2,7 @@
 -- grom's helper files assume. Lua 5.0.
 for _, name in ipairs({ "C_Item", "C_Container", "C_ClassColor", "C_PlayerInfo", "C_ActionBar",
     "PlayerUtil", "C_Spell", "C_UnitAuras", "C_NamePlate", "C_LossOfControl", "C_AddOns",
-    "C_CVar", "C_ChatInfo", "C_QuestLog", "C_SpellBook", "C_Texture", "C_Sound" }) do
+    "C_CVar", "C_ChatInfo", "C_FriendList", "C_QuestLog", "C_SpellBook", "C_Texture", "C_Sound" }) do
     if getglobal(name) == nil then setglobal(name, {}) end
 end
 
@@ -21,3 +21,40 @@ end
 
 -- Later clients' GlobalStrings the addons print.
 RELOADUI = RELOADUI or "Reload UI"
+
+-- C_FriendList over 1.12's friends and who list.
+C_FriendList.GetNumOnlineFriends = C_FriendList.GetNumOnlineFriends or function()
+    local online = 0
+    for i = 1, GetNumFriends() do
+        local _, _, _, _, connected = GetFriendInfo(i)
+        if connected then online = online + 1 end
+    end
+    return online
+end
+C_FriendList.GetFriendInfoByIndex = C_FriendList.GetFriendInfoByIndex or function(i)
+    local name, level, class, area, connected, status = GetFriendInfo(i)
+    if not name then return nil end
+    return { name = name, level = level, className = class, area = area,
+        connected = connected and true or false, afk = status == CHAT_FLAG_AFK, dnd = status == CHAT_FLAG_DND }
+end
+C_FriendList.GetFriendInfo = C_FriendList.GetFriendInfo or function(name)
+    for i = 1, GetNumFriends() do
+        local info = C_FriendList.GetFriendInfoByIndex(i)
+        if info and info.name == name then return info end
+    end
+end
+C_FriendList.GetNumWhoResults = C_FriendList.GetNumWhoResults or function() return GetNumWhoResults() end
+C_FriendList.GetWhoInfo = C_FriendList.GetWhoInfo or function(i)
+    local name, guild, level, race, class, zone = GetWhoInfo(i)
+    if not name then return nil end
+    return { fullName = name, fullGuildName = guild, level = level, raceStr = race, classStr = class, area = zone }
+end
+C_FriendList.SetFriendNotes = C_FriendList.SetFriendNotes or function() end
+
+-- C_Container.GetContainerItemID(bag, slot): the item id out of the slot's link.
+C_Container.GetContainerItemID = C_Container.GetContainerItemID or function(bag, slot)
+    local link = GetContainerItemLink(bag, slot)
+    if not link then return nil end
+    local _, _, id = string.find(link, "item:(%d+)")
+    return tonumber(id)
+end

@@ -1,4 +1,4 @@
-From 82317fb694f704fce5e96a4af36f280bfd1bcef0 Mon Sep 17 00:00:00 2001
+From 8d28535f3675bf10ee9cfd41fccc3f4d173b8754 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 10:26:32 +0100
 Subject: [PATCH] octo/classicapi: Lua 5.1's # and ... in the 5.0 parser
