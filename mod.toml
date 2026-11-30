@@ -1,0 +1,3 @@
+name = "errorlog"
+title = "Error log"
+# Not a client mod: benilla-octo's own Lua error logger.
