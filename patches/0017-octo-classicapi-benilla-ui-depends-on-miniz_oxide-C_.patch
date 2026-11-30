@@ -1,4 +1,4 @@
-From afad3ed422b4c4fa0708fe9aab560cb9a04bdbde Mon Sep 17 00:00:00 2001
+From 5bc141159c99eb0f56fd565c4051aeed3f15a532 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 21:58:44 +0100
 Subject: [PATCH] octo/classicapi: benilla-ui depends on miniz_oxide
@@ -6,9 +6,22 @@ Subject: [PATCH] octo/classicapi: benilla-ui depends on miniz_oxide
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
+ Cargo.lock                   | 1 +
  crates/benilla-ui/Cargo.toml | 2 ++
- 1 file changed, 2 insertions(+)
+ 2 files changed, 3 insertions(+)
 
+diff --git a/Cargo.lock b/Cargo.lock
+index 44d592ce7..7a35e8c87 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -669,6 +669,7 @@ dependencies = [
+  "benilla-mlua",
+  "benilla-movie",
+  "libc",
++ "miniz_oxide",
+  "roxmltree",
+ ]
+ 
 diff --git a/crates/benilla-ui/Cargo.toml b/crates/benilla-ui/Cargo.toml
 index 45f4df9e0..ea0edd05c 100644
 --- a/crates/benilla-ui/Cargo.toml
