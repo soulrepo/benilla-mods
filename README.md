@@ -40,3 +40,4 @@ are answered by this mod's Rust and Lua (`ui/lua/capi_*.lua` are generated from 
 data). Local edits to the copy, to redo when updating it:
 - `!!!ClassicAPI.toc`: DressUpFrame.xml/.lua commented out (no ModelScene frames here).
 - `Menu/Compositor.lua`: the original metatable's `__index` may be a table here.
+- `Options/Panel.lua`: AddKeybinding skips an action this client has no binding for.

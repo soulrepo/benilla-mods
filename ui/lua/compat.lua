@@ -269,10 +269,13 @@ do
                 or function(self, fmt, ...) self:SetText(string.format(fmt, unpack(arg))) end
         end
         if methods.SetTexture then
+            -- the method table's own SetTexture: an addon that replaces a texture's SetTexture
+            -- with one calling SetColorTexture (pfUI's skins do) must not loop
+            local stockSetTexture = methods.SetTexture
             methods.SetColorTexture = methods.SetColorTexture
-                or function(self, r, g, b, a) self:SetTexture(r, g, b, a or 1) end
+                or function(self, r, g, b, a) stockSetTexture(self, r, g, b, a or 1) end
             methods.SetColorFill = methods.SetColorFill
-                or function(self, r, g, b, a) self:SetTexture(r, g, b, a or 1) end
+                or function(self, r, g, b, a) stockSetTexture(self, r, g, b, a or 1) end
             methods.SetAtlas = methods.SetAtlas or noop
             methods.GetAtlas = methods.GetAtlas or noop
         end

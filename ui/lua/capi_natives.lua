@@ -390,3 +390,68 @@ do
     end
     tm.GetDesaturation = tm.GetDesaturation or function(self) return self.__desaturation or 0 end
 end
+
+-- EditBox focus and enable state (1.12 has neither query): kept by the setters and the focus
+-- events the engine fires.
+do
+    local probe = CreateFrame("EditBox")
+    probe:Hide()
+    local m = getmetatable(probe).__index
+    local focused
+    local stockSetFocus, stockClearFocus = m.SetFocus, m.ClearFocus
+    m.SetFocus = function(self) focused = self; return stockSetFocus(self) end
+    m.ClearFocus = function(self) if focused == self then focused = nil end; return stockClearFocus(self) end
+    m.HasFocus = m.HasFocus or function(self) return focused == self end
+    m.ClearHighlightText = m.ClearHighlightText or function(self) self:HighlightText(0, 0) end
+    if not m.Enable then
+        m.Enable = function(self) self.__disabled = nil; self:EnableMouse(true) end
+        m.Disable = function(self) self.__disabled = true; self:ClearFocus(); self:EnableMouse(false) end
+        m.IsEnabled = function(self) return not self.__disabled end
+        m.SetEnabled = function(self, on) if on then self:Enable() else self:Disable() end end
+    end
+end
+
+-- C_PlayerCache.IsEnabled / SetEnabled (remember players across sessions): kept, on.
+do
+    local P = ns("C_PlayerCache")
+    local on = true
+    P.IsEnabled = P.IsEnabled or function() return on end
+    P.SetEnabled = P.SetEnabled or function(v) on = v and true or false end
+end
+
+-- C_DamageMeter: ClassicAPI's damage meter is not built here.
+do
+    local D = ns("C_DamageMeter")
+    D.IsDamageMeterAvailable = D.IsDamageMeterAvailable or function()
+        return false, "Not available in benilla yet."
+    end
+end
+
+-- Slider: later clients' enable state and step-on-drag.
+do
+    local probe = CreateFrame("Slider")
+    probe:Hide()
+    local m = getmetatable(probe).__index
+    m.SetObeyStepOnDrag = m.SetObeyStepOnDrag or function(self, on) self.__obeyStep = on end
+    m.GetObeyStepOnDrag = m.GetObeyStepOnDrag or function(self) return self.__obeyStep or false end
+    if not m.Enable then
+        m.Enable = function(self) self.__disabled = nil; self:EnableMouse(true) end
+        m.Disable = function(self) self.__disabled = true; self:EnableMouse(false) end
+        m.IsEnabled = function(self) return not self.__disabled end
+    end
+    m.SetEnabled = m.SetEnabled or function(self, on) if on then self:Enable() else self:Disable() end end
+end
+
+-- Text-to-speech settings the Settings window shows (nothing speaks here).
+for _, c in ipairs({ { "ttsSpeed", "0" }, { "ttsVoice", "0" }, { "ttsVolume", "100" },
+    { "ttsVoiceAlternate", "0" } }) do
+    __classicapi_register_cvar(c[1], c[2])
+end
+
+-- C_VoiceChat.GetTtsVoices: no speech here, one placeholder voice.
+do
+    local V = ns("C_VoiceChat")
+    V.GetTtsVoices = V.GetTtsVoices or function() return { { voiceID = 0, name = "None" } } end
+    V.SpeakText = V.SpeakText or function() end
+    V.StopSpeakingText = V.StopSpeakingText or function() end
+end

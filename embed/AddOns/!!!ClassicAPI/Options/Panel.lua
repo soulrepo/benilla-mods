@@ -80,6 +80,10 @@ end
 
 local function AddKeybinding(layout, action)
 	local bindingIndex = C_KeyBindings.GetBindingIndex(action);
+	-- benilla-octo: a binding this client does not have (INTERACTTARGET…) gets no row.
+	if not bindingIndex then
+		return nil;
+	end
 	local initializer = CreateKeybindingEntryInitializer(bindingIndex, true);
 	initializer:AddSearchTags(GetBindingName(action));
 	layout:AddInitializer(initializer);
