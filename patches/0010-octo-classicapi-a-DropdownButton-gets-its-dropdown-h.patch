@@ -1,0 +1,34 @@
+From 3054ac2bef79867d7837f4e283b078b997e15d48 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 15:11:08 +0100
+Subject: [PATCH] octo/classicapi: a DropdownButton gets its dropdown half
+ after its XML loads
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/loader/mod.rs | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/crates/benilla-ui/src/loader/mod.rs b/crates/benilla-ui/src/loader/mod.rs
+index 218c42b60..23f240909 100644
+--- a/crates/benilla-ui/src/loader/mod.rs
++++ b/crates/benilla-ui/src/loader/mod.rs
+@@ -889,6 +889,15 @@ impl Loader<'_> {
+             parent_name,
+             &dbg_name,
+         );
++        // benilla-octo (ClassicAPI): a DropdownButton is a Button with the dropdown half, once its
++        // own XML has loaded (the classicapi mod's `ClassicAPI_InitDropdownButton`).
++        if raw.tag.eq_ignore_ascii_case("DropdownButton") {
++            if let Ok(init) = self.lua().globals().get::<Function>("ClassicAPI_InitDropdownButton") {
++                if let Err(e) = init.call::<()>(wrapper.clone()) {
++                    self.report.fault(format!("{dbg_name}: DropdownButton: {e}"));
++                }
++            }
++        }
+         Some(wrapper)
+     }
+ 
+-- 
+2.56.1
+
