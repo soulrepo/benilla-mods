@@ -9,6 +9,7 @@ use benilla_ui::script::octo_mods::classicapi::spell::{set_spells, SpellRow};
 mod casts;
 mod combatlog;
 mod loot;
+mod options;
 
 pub(crate) fn build(app: &mut App) {
     app.add_systems(Update, (seat_spell_table, seat_creature_tables, publish_spell_bonus, publish_facing));
@@ -20,6 +21,7 @@ pub(crate) fn build(app: &mut App) {
     }
     casts::build(app);
     loot::build(app);
+    options::build(app);
 }
 
 /// Hand `GetSpellInfo` the client's Spell.dbc, once, when the spell catalogs have loaded.

@@ -1,0 +1,145 @@
+From 6d0d12135103ced2087e466e82860a63149dba04 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 22:15:07 +0100
+Subject: [PATCH] octo/classicapi: autoStand, autoDismount and autoUnshift pass
+ the caster rungs and stand, dismount and unshift ahead of the send
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/creature_anim.rs   |  2 +-
+ crates/benilla-app/src/spell/cast_send.rs | 23 +++++++++++
+ crates/benilla-app/src/spell/validator.rs | 48 +++++++++++++++++++++--
+ 3 files changed, 68 insertions(+), 5 deletions(-)
+
+diff --git a/crates/benilla-app/src/creature_anim.rs b/crates/benilla-app/src/creature_anim.rs
+index fe7421029..679d34a6a 100644
+--- a/crates/benilla-app/src/creature_anim.rs
++++ b/crates/benilla-app/src/creature_anim.rs
+@@ -120,7 +120,7 @@ impl AttackStopInFlight {
+     }
+ 
+     /// `0x6243b2`: `unit`'s stop is on the wire.
+-    fn set(&mut self, unit: Entity) {
++    pub(crate) fn set(&mut self, unit: Entity) {
+         self.0 = Some(unit);
+     }
+ 
+diff --git a/crates/benilla-app/src/spell/cast_send.rs b/crates/benilla-app/src/spell/cast_send.rs
+index c263a5793..85e33e562 100644
+--- a/crates/benilla-app/src/spell/cast_send.rs
++++ b/crates/benilla-app/src/spell/cast_send.rs
+@@ -1907,6 +1907,29 @@ fn send_spell_cast(
+             None => return,
+         }
+     }
++    // octo/classicapi: stand, dismount and drop the form the auto CVars let pass, ahead of the
++    // send, in AutoPrepare's order.
++    let prepare = validator::octo_take_prepare();
++    if prepare != 0 {
++        if prepare & validator::OCTO_AUTO_STAND != 0 {
++            let _ = commands.0.send(ClientCommand::StandStateChange { state: 0 });
++        }
++        let aura_of = |aura: u32| {
++            self_fields.unit_aura_ids().filter(|id| *id != 0).find(|id| {
++                catalog
++                    .and_then(|c| c.get(*id))
++                    .is_some_and(|d| d.effect_apply_aura.contains(&aura))
++            })
++        };
++        // SPELL_AURA_MOUNTED 78, SPELL_AURA_MOD_SHAPESHIFT 36.
++        for (bit, aura) in [(validator::OCTO_AUTO_DISMOUNT, 78), (validator::OCTO_AUTO_UNSHIFT, 36)] {
++            if prepare & bit != 0 {
++                if let Some(spell_id) = aura_of(aura) {
++                    let _ = commands.0.send(ClientCommand::CancelAura { spell_id });
++                }
++            }
++        }
++    }
+     // Every rung passed: the attempt fills the pending record with the spell (`0x6e4f88`), its
+     // source (`0x6e4fa1`) and its caster (`0x6e4fb1`), ahead of the arm and whatever it decides,
+     // its targets block empty (`0x6e4f80`).
+diff --git a/crates/benilla-app/src/spell/validator.rs b/crates/benilla-app/src/spell/validator.rs
+index 976e83a1a..4f1b5af84 100644
+--- a/crates/benilla-app/src/spell/validator.rs
++++ b/crates/benilla-app/src/spell/validator.rs
+@@ -9,6 +9,25 @@ use super::SpellModifiers;
+ use benilla_formats::{CcExemption, RangeUnit, SpellDisplay, SpellRange};
+ use benilla_protocol::ObjectFields;
+ 
++/// octo/classicapi: ClassicAPI's `autoStand`, `autoDismount` and `autoUnshift`
++/// (`AutoPrepare.cpp`): the active player's sitting, mounted and shapeshifted rungs pass while
++/// the matching bit is set, and the attempt stands, dismounts and cancels the form ahead of its
++/// send ([`octo_take_prepare`]). The classicapi mod mirrors the CVars here.
++pub(crate) static OCTO_AUTO_PREPARE: std::sync::atomic::AtomicU8 =
++    std::sync::atomic::AtomicU8::new(0);
++pub(crate) const OCTO_AUTO_STAND: u8 = 1;
++pub(crate) const OCTO_AUTO_DISMOUNT: u8 = 2;
++pub(crate) const OCTO_AUTO_UNSHIFT: u8 = 4;
++
++thread_local! {
++    static OCTO_PREPARE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
++}
++
++/// What the last [`caster_refusal`] let pass on the auto bits, cleared by the read.
++pub(crate) fn octo_take_prepare() -> u8 {
++    OCTO_PREPARE.with(|c| c.replace(0))
++}
++
+ /// The range refusals `CanTargetUnit 0x6e4440` emits: "Out of range." and "Target too close".
+ pub(super) const ERR_OUT_OF_RANGE: u8 = 0x59;
+ pub(super) const ERR_TOO_CLOSE: u8 = 0x76;
+@@ -441,6 +460,19 @@ pub(crate) fn caster_refusal(
+ ) -> Option<CasterRefusal> {
+     let fields = caster.fields;
+     let player = fields.object_type_mask().unwrap_or(0) & TYPEMASK_PLAYER != 0;
++    OCTO_PREPARE.with(|c| c.set(0));
++    let octo_auto = if caster.active {
++        OCTO_AUTO_PREPARE.load(std::sync::atomic::Ordering::Relaxed)
++    } else {
++        0
++    };
++    let octo_pass = |bit: u8| {
++        let ok = octo_auto & bit != 0;
++        if ok {
++            OCTO_PREPARE.with(|c| c.set(c.get() | bit));
++        }
++        ok
++    };
+     if let Some(d) = spell {
+         for i in 0..3 {
+             let taught = d.effect_trigger_spell[i];
+@@ -509,10 +541,13 @@ pub(crate) fn caster_refusal(
+             return Some(CasterRefusal::of(0x53));
+         }
+     }
+-    if cast_mounted_refusal(mount_display > 0, spell) {
++    if cast_mounted_refusal(mount_display > 0, spell) && !octo_pass(OCTO_AUTO_DISMOUNT) {
+         return Some(CasterRefusal::of(0x39));
+     }
+-    if attributes & ATTR_ALLOW_WHILE_SITTING == 0 && caster.stand_state != 0 {
++    if attributes & ATTR_ALLOW_WHILE_SITTING == 0
++        && caster.stand_state != 0
++        && !octo_pass(OCTO_AUTO_STAND)
++    {
+         return Some(CasterRefusal::of(0x3e));
+     }
+     if attributes & ATTR_DAYTIME_ONLY != 0 && !caster.daytime {
+@@ -528,8 +563,13 @@ pub(crate) fn caster_refusal(
+         return Some(CasterRefusal::of(0x2e));
+     }
+     let d = spell?;
+-    if let Some(refusal) = d.form_refusal(fields.unit_shapeshift_form(), inputs.form_is_stance) {
+-        return Some(CasterRefusal::of(refusal.reason()));
++    let form = fields.unit_shapeshift_form();
++    if let Some(refusal) = d.form_refusal(form, inputs.form_is_stance) {
++        // Only a true shapeshift the spell could be cast out of.
++        let unshift = form != 0 && !inputs.form_is_stance && d.form_refusal(0, false).is_none();
++        if !(unshift && octo_pass(OCTO_AUTO_UNSHIFT)) {
++            return Some(CasterRefusal::of(refusal.reason()));
++        }
+     }
+     if attributes & ATTR_ONLY_STEALTHED != 0 && !fields.unit_is_stealthed() {
+         return Some(CasterRefusal::of(0x57));
+-- 
+2.56.1
+
