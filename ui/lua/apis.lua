@@ -642,3 +642,76 @@ do
         end
     end
 end
+
+-- A Slider's thumb has a place others can anchor to (pfUI skins a scroll bar by anchoring its
+-- own knob to the thumb). benilla draws the thumb where the value puts it but gives the region no
+-- points, so each slider whose thumb was asked for gets its thumb's points kept in step with the
+-- value every frame it is shown.
+do
+    local ok, probe = pcall(CreateFrame, "Slider")
+    local m = ok and getmetatable(probe) and getmetatable(probe).__index
+    if ok and probe.Hide then probe:Hide() end
+    if type(m) == "table" and m.GetThumbTexture and not m.__classicapi_thumbs then
+        m.__classicapi_thumbs = true
+        local sliders = setmetatable({}, { __mode = "k" })
+        local stock = m.GetThumbTexture
+        local function place(s, thumb)
+            local lo, hi = s:GetMinMaxValues()
+            local v = s:GetValue() or 0
+            local f = (hi and lo and hi > lo) and (v - lo) / (hi - lo) or 0
+            if f < 0 then f = 0 elseif f > 1 then f = 1 end
+            local key
+            if s.GetOrientation and s:GetOrientation() == "HORIZONTAL" then
+                local x = f * math.max(0, (s:GetWidth() or 0) - (thumb:GetWidth() or 0))
+                key = "h" .. math.floor(x * 10)
+                if sliders[s] ~= key then
+                    thumb:ClearAllPoints()
+                    thumb:SetPoint("LEFT", s, "LEFT", x, 0)
+                end
+            else
+                local y = f * math.max(0, (s:GetHeight() or 0) - (thumb:GetHeight() or 0))
+                key = "v" .. math.floor(y * 10)
+                if sliders[s] ~= key then
+                    thumb:ClearAllPoints()
+                    thumb:SetPoint("TOP", s, "TOP", 0, -y)
+                end
+            end
+            sliders[s] = key
+        end
+        local ticker = CreateFrame("Frame")
+        ticker:SetScript("OnUpdate", function()
+            for s in pairs(sliders) do
+                if s:IsVisible() then
+                    local thumb = stock(s)
+                    if thumb then place(s, thumb) end
+                end
+            end
+        end)
+        m.GetThumbTexture = function(self)
+            local thumb = stock(self)
+            if thumb and not sliders[self] then
+                sliders[self] = ""
+                place(self, thumb)
+            end
+            return thumb
+        end
+    end
+end
+
+-- UnitIsAFK(unit) / UnitIsDND(unit): the player's own flag off the system messages that set and
+-- clear it; other units read false (1.12 sends no flag for them that this half can see).
+do
+    local away, busy = false, false
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("CHAT_MSG_SYSTEM")
+    f:SetScript("OnEvent", function()
+        local msg = arg1 or ""
+        local function starts(p) return p and string.sub(msg, 1, string.len(p)) == p end
+        if starts(CLEARED_AFK) then away = false
+        elseif starts(MARKED_AFK) or (MARKED_AFK_MESSAGE and starts(string.gsub(MARKED_AFK_MESSAGE, "%%s.*", ""))) then away = true
+        elseif starts(CLEARED_DND) then busy = false
+        elseif starts(MARKED_DND) then busy = true end
+    end)
+    UnitIsAFK = UnitIsAFK or function(unit) return UnitIsUnit(unit, "player") and away or false end
+    UnitIsDND = UnitIsDND or function(unit) return UnitIsUnit(unit, "player") and busy or false end
+end

@@ -62,7 +62,6 @@
             </OnTextChanged>
         </Scripts>
     </EditBox>
-    <EditBox name="SearchBoxTemplate" inherits="ClassicAPISearchBoxTemplate" virtual="true"/>
 
     <Frame name="MinimalScrollBar" inherits="VerticalScrollBarTemplate" virtual="true"/>
     <!-- ScrollingEditBoxTemplate: a multi-line edit box in a scroll frame that answers the
