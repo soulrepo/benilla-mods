@@ -34,6 +34,42 @@ local function wrap(script, f)
     end
 end
 
+-- The later clients' tooltip scripts, fired after the 1.12 setters that fill a tooltip.
+EMULATED = {
+    OnTooltipSetItem = { "SetBagItem", "SetInventoryItem", "SetHyperlink", "SetLootItem",
+        "SetMerchantItem", "SetQuestItem", "SetQuestLogItem", "SetTradeSkillItem", "SetCraftItem",
+        "SetAuctionItem", "SetAuctionSellItem", "SetInboxItem", "SetSendMailItem",
+        "SetTradePlayerItem", "SetTradeTargetItem", "SetBuybackItem", "SetLootRollItem" },
+    OnTooltipSetUnit = { "SetUnit" },
+    OnTooltipSetSpell = { "SetSpell", "SetTrainerService", "SetPetAction" },
+}
+local hooked = setmetatable({}, { __mode = "k" })
+
+function hook_setters(tooltip, script)
+    local done = hooked[tooltip]
+    if not done then done = {}; hooked[tooltip] = done end
+    for _, setter in ipairs(EMULATED[script]) do
+        local key = script .. setter
+        local orig = tooltip[setter]
+        if type(orig) == "function" and not done[key] then
+            done[key] = true
+            tooltip[setter] = function(tt, ...)
+                local r1, r2, r3 = orig(tt, unpack(arg))
+                local per = raw[tt]
+                local h = per and per[script]
+                if type(h) == "function" then
+                    local saved = this
+                    this = tt
+                    local ok, err = pcall(h, tt)
+                    this = saved
+                    if not ok and geterrorhandler then geterrorhandler()(err) end
+                end
+                return r1, r2, r3
+            end
+        end
+    end
+end
+
 local function patch_scripts(methods)
     local stockSet, stockGet = methods.SetScript, methods.GetScript
     if not stockSet or methods.__classicapi_scripts then return end
@@ -42,6 +78,11 @@ local function patch_scripts(methods)
         local per = raw[self]
         if not per then per = {}; raw[self] = per end
         per[script] = f
+        if EMULATED[script] then
+            -- A tooltip script 1.12 lacks: run it after the tooltip's own setters instead.
+            hook_setters(self, script)
+            return
+        end
         if type(f) == "function" then
             return stockSet(self, script, wrap(script, f))
         end
@@ -145,3 +186,109 @@ end
 -- global cannot change them.
 ClassicAPI = ClassicAPI or {}
 ClassicAPI.strsplit = ClassicAPI.strsplit or strsplit
+
+-- Ace2 libraries probe for a 5.1 client with `loadstring("return function(...) return ... end")`
+-- and, on one, expect the 5.1-era AceLibrary to be loaded already. The parser patch makes the
+-- probe compile here, which sent Puppeteer's Ace2 down that path; that exact probe keeps failing,
+-- as it does for these libraries on the real client.
+do
+    local stock = loadstring
+    function loadstring(src, name)
+        if type(src) == "string" and string.find(src, "^%s*return%s+function%s*%(%s*%.%.%.%s*%)%s*return%s+%.%.%.%s+end%s*$") then
+            return nil, "[string \"" .. src .. "\"]:1: unexpected symbol near `...'"
+        end
+        return stock(src, name)
+    end
+end
+
+-- IsLoggedIn(): 1 once PLAYER_LOGIN has fired.
+do
+    local logged = nil
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("PLAYER_LOGIN")
+    f:SetScript("OnEvent", function() logged = 1 end)
+    function IsLoggedIn() return logged end
+end
+
+-- GameTooltip:GetItem() -> name, link; GetUnit() -> name, unit; GetSpell() -> name, rank, id.
+-- 1.12 tooltips cannot say what they show, so each setter records it as it fills the tooltip.
+do
+    local ok, tt = pcall(CreateFrame, "GameTooltip")
+    local methods = ok and tt and getmetatable(tt) and getmetatable(tt).__index
+    if type(methods) == "table" and not methods.GetItem then
+        local LINKS = {
+            SetBagItem = function(b, s) return GetContainerItemLink(b, s) end,
+            SetInventoryItem = function(u, s) return GetInventoryItemLink(u, s) end,
+            SetLootItem = function(i) return GetLootSlotLink(i) end,
+            SetLootRollItem = function(i) return GetLootRollItemLink and GetLootRollItemLink(i) end,
+            SetMerchantItem = function(i) return GetMerchantItemLink(i) end,
+            SetQuestItem = function(t, i) return GetQuestItemLink(t, i) end,
+            SetQuestLogItem = function(t, i) return GetQuestLogItemLink(t, i) end,
+            SetTradeSkillItem = function(s, r)
+                if r then return GetTradeSkillReagentItemLink(s, r) end
+                return GetTradeSkillItemLink(s)
+            end,
+            SetCraftItem = function(s, r)
+                if r then return GetCraftReagentItemLink(s, r) end
+                return GetCraftItemLink(s)
+            end,
+            SetAuctionItem = function(t, i) return GetAuctionItemLink(t, i) end,
+            SetTradePlayerItem = function(i) return GetTradePlayerItemLink(i) end,
+            SetTradeTargetItem = function(i) return GetTradeTargetItemLink(i) end,
+            SetHyperlink = function(link)
+                if type(link) ~= "string" then return nil end
+                if string.find(link, "|H") then return link end
+                local _, _, id = string.find(link, "^item:(%d+)")
+                if id then
+                    local name, _, quality = GetItemInfo(tonumber(id))
+                    if name then
+                        local _, _, _, hex = GetItemQualityColor(quality or 1)
+                        return (hex or "|cffffffff") .. "|H" .. link .. "|h[" .. name .. "]|h|r"
+                    end
+                end
+                return nil
+            end,
+        }
+        local function name_of(link)
+            if not link then return nil end
+            local _, _, n = string.find(link, "%[(.-)%]")
+            return n
+        end
+        for setter, linker in pairs(LINKS) do
+            local orig = methods[setter]
+            if type(orig) == "function" then
+                methods[setter] = function(self, a, b, c, d)
+                    local ok2, link = pcall(linker, a, b, c, d)
+                    self.__classicapi_item = ok2 and link or nil
+                    self.__classicapi_unit = nil
+                    return orig(self, a, b, c, d)
+                end
+            end
+        end
+        local orig_unit = methods.SetUnit
+        if type(orig_unit) == "function" then
+            methods.SetUnit = function(self, unit, a, b)
+                self.__classicapi_unit = unit
+                self.__classicapi_item = nil
+                return orig_unit(self, unit, a, b)
+            end
+        end
+        local orig_clear = methods.ClearLines
+        if type(orig_clear) == "function" then
+            methods.ClearLines = function(self)
+                self.__classicapi_item, self.__classicapi_unit = nil, nil
+                return orig_clear(self)
+            end
+        end
+        methods.GetItem = function(self)
+            local link = self.__classicapi_item
+            return name_of(link), link
+        end
+        methods.GetUnit = function(self)
+            local unit = self.__classicapi_unit
+            if not unit then return nil end
+            return UnitName(unit), unit
+        end
+    end
+    if ok and tt and tt.Hide then tt:Hide() end
+end

@@ -12,7 +12,13 @@ addons call (`octo/octo survey` ranks them), not by porting the whole DLL.
 | `GetSpellInfo` (id or name) | done (Spell.dbc, fed by the app half; untested in-game) |
 | String methods `("x"):match()` (VM patch 0002), `select`, `string.match`, `string.gmatch` | done |
 | Lua 5.1 syntax (`#`, `...`, `%`) | done (parser patches 0001, 0003; `...` in a file is the addon name and a private table) |
-| `C_Item`, `C_UnitAuras`, `C_Spell`, `C_NamePlate`, `C_LossOfControl` | todo |
+| Script handlers called as `handler(self, ...)` (OnEvent: `self, event, ...`); `HookScript` | done |
+| Tooltip scripts `OnTooltipSetItem/Unit/Spell`; `GameTooltip:GetItem()`, `GetUnit()` | done (emulated over the 1.12 setters) |
+| `C_CreatureInfo`, `LOCALIZED_CLASS_NAMES_*`, `C_DateAndTime`, `C_Spell` (names, icons, ranks) | done |
+| Mixins, `EventRegistry`, `CallbackRegistryMixin`, `hooksecurefunc`, `strsplit`/`strjoin`/`strtrim`, `IsLoggedIn`, `IsInRaid` | done |
+| Frame `SetSize`, `SetResizeBounds`, `RegisterUnitEvent`/`RegisterGUIDEvent` (unfiltered) | done |
+| ScrollBox (`CreateScrollBoxList*View`, `ScrollUtil`): pfUI's config window | todo |
+| `C_Item`, `C_UnitAuras`, `C_NamePlate`, `C_LossOfControl` | partial / todo |
 
 ## pfUI
 
