@@ -7,5 +7,6 @@ addons call (`octo/octo survey` ranks them), not by porting the whole DLL.
 | Surface | State |
 |---|---|
 | `C_Timer.After`, `NewTimer`, `NewTicker` | done (Lua) |
+| `UnitGUID` | done |
 | Lua 5.1 syntax (`#`, `...`) | todo: needs a benilla-lua patch |
 | `C_Item`, `C_UnitAuras`, `C_Spell`, `C_NamePlate`, `C_LossOfControl` | todo |
