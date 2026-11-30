@@ -216,6 +216,26 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     .set_name("@SuperWoW\\autoloot")
     .exec()?;
 
+    // SetMouseoverUnit([unit]): point the `mouseover` token at a unit (unit frames call it on
+    // enter, so mouseover macros reach the frame's unit), or clear it with no argument. Answers 1
+    // while `mouseover` then names a unit (core patch 0003).
+    g.set(
+        "SetMouseoverUnit",
+        lua.create_function(|lua, token: Option<String>| {
+            let guid = match token.as_deref() {
+                Some(t) if !t.is_empty() => {
+                    let model = lua.app_data_ref::<Model>().expect("model app_data");
+                    crate::script::unit::guid_of(lua, &model, t).ok().flatten().unwrap_or(0)
+                }
+                _ => 0,
+            };
+            if let Ok(mut over) = crate::script::unit::MOUSEOVER_OVERRIDE.write() {
+                *over = guid;
+            }
+            Ok((guid != 0).then_some(1))
+        })?,
+    )?;
+
     // SpellInfo(spellId) -> name, rank, texture, minRange, maxRange, for any spell in the
     // client's Spell.dbc, not only the player's book. Nothing for an unknown id. Without a range
     // row the pair is nil, not 0, which an addon would read as melee.

@@ -26,5 +26,6 @@ is the reference.
 | Unit ids `mark1`–`mark8` (core patch 0002) | done |
 | Unit id `owner` | todo |
 | `SpellInfo` | done (any spell in Spell.dbc) |
-| `UnitPosition`, `CursorPosition`, `SetMouseoverUnit`, ... | todo |
+| `SetMouseoverUnit` (core patch 0003) | done |
+| `UnitPosition`, `CursorPosition`, ... | todo |
 | `UNIT_CASTEVENT`, `RAW_COMBATLOG`, `CREATE_CHATBUBBLE` | todo (app side) |

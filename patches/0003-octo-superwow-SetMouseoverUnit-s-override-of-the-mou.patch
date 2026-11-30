@@ -1,0 +1,54 @@
+From 3cb9869874102275eac5016e1256f0878d301102 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 12:24:23 +0100
+Subject: [PATCH] octo/superwow: SetMouseoverUnit's override of the mouseover
+ token
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/unit/mod.rs     | 2 +-
+ crates/benilla-ui/src/script/unit/resolve.rs | 8 +++++++-
+ 2 files changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/crates/benilla-ui/src/script/unit/mod.rs b/crates/benilla-ui/src/script/unit/mod.rs
+index 475bfb4d..e1ca4b6b 100644
+--- a/crates/benilla-ui/src/script/unit/mod.rs
++++ b/crates/benilla-ui/src/script/unit/mod.rs
+@@ -861,7 +861,7 @@ pub use record::{PlayerNameQuery, UnitRecord, UnitRecordQuery};
+ pub(crate) use relations::with_relations;
+ pub use relations::{RelationAnswer, RelationQuery, UnitRelations};
+ pub use resolve::{
+-    RAID_MARKS,
++    MOUSEOVER_OVERRIDE, RAID_MARKS,
+     bound_tokens_in, parse_unit_token, resolve_unit_in, tokens_in, UnitBase, UnitGuids,
+     UnitTokenGlobals, UnitTokenObjects, UnitTokenParse,
+ };
+diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
+index 059d0e1c..fcac351b 100644
+--- a/crates/benilla-ui/src/script/unit/resolve.rs
++++ b/crates/benilla-ui/src/script/unit/resolve.rs
+@@ -91,7 +91,9 @@ pub fn resolve_unit_in(
+         UnitBase::RaidPet(row) => pet(globals.raid(row), &|| globals.raid_pet_record(row)),
+         UnitBase::Raid(row) => globals.raid(row),
+         UnitBase::Mouseover => {
+-            let guid = globals.mouseover();
++            // benilla-octo (SuperWoW): SetMouseoverUnit points `mouseover` at a unit of its own.
++            let over = MOUSEOVER_OVERRIDE.read().map(|g| *g).unwrap_or(0);
++            let guid = if over != 0 { over } else { globals.mouseover() };
+             objects.target_of(guid)?;
+             guid
+         }
+@@ -603,6 +605,10 @@ pub enum UnitBase {
+ /// app's group board writes it (the superwow mod's app half); `markN` reads it.
+ pub static RAID_MARKS: std::sync::RwLock<[u64; 8]> = std::sync::RwLock::new([0; 8]);
+ 
++/// benilla-octo (SuperWoW): the unit `SetMouseoverUnit` named, 0 for none, which `mouseover` then
++/// names in place of the world pick's.
++pub static MOUSEOVER_OVERRIDE: std::sync::RwLock<u64> = std::sync::RwLock::new(0);
++
+ /// What `0x515970` makes of a token's text, before it reads any state.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum UnitTokenParse {
+-- 
+2.56.1
+
