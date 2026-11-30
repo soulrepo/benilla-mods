@@ -1,0 +1,99 @@
+//! UnitXP_SP3's app half: every unit near the player, with its position, facing, reach and
+//! line of sight, published to the UI half each frame.
+
+use std::collections::HashMap;
+
+use bevy::prelude::*;
+
+use benilla_ui::script::octo_mods::unitxp::{set_board, Board, UnitGeo};
+
+/// Units farther than this from the player are left off the board.
+const BOARD_RANGE: f32 = 100.0;
+/// Line of sight is measured out to this distance, each unit at most this often.
+const SIGHT_RANGE: f32 = 60.0;
+const SIGHT_EVERY: f32 = 0.2;
+/// Chest height above a unit's feet, yards, for the line-of-sight ray's two ends.
+const CHEST: f32 = 1.5;
+
+pub(crate) fn build(app: &mut App) {
+    app.add_systems(
+        Update,
+        publish.run_if(resource_exists::<benilla_world::collision::MoverTraceExclusions>),
+    );
+}
+
+#[allow(clippy::type_complexity)]
+fn publish(
+    me: Query<(&crate::net::Guid, &Transform), With<crate::net::SelfPlayer>>,
+    units: Query<(&crate::net::Guid, &Transform, &crate::net::ObjectStore)>,
+    camera: Query<&GlobalTransform, With<benilla_world::view::WorldCamera>>,
+    collide: benilla_world::collision::WorldCollision,
+    time: Res<Time>,
+    mut sight: Local<HashMap<u64, (f32, bool)>>,
+) {
+    let Ok((me_guid, me_tf)) = me.single() else { return };
+    let now = time.elapsed_secs();
+    let cam = camera.iter().next();
+    let cam_pos = cam.map_or(me_tf.translation, |c| c.translation());
+    let cam_fwd = cam.map(|c| c.forward().as_vec3());
+    let eye = me_tf.translation + Vec3::Y * CHEST;
+
+    let mut board = Board {
+        me: me_guid.0,
+        units: HashMap::new(),
+        camera: benilla_assets::coords::bevy_to_wow(cam_pos),
+    };
+    for (guid, tf, store) in &units {
+        if !store.is_unit() {
+            continue;
+        }
+        let d = tf.translation.distance(me_tf.translation);
+        if d > BOARD_RANGE {
+            continue;
+        }
+        let f = tf.forward();
+        // A Bevy forward `f` is the WoW heading atan2(-f.x, -f.z).
+        let facing = (-f.x).atan2(-f.z).rem_euclid(std::f32::consts::TAU);
+        let in_sight = if guid.0 == me_guid.0 {
+            Some(true)
+        } else if d <= SIGHT_RANGE {
+            let fresh = sight.get(&guid.0).filter(|(at, _)| now - at < SIGHT_EVERY).map(|s| s.1);
+            Some(fresh.unwrap_or_else(|| {
+                let chest = tf.translation + Vec3::Y * CHEST;
+                let span = chest - eye;
+                let clear = match Dir3::new(span) {
+                    Ok(dir) => collide
+                        .ray_body(eye, dir, (span.length() - 0.5).max(0.0))
+                        .is_none(),
+                    Err(_) => true,
+                };
+                sight.insert(guid.0, (now, clear));
+                clear
+            }))
+        } else {
+            None
+        };
+        let view_angle = cam_fwd
+            .and_then(|fwd| {
+                let to = (tf.translation - cam_pos).normalize_or_zero();
+                (to != Vec3::ZERO).then(|| fwd.dot(to).clamp(-1.0, 1.0).acos())
+            })
+            .unwrap_or(0.0);
+        board.units.insert(
+            guid.0,
+            UnitGeo {
+                pos: benilla_assets::coords::bevy_to_wow(tf.translation),
+                facing,
+                combat_reach: store.0.unit_combat_reach(),
+                bounding_radius: store.0.unit_bounding_radius(),
+                is_player: benilla_protocol::guid::is_player(guid.0),
+                in_sight,
+                view_angle,
+            },
+        );
+    }
+    if sight.len() > 512 {
+        sight.retain(|g, _| board.units.contains_key(g));
+    }
+    set_board(board);
+}

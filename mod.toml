@@ -1,0 +1,7 @@
+# A benilla-octo mod: link it into a benilla-octo checkout with `octo/octo mod-add <this folder>`.
+name = "unitxp"
+title = "UnitXP SP3"
+# What the real mod is, and the version this code answers to (octo/octo scan checks it).
+upstream = "https://codeberg.org/konaka/UnitXP_SP3"
+dll = "UnitXP_SP3.dll"
+ported_version = "v89"

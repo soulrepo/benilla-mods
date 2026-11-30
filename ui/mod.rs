@@ -1,0 +1,225 @@
+//! UnitXP_SP3's UI half: the board of nearby units the app publishes each frame, and the
+//! geometric commands answered off it. `UnitXP` itself, its dispatch over the stock
+//! `UnitXP(unit)` and the targeting modes are in `lua/unitxp.lua`.
+
+use std::collections::HashMap;
+use std::sync::RwLock;
+
+use mlua::{Lua, MultiValue, Value};
+
+use crate::script::Model;
+
+/// One unit as the app sees it this frame.
+#[derive(Clone, Debug, Default)]
+pub struct UnitGeo {
+    /// WoW world coordinates (x north, y west, z up), yards.
+    pub pos: [f32; 3],
+    /// Heading in radians, 0 north, counter-clockwise.
+    pub facing: f32,
+    pub combat_reach: f32,
+    pub bounding_radius: f32,
+    pub is_player: bool,
+    /// Nothing solid between the player's and this unit's chest; `None` when not measured
+    /// (too far, or the world is not loaded there).
+    pub in_sight: Option<bool>,
+    /// Radians between the camera's forward and the direction to the unit.
+    pub view_angle: f32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Board {
+    pub me: u64,
+    pub units: HashMap<u64, UnitGeo>,
+    /// The camera's position in WoW coordinates.
+    pub camera: [f32; 3],
+}
+
+static BOARD: RwLock<Option<Board>> = RwLock::new(None);
+
+/// The app's per-frame publish.
+pub fn set_board(board: Board) {
+    if let Ok(mut b) = BOARD.write() {
+        *b = Some(board);
+    }
+}
+
+fn read<T>(f: impl FnOnce(&Board) -> T) -> Option<T> {
+    BOARD.read().ok()?.as_ref().map(f)
+}
+
+fn word(v: Option<&Value>) -> Option<String> {
+    match v {
+        Some(Value::String(s)) => s.to_str().ok().map(|s| s.to_string()),
+        _ => None,
+    }
+}
+
+/// The guid a token names, the player's own included.
+fn guid_of(lua: &Lua, token: &str) -> Option<u64> {
+    let model = lua.app_data_ref::<Model>().expect("model app_data");
+    crate::script::unit::guid_of(lua, &model, token).ok().flatten().filter(|g| *g != 0)
+}
+
+fn geo(lua: &Lua, token: &str) -> Option<(u64, UnitGeo)> {
+    let guid = guid_of(lua, token)?;
+    read(|b| b.units.get(&guid).cloned())?.map(|g| (guid, g))
+}
+
+fn dist(a: [f32; 3], b: [f32; 3]) -> f64 {
+    let d = |i: usize| f64::from(a[i] - b[i]);
+    (d(0) * d(0) + d(1) * d(1) + d(2) * d(2)).sqrt()
+}
+
+/// `distanceBetween`'s meters, as the mod defines them.
+fn metered(a: &UnitGeo, b: &UnitGeo, meter: &str) -> f64 {
+    let d3 = dist(a.pos, b.pos);
+    let d2 = dist([a.pos[0], a.pos[1], 0.0], [b.pos[0], b.pos[1], 0.0]);
+    let dz = f64::from(a.pos[2] - b.pos[2]);
+    let (ra, rb) = (f64::from(a.combat_reach), f64::from(b.combat_reach));
+    match meter {
+        "meleeAutoAttack" if dz.abs() < 6.0 => {
+            (d2 - (ra.max(1.5) + rb.max(1.5) + 4.0 / 3.0).max(5.0)).max(0.0)
+        }
+        "meleeAutoAttack" | "Gaussian" => d3,
+        "AoE" => {
+            let reach = if !b.is_player {
+                rb
+            } else if !a.is_player {
+                ra
+            } else {
+                0.0
+            };
+            (d3 - reach).max(0.0)
+        }
+        "chains" => {
+            (d3 - f64::from(a.bounding_radius) - f64::from(b.bounding_radius)).max(0.0)
+        }
+        _ => (d3 - ra - rb).max(0.0),
+    }
+}
+
+/// The flat angle between `subject`'s facing and the direction to `other`: 0 dead ahead.
+fn rear_angle(subject: &UnitGeo, other: &UnitGeo) -> f32 {
+    let (dx, dy) = (other.pos[0] - subject.pos[0], other.pos[1] - subject.pos[1]);
+    if dx == 0.0 && dy == 0.0 {
+        return 0.0;
+    }
+    let to = dy.atan2(dx);
+    let mut d = (to - subject.facing).rem_euclid(std::f32::consts::TAU);
+    if d > std::f32::consts::PI {
+        d = std::f32::consts::TAU - d;
+    }
+    d
+}
+
+pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
+    let g = lua.globals();
+
+    // __unitxp_distance(u1, u2 [, meter]) -> yards, nil when either is not on the board.
+    g.set(
+        "__unitxp_distance",
+        lua.create_function(|lua, args: MultiValue| {
+            let a: Vec<Value> = args.into_iter().collect();
+            let (Some(t1), Some(t2)) = (word(a.first()), word(a.get(1))) else {
+                return Ok(None);
+            };
+            let meter = word(a.get(2)).unwrap_or_default();
+            let (Some((g1, a1)), Some((g2, b1))) = (geo(lua, &t1), geo(lua, &t2)) else {
+                return Ok(None);
+            };
+            if g1 == g2 {
+                return Ok(Some(0.0));
+            }
+            Ok(Some(metered(&a1, &b1, &meter)))
+        })?,
+    )?;
+
+    // __unitxp_behind(u1, u2) -> u1 is in u2's rear half; nil when either is not on the board.
+    g.set(
+        "__unitxp_behind",
+        lua.create_function(|lua, (t1, t2): (String, String)| {
+            let (Some((g1, a)), Some((g2, b))) = (geo(lua, &t1), geo(lua, &t2)) else {
+                return Ok(None);
+            };
+            if g1 == g2 {
+                return Ok(Some(false));
+            }
+            Ok(Some(rear_angle(&b, &a) > std::f32::consts::FRAC_PI_2))
+        })?,
+    )?;
+
+    // __unitxp_insight(u1, u2) -> no wall between them; measured against the player only.
+    g.set(
+        "__unitxp_insight",
+        lua.create_function(|lua, (t1, t2): (String, String)| {
+            let (Some((g1, a)), Some((g2, b))) = (geo(lua, &t1), geo(lua, &t2)) else {
+                return Ok(None);
+            };
+            if g1 == g2 {
+                return Ok(Some(true));
+            }
+            let me = read(|b| b.me).unwrap_or(0);
+            Ok(if g1 == me {
+                b.in_sight
+            } else if g2 == me {
+                a.in_sight
+            } else {
+                None
+            })
+        })?,
+    )?;
+
+    // __unitxp_position(u) -> x, y, z
+    g.set(
+        "__unitxp_position",
+        lua.create_function(|lua, t: String| {
+            Ok(match geo(lua, &t) {
+                Some((_, u)) => MultiValue::from_vec(
+                    u.pos.iter().map(|v| Value::Number(f64::from(*v))).collect(),
+                ),
+                None => MultiValue::new(),
+            })
+        })?,
+    )?;
+    g.set(
+        "__unitxp_camera",
+        lua.create_function(|_, ()| {
+            Ok(match read(|b| b.camera) {
+                Some(c) => {
+                    MultiValue::from_vec(c.iter().map(|v| Value::Number(f64::from(*v))).collect())
+                }
+                None => MultiValue::new(),
+            })
+        })?,
+    )?;
+
+    // __unitxp_units() -> { { guid = "0x…", distance, melee, inSight, view, isPlayer } } for every
+    // unit on the board but the player, the targeting modes' pool.
+    g.set(
+        "__unitxp_units",
+        lua.create_function(|lua, ()| {
+            let out = lua.create_table()?;
+            let Some((me, units)) = read(|b| (b.me, b.units.clone())) else { return Ok(out) };
+            let Some(player) = units.get(&me).cloned() else { return Ok(out) };
+            let mut i = 0;
+            for (guid, u) in &units {
+                if *guid == me {
+                    continue;
+                }
+                let t = lua.create_table()?;
+                t.set("guid", format!("0x{guid:016X}"))?;
+                t.set("distance", metered(&player, u, ""))?;
+                t.set("melee", metered(&player, u, "meleeAutoAttack"))?;
+                t.set("inSight", u.in_sight.unwrap_or(false))?;
+                t.set("view", u.view_angle)?;
+                t.set("isPlayer", u.is_player)?;
+                i += 1;
+                out.raw_set(i, t)?;
+            }
+            Ok(out)
+        })?,
+    )?;
+
+    lua.load(include_str!("lua/unitxp.lua")).set_name("@UnitXP_SP3\\unitxp.lua").exec()?;
+    Ok(())
+}
