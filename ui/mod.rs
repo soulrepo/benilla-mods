@@ -22,6 +22,12 @@ fn write(message: &str, stack: &str, count: u32) {
     }
     let first = message.lines().next().unwrap_or("");
     eprintln!("lua error (x{count}): {first}");
+    // `BENILLA_ERRORLOG=<file>` sends the log there when the app named none (the addon harness).
+    if LOG_FILE.get().is_none() {
+        if let Some(p) = std::env::var_os("BENILLA_ERRORLOG") {
+            let _ = LOG_FILE.set(std::path::PathBuf::from(p));
+        }
+    }
     let Some(path) = LOG_FILE.get() else { return };
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
