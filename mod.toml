@@ -1,0 +1,5 @@
+name = "classicapi"
+title = "ClassicAPI"
+upstream = "https://github.com/brues-code/ClassicAPI"
+dll = "ClassicAPI.dll"
+ported_version = "v1.23.9"
