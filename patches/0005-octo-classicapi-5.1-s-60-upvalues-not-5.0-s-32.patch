@@ -1,4 +1,4 @@
-From 182c97387f26efb327a09cc1f03e48d09f5157e0 Mon Sep 17 00:00:00 2001
+From 824cecd18ca42c696a885f8e4af095c9581c32ea Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:14:52 +0100
 Subject: [PATCH] octo/classicapi: 5.1's 60 upvalues, not 5.0's 32
@@ -12,7 +12,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 7 insertions(+), 5 deletions(-)
 
 diff --git a/crates/benilla-lua/src/parse.rs b/crates/benilla-lua/src/parse.rs
-index ec933bf4..c8105c3b 100644
+index ec933bf4d..c8105c3b4 100644
 --- a/crates/benilla-lua/src/parse.rs
 +++ b/crates/benilla-lua/src/parse.rs
 @@ -13,8 +13,9 @@ use crate::proto::*;
@@ -28,7 +28,7 @@ index ec933bf4..c8105c3b 100644
  /// them and `arg` not.
  const MAXPARAMS: usize = 100;
 diff --git a/crates/benilla-lua/tests/lua50.rs b/crates/benilla-lua/tests/lua50.rs
-index cf5eef69..5451e835 100644
+index cf5eef69f..5451e8354 100644
 --- a/crates/benilla-lua/tests/lua50.rs
 +++ b/crates/benilla-lua/tests/lua50.rs
 @@ -81,10 +81,11 @@ fn parser_limits_are_the_clients() {

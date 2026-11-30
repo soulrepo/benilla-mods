@@ -90,8 +90,13 @@ local function patch_scripts(methods)
     end
     methods.GetScript = function(self, script)
         local per = raw[self]
-        if per and per[script] ~= nil then return per[script] end
-        return stockGet(self, script)
+        local h = per and per[script]
+        if EMULATED[script] then return h end
+        local stock = stockGet(self, script)
+        -- The handler as it was set, while the frame still holds one (a handler that failed to
+        -- compile reads nil, as 1.12's does).
+        if stock ~= nil and h ~= nil then return h end
+        return stock
     end
     if not methods.HookScript then
         methods.HookScript = function(self, script, hook)

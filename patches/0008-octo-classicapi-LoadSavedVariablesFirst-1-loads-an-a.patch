@@ -1,4 +1,4 @@
-From c5c298bc70d193ca9bdd726a2fa5366eae639ac9 Mon Sep 17 00:00:00 2001
+From 48f7720c6102f61ef9c54a28c8ab3722bbb70bef Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 12:28:34 +0100
 Subject: [PATCH] octo/classicapi: ## LoadSavedVariablesFirst: 1 loads an
@@ -11,7 +11,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 18 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-app/src/ui_script/addons.rs b/crates/benilla-app/src/ui_script/addons.rs
-index 374067ad..7c3ec4e4 100644
+index 374067ade..7c3ec4e47 100644
 --- a/crates/benilla-app/src/ui_script/addons.rs
 +++ b/crates/benilla-app/src/ui_script/addons.rs
 @@ -886,6 +886,12 @@ impl benilla_ui::script::AddonLoad for Walk<'_> {
@@ -39,7 +39,7 @@ index 374067ad..7c3ec4e4 100644
      }
  
 diff --git a/crates/benilla-ui/src/toc.rs b/crates/benilla-ui/src/toc.rs
-index 145fe858..f479465e 100644
+index 145fe8585..f479465e0 100644
 --- a/crates/benilla-ui/src/toc.rs
 +++ b/crates/benilla-ui/src/toc.rs
 @@ -235,6 +235,15 @@ impl Toc {

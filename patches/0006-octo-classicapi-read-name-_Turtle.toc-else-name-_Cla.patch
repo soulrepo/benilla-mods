@@ -1,4 +1,4 @@
-From e1d879b5e7f0ee958df72fff197fd6f51b1e84fe Mon Sep 17 00:00:00 2001
+From e567256cd13a049e95e0b7fc8ddb3b38a6e236e5 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:56:30 +0100
 Subject: [PATCH] octo/classicapi: read <name>_Turtle.toc, else
@@ -11,7 +11,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 28 insertions(+), 15 deletions(-)
 
 diff --git a/crates/benilla-app/src/addon_harness/mod.rs b/crates/benilla-app/src/addon_harness/mod.rs
-index af80a473..6db36c4e 100644
+index af80a4737..6db36c4eb 100644
 --- a/crates/benilla-app/src/addon_harness/mod.rs
 +++ b/crates/benilla-app/src/addon_harness/mod.rs
 @@ -222,16 +222,19 @@ fn methods_defined_by<'a>(
@@ -45,7 +45,7 @@ index af80a473..6db36c4e 100644
  
  /// The per-addon VM-instruction bound, shared with the live client's world-entry arming (the
 diff --git a/crates/benilla-app/src/ui_script/addons.rs b/crates/benilla-app/src/ui_script/addons.rs
-index 58e42b4e..374067ad 100644
+index 58e42b4e4..374067ade 100644
 --- a/crates/benilla-app/src/ui_script/addons.rs
 +++ b/crates/benilla-app/src/ui_script/addons.rs
 @@ -437,15 +437,25 @@ fn discover_in(root: &Path) -> Vec<Addon> {

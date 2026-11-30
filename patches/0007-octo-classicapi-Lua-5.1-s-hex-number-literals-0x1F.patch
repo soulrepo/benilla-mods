@@ -1,4 +1,4 @@
-From c31fbb9b223a220efe7934ba5f2f6ed5564d36d9 Mon Sep 17 00:00:00 2001
+From d54ba45ced919a6c058a115b97e78f2482ba5fba Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 12:02:11 +0100
 Subject: [PATCH] octo/classicapi: Lua 5.1's hex number literals (0x1F)
@@ -10,7 +10,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 22 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-lua/src/lex.rs b/crates/benilla-lua/src/lex.rs
-index 8846442b..db7ce8be 100644
+index 8846442b7..db7ce8be5 100644
 --- a/crates/benilla-lua/src/lex.rs
 +++ b/crates/benilla-lua/src/lex.rs
 @@ -533,6 +533,26 @@ impl<'a> Lexer<'a> {
@@ -41,7 +41,7 @@ index 8846442b..db7ce8be 100644
          if self.ch() == b'.' as i32 {
              self.buff.push(b'.');
 diff --git a/crates/benilla-lua/src/lib.rs b/crates/benilla-lua/src/lib.rs
-index 7588ac19..ae585084 100644
+index 7588ac194..ae5850848 100644
 --- a/crates/benilla-lua/src/lib.rs
 +++ b/crates/benilla-lua/src/lib.rs
 @@ -261,7 +261,8 @@ mod tests {

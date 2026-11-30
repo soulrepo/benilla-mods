@@ -1,4 +1,4 @@
-From 8d28535f3675bf10ee9cfd41fccc3f4d173b8754 Mon Sep 17 00:00:00 2001
+From d0d912d5678d2226a9a5372a9480b9db9ae3b174 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 10:26:32 +0100
 Subject: [PATCH] octo/classicapi: Lua 5.1's # and ... in the 5.0 parser
@@ -14,7 +14,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 46 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-lua/src/parse.rs b/crates/benilla-lua/src/parse.rs
-index 1e9f611e..7be00bf1 100644
+index 1e9f611e9..7be00bf14 100644
 --- a/crates/benilla-lua/src/parse.rs
 +++ b/crates/benilla-lua/src/parse.rs
 @@ -1288,6 +1288,35 @@ impl<'a> Parser<'a> {

@@ -1,4 +1,4 @@
-From 11ec7ae98b6403e4caba35c90bcfb21274bba315 Mon Sep 17 00:00:00 2001
+From 5c402f7b941d43b6a419e1b7318f9ca10927905e Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:08:05 +0100
 Subject: [PATCH] octo/classicapi: Lua 5.1's % operator, as __benilla_mod(a, b)
@@ -13,7 +13,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 42 insertions(+), 12 deletions(-)
 
 diff --git a/crates/benilla-lua/src/lib.rs b/crates/benilla-lua/src/lib.rs
-index 0000c930..7588ac19 100644
+index 0000c930b..7588ac194 100644
 --- a/crates/benilla-lua/src/lib.rs
 +++ b/crates/benilla-lua/src/lib.rs
 @@ -204,13 +204,10 @@ mod tests {
@@ -35,7 +35,7 @@ index 0000c930..7588ac19 100644
          assert_eq!(
              err("x = 1..2"),
 diff --git a/crates/benilla-lua/src/parse.rs b/crates/benilla-lua/src/parse.rs
-index 7be00bf1..ec933bf4 100644
+index 7be00bf14..ec933bf4d 100644
 --- a/crates/benilla-lua/src/parse.rs
 +++ b/crates/benilla-lua/src/parse.rs
 @@ -23,6 +23,9 @@ const MAXLISTITEMS: u32 = 0x3ffff;

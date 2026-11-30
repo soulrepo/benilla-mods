@@ -1,0 +1,382 @@
+From 462431d7106790dbbe5d25cf1239dcaa13f62f64 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 14:59:37 +0100
+Subject: [PATCH] octo/classicapi: the later clients' XML: parentKey,
+ parentArray, mixin, KeyValues, relativeKey, anchor x/y, script method= and
+ inherit=, self in handler bodies, EventFrame/EventButton/DropdownButton
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/framexml.rs        |   8 ++
+ crates/benilla-ui/src/loader/geometry.rs |  12 +-
+ crates/benilla-ui/src/loader/mod.rs      |  28 ++++-
+ crates/benilla-ui/src/loader/octo_xml.rs | 144 +++++++++++++++++++++++
+ crates/benilla-ui/src/loader/regions.rs  |   3 +
+ crates/benilla-ui/src/loader/scripts.rs  |  18 ++-
+ crates/benilla-ui/src/loader/tests.rs    |   9 +-
+ 7 files changed, 214 insertions(+), 8 deletions(-)
+ create mode 100644 crates/benilla-ui/src/loader/octo_xml.rs
+
+diff --git a/crates/benilla-ui/src/framexml.rs b/crates/benilla-ui/src/framexml.rs
+index deb9afd99..518ac6d90 100644
+--- a/crates/benilla-ui/src/framexml.rs
++++ b/crates/benilla-ui/src/framexml.rs
+@@ -19,6 +19,14 @@ pub struct Element {
+ }
+ 
+ impl Element {
++    /// benilla-octo (ClassicAPI): the same element under another tag (a later client's frame type
++    /// built as its 1.12 kind).
++    pub fn with_tag(&self, tag: &str) -> Element {
++        let mut e = self.clone();
++        e.tag = tag.to_string();
++        e
++    }
++
+     /// Case-insensitive attribute lookup.
+     pub fn attr(&self, name: &str) -> Option<&str> {
+         self.attrs
+diff --git a/crates/benilla-ui/src/loader/geometry.rs b/crates/benilla-ui/src/loader/geometry.rs
+index 7f628706a..696a1e126 100644
+--- a/crates/benilla-ui/src/loader/geometry.rs
++++ b/crates/benilla-ui/src/loader/geometry.rs
+@@ -196,13 +196,23 @@ impl Loader<'_> {
+             let rel_raw = anchor.attr("relativeTo").filter(|r| !r.is_empty());
+             let rel_to = rel_raw.map(|r| framexml::resolve_name(r, parent_name));
+             let args = (point.to_string(), rel_to, rel_point.to_string());
++            // benilla-octo (ClassicAPI): `relativeKey="$parent.ScrollBar"` names the target by
++            // keys from this object, and `x=`/`y=` on the anchor are its offset.
++            let rel_obj = anchor
++                .attr("relativeKey")
++                .filter(|k| !k.is_empty())
++                .and_then(|k| super::octo_xml::resolve_relative_key(wrapper, k));
++            let offset = children_named(anchor, "Offset").next().cloned().or_else(|| {
++                (anchor.attr("x").is_some() || anchor.attr("y").is_some()).then(|| anchor.clone())
++            });
+             let d = super::XmlAnchor {
+                 wrapper: wrapper.clone(),
+                 region,
+                 args,
+-                offset: children_named(anchor, "Offset").next().cloned(),
++                offset,
+                 rel_raw: rel_raw.unwrap_or_default().to_string(),
+                 dbg: dbg.to_string(),
++                rel_obj,
+             };
+             self.apply_anchor(d);
+         }
+diff --git a/crates/benilla-ui/src/loader/mod.rs b/crates/benilla-ui/src/loader/mod.rs
+index e711e91b1..218c42b60 100644
+--- a/crates/benilla-ui/src/loader/mod.rs
++++ b/crates/benilla-ui/src/loader/mod.rs
+@@ -20,6 +20,8 @@ use crate::status;
+ 
+ mod backdrop;
+ mod geometry;
++// benilla-octo (ClassicAPI): the later clients' XML.
++mod octo_xml;
+ mod regions;
+ mod scripts;
+ mod widgets;
+@@ -314,6 +316,8 @@ pub(super) struct XmlAnchor {
+     /// `0x767984`).
+     pub(super) rel_raw: String,
+     pub(super) dbg: String,
++    /// benilla-octo (ClassicAPI): the object a `relativeKey` named, which wins over `relativeTo`.
++    pub(super) rel_obj: Option<Table>,
+ }
+ 
+ impl Loader<'_> {
+@@ -750,6 +754,15 @@ impl Loader<'_> {
+         parent_name: &str,
+     ) -> Option<Table> {
+         let el = raw;
++        // benilla-octo (ClassicAPI): a later client's frame type is built as its 1.12 kind.
++        let aliased;
++        let el = match octo_xml::frame_type_alias(&el.tag) {
++            Some(kind) => {
++                aliased = el.with_tag(kind);
++                &aliased
++            }
++            None => el,
++        };
+         // Only creation lives here: everything after `CreateFrame` is `decorate`, which
+         // `apply_template` enters for a frame that already exists.
+ 
+@@ -847,6 +860,9 @@ impl Loader<'_> {
+             }
+         };
+         self.report.frames += 1;
++        // benilla-octo (ClassicAPI): `parentKey`/`parentArray` on the lexical parent, before its
++        // OnLoad runs.
++        octo_xml::apply_parent_key(self.lua(), raw, &wrapper, parent);
+ 
+         let dbg_name = resolved_name
+             .clone()
+@@ -893,6 +909,10 @@ impl Loader<'_> {
+         // 1 · the pre-load hook (`0x769770`): the own node's `id`, then the frame's load window
+         //      opens (`0x7697c2`): until the post-load hook, its own OnShow and OnHide fire nothing.
+         self.apply_preload_id(levels.own, wrapper, dbg_name);
++        // benilla-octo (ClassicAPI): each level's `mixin`, the template's first.
++        for level in levels {
++            octo_xml::apply_mixins(self.lua(), level, wrapper);
++        }
+         crate::script::visibility::set_load_window(self.lua(), wrapper, true);
+         // 2 · each level's load, the template first (`0x76985c`): its base load (`0x769820`),
+         //     then its type's part, so a Slider's or StatusBar's first SetValue fires
+@@ -976,6 +996,9 @@ impl Loader<'_> {
+                 self.apply_layers(child, wrapper, self_name, dbg);
+             } else if is("Scripts") {
+                 self.apply_scripts(child, wrapper, dbg, onload);
++            } else if is("KeyValues") {
++                // benilla-octo (ClassicAPI).
++                octo_xml::apply_key_values(self.lua(), child, wrapper);
+             }
+         }
+         self.typed_level(level, kind, wrapper, self_name, dbg);
+@@ -986,7 +1009,9 @@ impl Loader<'_> {
+     /// `0x76796d`), and the anchor dropped (`0x76797b`); the object itself (`0x878420`,
+     /// `0x76797d`) is logged and skipped too. Nothing retries it.
+     pub(super) fn apply_anchor(&mut self, d: XmlAnchor) {
+-        let rel: Value = match d.args.1.as_deref() {
++        let rel: Value = match (&d.rel_obj, d.args.1.as_deref()) {
++            (Some(obj), _) => Value::Table(obj.clone()),
++            (None, rel) => match rel {
+             Some(name) => {
+                 match crate::script::object::anchor_args::resolve_xml_relative_to(self.lua(), name)
+                 {
+@@ -1017,6 +1042,7 @@ impl Loader<'_> {
+                 Some(t) => Value::Table(t),
+                 None => Value::Nil,
+             },
++            },
+         };
+         let XmlAnchor {
+             wrapper,
+diff --git a/crates/benilla-ui/src/loader/octo_xml.rs b/crates/benilla-ui/src/loader/octo_xml.rs
+new file mode 100644
+index 000000000..e3304cc74
+--- /dev/null
++++ b/crates/benilla-ui/src/loader/octo_xml.rs
+@@ -0,0 +1,144 @@
++//! benilla-octo (ClassicAPI): the later clients' XML the DLL teaches the 1.12 loader, as far as
++//! the installed addons use it: `parentKey`/`parentArray`, `mixin`, `<KeyValues>`,
++//! `relativeKey`, `x=`/`y=` on an `<Anchor>`, script `method=` and `inherit=`, `self` in handler
++//! bodies, and the newer frame type names. (After grom's benilla-octo `loader/extensions.rs`.)
++
++use mlua::{ObjectLike, Table, Value};
++
++use crate::framexml::Element;
++
++/// A later client's frame type name, as the 1.12 kind that builds it.
++pub(super) fn frame_type_alias(tag: &str) -> Option<&'static str> {
++    match tag.to_ascii_lowercase().as_str() {
++        "eventframe" => Some("Frame"),
++        "eventbutton" | "dropdownbutton" | "eventcheckbutton" => Some("Button"),
++        "eventeditbox" => Some("EditBox"),
++        "eventscrollframe" => Some("ScrollFrame"),
++        _ => None,
++    }
++}
++
++/// `relativeKey`: `$parent` steps to the parent, any other segment to that key of the object.
++pub(super) fn resolve_relative_key(from: &Table, path: &str) -> Option<Table> {
++    let mut at = from.clone();
++    for seg in path.split('.') {
++        at = if seg.eq_ignore_ascii_case("$parent") {
++            at.call_method::<Option<Table>>("GetParent", ()).ok().flatten()?
++        } else {
++            match at.get::<Value>(seg).ok()? {
++                Value::Table(t) => t,
++                _ => return None,
++            }
++        };
++    }
++    Some(at)
++}
++
++/// The names in a `mixin` list: commas or spaces divide them.
++fn names(text: &str) -> impl Iterator<Item = &str> {
++    text.split(|c: char| c == ',' || c.is_whitespace())
++        .filter(|s| !s.is_empty())
++}
++
++/// `mixin="A, B"`: each global table's keys copied onto `obj`.
++pub(super) fn apply_mixins(lua: &mlua::Lua, el: &Element, obj: &Table) {
++    for attr in ["mixin", "secureMixin"] {
++        let Some(list) = el.attr(attr) else { continue };
++        for name in names(list) {
++            if let Ok(Value::Table(m)) = lua.globals().get::<Value>(name) {
++                for (k, v) in m.pairs::<Value, Value>().flatten() {
++                    let _ = obj.raw_set(k, v);
++                }
++            }
++        }
++    }
++}
++
++/// `parentKey="X"` / `parentArray="X"`: the object stored on its owner (a frame's parent, a
++/// region's frame).
++pub(super) fn apply_parent_key(lua: &mlua::Lua, el: &Element, obj: &Table, owner: Option<&Table>) {
++    let owner = match owner {
++        Some(o) => Some(o.clone()),
++        None => obj.call_method::<Option<Table>>("GetParent", ()).ok().flatten(),
++    };
++    let Some(owner) = owner else { return };
++    if let Some(key) = el.attr("parentKey").filter(|k| !k.is_empty()) {
++        let _ = owner.raw_set(key, obj.clone());
++    }
++    if let Some(key) = el.attr("parentArray").filter(|k| !k.is_empty()) {
++        let list = match owner.raw_get::<Value>(key) {
++            Ok(Value::Table(t)) => t,
++            _ => match lua.create_table() {
++                Ok(t) => {
++                    let _ = owner.raw_set(key, t.clone());
++                    t
++                }
++                Err(_) => return,
++            },
++        };
++        let n = list.raw_len();
++        let _ = list.raw_set(n + 1, obj.clone());
++    }
++}
++
++/// `<KeyValues><KeyValue key= value= type=/></KeyValues>`: typed values set on `obj`.
++pub(super) fn apply_key_values(lua: &mlua::Lua, kvs: &Element, obj: &Table) {
++    for kv in &kvs.children {
++        let (Some(key), Some(raw)) = (kv.attr("key"), kv.attr("value")) else { continue };
++        let ty = kv.attr("type").unwrap_or("string").to_ascii_lowercase();
++        let value = match ty.as_str() {
++            "number" => raw.trim().parse::<f64>().map(Value::Number).unwrap_or(Value::Nil),
++            "boolean" => {
++                let l = raw.trim().to_ascii_lowercase();
++                Value::Boolean(matches!(l.as_bytes().first(), Some(b't' | b'y' | b'1'..=b'9')))
++            }
++            "global" => lua.globals().get::<Value>(raw).unwrap_or(Value::Nil),
++            _ => lua.create_string(raw).map(Value::String).unwrap_or(Value::Nil),
++        };
++        let key = match kv.attr("keyType").map(str::to_ascii_lowercase).as_deref() {
++            Some("number") => key.parse::<f64>().map(Value::Number).unwrap_or(Value::Nil),
++            _ => lua.create_string(key).map(Value::String).unwrap_or(Value::Nil),
++        };
++        if !key.is_nil() {
++            let _ = obj.raw_set(key, value);
++        }
++    }
++}
++
++/// A handler body as a later client compiles it: `self` is the frame. `method="X"` with no body
++/// calls `self:X(...)` (OnEvent with the event first).
++pub(super) fn handler_body(handler: &Element, script: &str) -> String {
++    if let Some(m) = handler.attr("method").filter(|m| !m.is_empty()) {
++        if handler.body.trim().is_empty() {
++            let args = if script.eq_ignore_ascii_case("OnEvent") {
++                "event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9"
++            } else {
++                "arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9"
++            };
++            return format!("local self = this; if self.{m} then self:{m}({args}) end");
++        }
++    }
++    if handler.body.is_empty() {
++        return String::new();
++    }
++    // On the body's first line, so line numbers stay the body's own.
++    format!("local self = this; {}", handler.body)
++}
++
++/// `inherit="prepend"` / `"append"`: the new handler runs before or after the inherited one.
++pub(super) fn combine(
++    lua: &mlua::Lua,
++    how: Option<&str>,
++    new: Option<mlua::Function>,
++    old: Option<mlua::Function>,
++) -> Option<mlua::Function> {
++    let (Some(new), Some(old)) = (new.clone(), old) else { return new };
++    let order = match how.map(str::to_ascii_lowercase).as_deref() {
++        Some("prepend") => (new, old),
++        Some("append") => (old, new),
++        _ => return Some(new),
++    };
++    lua.load("local a, b = ...; return function(...) a(unpack(arg)); return b(unpack(arg)) end")
++        .call::<mlua::Function>(order)
++        .ok()
++}
+diff --git a/crates/benilla-ui/src/loader/regions.rs b/crates/benilla-ui/src/loader/regions.rs
+index c72952b34..37a975073 100644
+--- a/crates/benilla-ui/src/loader/regions.rs
++++ b/crates/benilla-ui/src/loader/regions.rs
+@@ -105,6 +105,9 @@ impl Loader<'_> {
+                     return None;
+                 }
+             };
++        // benilla-octo (ClassicAPI): the region's `parentKey` on its frame, and its `mixin`.
++        super::octo_xml::apply_parent_key(self.lua, raw, &region_wrapper, Some(wrapper));
++        super::octo_xml::apply_mixins(self.lua, raw, &region_wrapper);
+         for node in &levels {
+             if is_texture {
+                 self.load_texture_level(node, &region_wrapper, parent_name, dbg);
+diff --git a/crates/benilla-ui/src/loader/scripts.rs b/crates/benilla-ui/src/loader/scripts.rs
+index 16a5913a6..2c20ce06e 100644
+--- a/crates/benilla-ui/src/loader/scripts.rs
++++ b/crates/benilla-ui/src/loader/scripts.rs
+@@ -33,11 +33,23 @@ impl Loader<'_> {
+             // function: `SetScript` (`0x7025c0`) tests only NULL and the first byte
+             // (`0x7025f8`), and nothing trims the body (`0x6f29d0`). The stock blanks
+             // (`BuffFrame.xml:101`) are whitespace, so their `GetScript` answers a function.
+-            let func = if handler.body.is_empty() {
++            // benilla-octo (ClassicAPI): `self` in the body, `method=`, and `inherit=` against
++            // the handler a template set.
++            let func = if super::octo_xml::handler_body(handler, &name).is_empty() {
+                 None
+             } else {
+                 self.compile_handler(handler, &name, &owner, dbg)
+             };
++            let func = match handler.attr("inherit") {
++                Some(how) => {
++                    let old = wrapper
++                        .call_method::<Option<Function>>("GetScript", name.clone())
++                        .ok()
++                        .flatten();
++                    super::octo_xml::combine(self.lua(), Some(how), func, old)
++                }
++                None => func,
++            };
+             if let Err(e) = wrapper.call_method::<()>("SetScript", (name.clone(), func.clone())) {
+                 self.report
+                     .fault(format!("{dbg}: SetScript(\"{name}\"): {e}"));
+@@ -87,7 +99,9 @@ impl Loader<'_> {
+         dbg: &str,
+     ) -> Option<Function> {
+         // The raw body, never trimmed: a whitespace body is a real empty chunk (`apply_scripts`).
+-        let body = handler.body.as_str();
++        // benilla-octo (ClassicAPI): with `self` bound, or a `method=` call.
++        let body = super::octo_xml::handler_body(handler, name);
++        let body = body.as_str();
+         if body.is_empty() {
+             return None;
+         }
+diff --git a/crates/benilla-ui/src/loader/tests.rs b/crates/benilla-ui/src/loader/tests.rs
+index 4a002c9ef..c33920ffc 100644
+--- a/crates/benilla-ui/src/loader/tests.rs
++++ b/crates/benilla-ui/src/loader/tests.rs
+@@ -3316,10 +3316,11 @@ mod chunk_name_tests {
+         s.run("self = 'the global' SEEN = nil Hooked:Show()")
+             .unwrap();
+         assert_eq!(s.eval::<String>("return SEEN").unwrap(), "Hooked");
+-        assert_eq!(
+-            s.eval::<String>("return SELF_SEEN").unwrap(),
+-            "the global",
+-            "`self` is no parameter of the body"
++        // benilla-octo (ClassicAPI): a handler body sees `self` as its frame, as a later
++        // client's XML handler does.
++        assert!(
++            s.eval::<bool>("return SELF_SEEN == Hooked").unwrap(),
++            "`self` is the frame"
+         );
+ 
+         s.run(
+-- 
+2.56.1
+

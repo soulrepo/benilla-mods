@@ -1,4 +1,4 @@
-From 5309b437153d8e0e3354f3db764afc48633bea1a Mon Sep 17 00:00:00 2001
+From 7d65a3513bf42daf3e552cc8bca7bb55570b3d53 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 10:48:15 +0100
 Subject: [PATCH] octo/classicapi: strings share a metatable, as in 5.1
@@ -15,7 +15,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 20 insertions(+)
 
 diff --git a/crates/benilla-lua/src/heap.rs b/crates/benilla-lua/src/heap.rs
-index 0e1f38d3..e384f3ac 100644
+index 0e1f38d3f..e384f3ac8 100644
 --- a/crates/benilla-lua/src/heap.rs
 +++ b/crates/benilla-lua/src/heap.rs
 @@ -461,6 +461,9 @@ pub struct Heap {
@@ -45,7 +45,7 @@ index 0e1f38d3..e384f3ac 100644
          }
      }
 diff --git a/crates/benilla-lua/src/lib_base.rs b/crates/benilla-lua/src/lib_base.rs
-index b0d1b67f..582b03e4 100644
+index b0d1b67f6..582b03e43 100644
 --- a/crates/benilla-lua/src/lib_base.rs
 +++ b/crates/benilla-lua/src/lib_base.rs
 @@ -36,6 +36,7 @@ pub fn open(vm: &mut Vm, host: crate::heap::NativeFn) {
@@ -75,7 +75,7 @@ index b0d1b67f..582b03e4 100644
      let mt = vm.arg(nargs, 1);
      let t = vm.check_table(nargs, 1)?;
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index 8fe92172..a3ad5f10 100644
+index 8fe921720..a3ad5f10e 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
 @@ -2389,6 +2389,9 @@ impl Vm {
