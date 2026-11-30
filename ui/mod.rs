@@ -39,8 +39,9 @@ fn import_path(name: &str) -> Option<std::path::PathBuf> {
 
 /// What the login screens and the game share: the detection globals and the file pair.
 fn install_common(lua: &Lua) -> mlua::Result<()> {
-    install_common(lua)?;
     let g = lua.globals();
+    g.set("SUPERWOW_VERSION", SUPERWOW_VERSION)?;
+    g.set("SUPERWOW_STRING", SUPERWOW_STRING)?;
 
     // ImportFile(name) -> the text of Imports/<name>.txt, nil when there is none.
     g.set(
@@ -120,9 +121,8 @@ fn quest_at(model: &Model, index: u32) -> Option<(u32, &crate::script::quest_log
 }
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
+    install_common(lua)?;
     let g = lua.globals();
-    g.set("SUPERWOW_VERSION", SUPERWOW_VERSION)?;
-    g.set("SUPERWOW_STRING", SUPERWOW_STRING)?;
 
     // GetQuestIDForLogIndex(index): the row's quest id, 0 on a header, nil past the end.
     g.set(
