@@ -1,4 +1,4 @@
-From eac50dc44a85a4e72a1d817704fbc0cc9e3d114e Mon Sep 17 00:00:00 2001
+From f2a82f40bcd37a97f0c9ee9c107db61689179b6e Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:52:37 +0100
 Subject: [PATCH] octo/superwow: mark1-mark8 unit tokens, off a raid-mark board
@@ -12,7 +12,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 40 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index 34309b96..ac6c424f 100644
+index 34309b964..ac6c424f1 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
 @@ -1324,7 +1324,7 @@ impl Model {
@@ -25,7 +25,7 @@ index 34309b96..ac6c424f 100644
                  let guid = self.unit_guids.resolve_unit(base, hops)?;
                  self.units_by_guid.get(&guid)
 diff --git a/crates/benilla-ui/src/script/unit/mod.rs b/crates/benilla-ui/src/script/unit/mod.rs
-index d4148a9a..475bfb4d 100644
+index d4148a9ac..475bfb4dd 100644
 --- a/crates/benilla-ui/src/script/unit/mod.rs
 +++ b/crates/benilla-ui/src/script/unit/mod.rs
 @@ -861,6 +861,7 @@ pub use record::{PlayerNameQuery, UnitRecord, UnitRecordQuery};
@@ -37,7 +37,7 @@ index d4148a9a..475bfb4d 100644
      UnitTokenGlobals, UnitTokenObjects, UnitTokenParse,
  };
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index 02413280..059d0e1c 100644
+index 024132800..059d0e1ca 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
 @@ -95,6 +95,17 @@ pub fn resolve_unit_in(

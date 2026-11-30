@@ -128,6 +128,7 @@ fn quest_at(model: &Model, index: u32) -> Option<(u32, &crate::script::quest_log
 }
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
+    crate::script::glue::octo_add_events(&["UNIT_CASTEVENT", "PLAYER_FOCUS_CHANGED"]);
     install_common(lua)?;
     let g = lua.globals();
 
@@ -293,6 +294,38 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
+    // FocusUnit([unit]) and ClearFocus(): the `focus` token (ClassicAPI's; the token itself is
+    // this mod's core patch, beside the guid tokens). FocusUnit with no unit takes the target.
+    g.set(
+        "FocusUnit",
+        lua.create_function(|lua, token: Option<String>| {
+            let token = token.filter(|t| !t.is_empty()).unwrap_or_else(|| "target".into());
+            let guid = {
+                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                crate::script::unit::guid_of(lua, &model, &token).ok().flatten().unwrap_or(0)
+            };
+            set_focus(lua, guid);
+            Ok(())
+        })?,
+    )?;
+    g.set("ClearFocus", lua.create_function(|lua, ()| {
+        set_focus(lua, 0);
+        Ok(())
+    })?)?;
+    lua.load(
+        r#"local f = CreateFrame("Frame")
+        f:RegisterEvent("PLAYER_LOGIN")
+        f:SetScript("OnEvent", function()
+            if type(SlashCmdList) ~= "table" then return end
+            SLASH_FOCUS1 = "/focus"
+            SlashCmdList["FOCUS"] = function(msg) FocusUnit(msg) end
+            SLASH_CLEARFOCUS1 = "/clearfocus"
+            SlashCmdList["CLEARFOCUS"] = function() ClearFocus() end
+        end)"#,
+    )
+    .set_name("@SuperWoW\\focus")
+    .exec()?;
+
     // SpellInfo(spellId) -> name, rank, texture, minRange, maxRange, for any spell in the
     // client's Spell.dbc, not only the player's book. Nothing for an unknown id. Without a range
     // row the pair is nil, not 0, which an addon would read as melee.
@@ -320,4 +353,14 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
 
     Ok(())
+}
+
+fn set_focus(lua: &Lua, guid: u64) {
+    let changed = match crate::script::unit::FOCUS.write() {
+        Ok(mut f) => std::mem::replace(&mut *f, guid) != guid,
+        Err(_) => false,
+    };
+    if changed {
+        crate::script::tick::fire_event_into(lua, "PLAYER_FOCUS_CHANGED", Vec::new());
+    }
 }

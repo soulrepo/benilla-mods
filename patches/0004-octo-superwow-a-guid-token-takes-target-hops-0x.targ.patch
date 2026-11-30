@@ -1,4 +1,4 @@
-From 3524e06cd2fcc99fa7ecf2ed9a3463b8805a9db9 Mon Sep 17 00:00:00 2001
+From 236ae08bbf35cd9cb138546932bbeb509f21f0d2 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 12:36:50 +0100
 Subject: [PATCH] octo/superwow: a guid token takes target hops (0x...target)
@@ -9,7 +9,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 23 insertions(+), 9 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index fcac351b..6a0f06d5 100644
+index fcac351b7..6a0f06d51 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
 @@ -635,13 +635,18 @@ fn base_of(token: &[u8]) -> Option<(Base, usize)> {

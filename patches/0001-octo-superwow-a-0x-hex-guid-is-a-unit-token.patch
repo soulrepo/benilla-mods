@@ -1,4 +1,4 @@
-From 6caf819e0e28fa5b0b5305a83bdb92932b022d39 Mon Sep 17 00:00:00 2001
+From 59b3adfa347aef33ba965b51e6bbcb1b82f4d5de Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 10:05:54 +0100
 Subject: [PATCH] octo/superwow: a 0x<hex> guid is a unit token
@@ -14,7 +14,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 33 insertions(+), 2 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index f2df4abd..34309b96 100644
+index f2df4abde..34309b964 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
 @@ -1323,7 +1323,9 @@ impl Model {
@@ -29,7 +29,7 @@ index f2df4abd..34309b96 100644
                  self.units_by_guid.get(&guid)
              }
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index 8df604cf..02413280 100644
+index 8df604cfe..024132800 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
 @@ -95,6 +95,13 @@ pub fn resolve_unit_in(

@@ -1,0 +1,134 @@
+From 34e4c9aa5486f2292e4414431ac1c082b704f939 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 15:47:26 +0100
+Subject: [PATCH] octo/superwow: a focus unit token and its target hops (FOCUS,
+ set by FocusUnit); boss/arena tokens name nobody
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/model.rs        |  2 +-
+ crates/benilla-ui/src/script/unit/mod.rs     |  2 +-
+ crates/benilla-ui/src/script/unit/resolve.rs | 46 ++++++++++++++++++++
+ 3 files changed, 48 insertions(+), 2 deletions(-)
+
+diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
+index ac6c424f1..0a9620718 100644
+--- a/crates/benilla-ui/src/script/model.rs
++++ b/crates/benilla-ui/src/script/model.rs
+@@ -1324,7 +1324,7 @@ impl Model {
+     fn chained_unit(&self, token: &str) -> Option<&UnitState> {
+         match parse_unit_token(token) {
+             UnitTokenParse::Unit { base, hops }
+-                if hops > 0 || base == UnitBase::Target || matches!(base, UnitBase::Guid(_) | UnitBase::Mark(_)) =>
++                if hops > 0 || base == UnitBase::Target || matches!(base, UnitBase::Guid(_) | UnitBase::Mark(_) | UnitBase::Focus) =>
+             {
+                 let guid = self.unit_guids.resolve_unit(base, hops)?;
+                 self.units_by_guid.get(&guid)
+diff --git a/crates/benilla-ui/src/script/unit/mod.rs b/crates/benilla-ui/src/script/unit/mod.rs
+index e1ca4b6ba..769c60fbb 100644
+--- a/crates/benilla-ui/src/script/unit/mod.rs
++++ b/crates/benilla-ui/src/script/unit/mod.rs
+@@ -861,7 +861,7 @@ pub use record::{PlayerNameQuery, UnitRecord, UnitRecordQuery};
+ pub(crate) use relations::with_relations;
+ pub use relations::{RelationAnswer, RelationQuery, UnitRelations};
+ pub use resolve::{
+-    MOUSEOVER_OVERRIDE, RAID_MARKS,
++    FOCUS, MOUSEOVER_OVERRIDE, RAID_MARKS,
+     bound_tokens_in, parse_unit_token, resolve_unit_in, tokens_in, UnitBase, UnitGuids,
+     UnitTokenGlobals, UnitTokenObjects, UnitTokenParse,
+ };
+diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
+index 6a0f06d51..8b1e8b6b9 100644
+--- a/crates/benilla-ui/src/script/unit/resolve.rs
++++ b/crates/benilla-ui/src/script/unit/resolve.rs
+@@ -108,6 +108,17 @@ pub fn resolve_unit_in(
+             }
+             guid
+         }
++        // benilla-octo: the focus (ClassicAPI's FocusUnit), while it is held.
++        UnitBase::Focus => {
++            let guid = FOCUS.read().map(|g| *g).unwrap_or(0);
++            if guid == 0 {
++                return None;
++            }
++            if guid != objects.active_player() {
++                objects.target_of(guid)?;
++            }
++            guid
++        }
+         // benilla-octo (SuperWoW): a guid token names that unit while it is held.
+         UnitBase::Guid(guid) => {
+             if guid != objects.active_player() {
+@@ -349,6 +360,7 @@ fn reads_objects(base: UnitBase, hops: usize) -> bool {
+                 | UnitBase::Mouseover
+                 | UnitBase::Guid(_)
+                 | UnitBase::Mark(_)
++                | UnitBase::Focus
+         )
+ }
+ 
+@@ -599,6 +611,8 @@ pub enum UnitBase {
+     /// benilla-octo (SuperWoW): `mark1` to `mark8`, the unit holding that raid target icon
+     /// (star to skull), off [`RAID_MARKS`].
+     Mark(u8),
++    /// benilla-octo: `focus`, the unit `FocusUnit` keeps ([`FOCUS`]).
++    Focus,
+ }
+ 
+ /// benilla-octo (SuperWoW): the guid on each raid target icon, star to skull, 0 for none. The
+@@ -609,6 +623,16 @@ pub static RAID_MARKS: std::sync::RwLock<[u64; 8]> = std::sync::RwLock::new([0;
+ /// names in place of the world pick's.
+ pub static MOUSEOVER_OVERRIDE: std::sync::RwLock<u64> = std::sync::RwLock::new(0);
+ 
++/// benilla-octo: a later client's token for units 1.12 has none of (`boss1`, `arena2target`).
++fn nobody_token(token: &[u8]) -> bool {
++    ["boss", "arena"].iter().any(|p| {
++        has_prefix(token, p) && token.get(p.len()).is_some_and(|b| b.is_ascii_digit())
++    })
++}
++
++/// benilla-octo: the focus unit's guid, 0 for none (`FocusUnit`, `ClearFocus`).
++pub static FOCUS: std::sync::RwLock<u64> = std::sync::RwLock::new(0);
++
+ /// What `0x515970` makes of a token's text, before it reads any state.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum UnitTokenParse {
+@@ -655,6 +679,8 @@ pub(crate) fn token_recognised(token: &str) -> bool {
+     token.eq_ignore_ascii_case("npc")
+         || base_of(token.as_bytes()).is_some()
+         || guid_prefix(token).is_some()
++        || has_prefix(token.as_bytes(), "focus")
++        || nobody_token(token.as_bytes())
+         || (token.len() >= 5
+             && has_prefix(token.as_bytes(), "mark")
+             && (b'1'..=b'8').contains(&token.as_bytes()[4]))
+@@ -680,6 +706,26 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
+     if bytes.is_empty() {
+         return UnitTokenParse::Nobody;
+     }
++    // benilla-octo: the later clients' `boss1`-`boss5` and `arena1`-`arena5` name nobody here.
++    if nobody_token(bytes) {
++        return UnitTokenParse::Nobody;
++    }
++    // benilla-octo: `focus` and its `target` hops.
++    if has_prefix(bytes, "focus") {
++        let mut rest = &bytes[5..];
++        let mut hops = 0;
++        while !rest.is_empty() {
++            if !has_prefix(rest, "target") {
++                return UnitTokenParse::Nobody;
++            }
++            rest = &rest[6..];
++            hops += 1;
++        }
++        return UnitTokenParse::Unit {
++            base: UnitBase::Focus,
++            hops,
++        };
++    }
+     // benilla-octo (SuperWoW): `mark1`-`mark8` and their `target` hops.
+     if bytes.len() >= 5 && has_prefix(bytes, "mark") && (b'1'..=b'8').contains(&bytes[4]) {
+         let mut rest = &bytes[5..];
+-- 
+2.56.1
+

@@ -1,4 +1,4 @@
-From 0b9d1d40d1d51486fdf237a7f4c086a6ced28cb2 Mon Sep 17 00:00:00 2001
+From 27a00039dafd96ba1ac73d9d43fc8d8f74ac24e5 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 12:24:23 +0100
 Subject: [PATCH] octo/superwow: SetMouseoverUnit's override of the mouseover
@@ -11,7 +11,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 8 insertions(+), 2 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/unit/mod.rs b/crates/benilla-ui/src/script/unit/mod.rs
-index 475bfb4d..e1ca4b6b 100644
+index 475bfb4dd..e1ca4b6ba 100644
 --- a/crates/benilla-ui/src/script/unit/mod.rs
 +++ b/crates/benilla-ui/src/script/unit/mod.rs
 @@ -861,7 +861,7 @@ pub use record::{PlayerNameQuery, UnitRecord, UnitRecordQuery};
@@ -24,7 +24,7 @@ index 475bfb4d..e1ca4b6b 100644
      UnitTokenGlobals, UnitTokenObjects, UnitTokenParse,
  };
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index 059d0e1c..fcac351b 100644
+index 059d0e1ca..fcac351b7 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
 @@ -91,7 +91,9 @@ pub fn resolve_unit_in(
