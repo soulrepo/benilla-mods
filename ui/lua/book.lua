@@ -40,3 +40,9 @@ function GetSpellSlotTypeIdForName(name)
     if slot == 0 then return 0, "unknown", 0 end
     return slot, "spell", id
 end
+
+-- GetUnitGUID(unit): nampower's spelling of the unit's guid, "0x" and 16 hex digits.
+function GetUnitGUID(unit)
+    local _, guid = UnitExists(unit)
+    return guid
+end
