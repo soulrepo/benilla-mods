@@ -92,3 +92,15 @@ do
         return stock(kind, unpack(arg))
     end
 end
+
+-- CLASSIC_API_VERSION: the DLL's version, packed X*10000 + Y*100 + Z; addons gate on it (pfUI
+-- shows "ClassicAPI isn't loaded" without it). The version this mod ports, mod.toml's.
+CLASSIC_API_VERSION = CLASSIC_API_VERSION or 12309
+
+-- GetInventoryItemID(unit, slot): the item id out of the slot's link.
+GetInventoryItemID = GetInventoryItemID or function(unit, slot)
+    local link = GetInventoryItemLink(unit, slot)
+    if not link then return nil end
+    local _, _, id = string.find(link, "item:(%d+)")
+    return tonumber(id)
+end
