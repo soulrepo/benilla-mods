@@ -1,0 +1,30 @@
+From eb2451708d794b4d998210e481cc95f127f0eafa Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 16:13:55 +0100
+Subject: [PATCH] octo/superwow: totemN and nameplateN tokens name nobody too
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/unit/resolve.rs | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
+index dca66caa9..31a88a0f7 100644
+--- a/crates/benilla-ui/src/script/unit/resolve.rs
++++ b/crates/benilla-ui/src/script/unit/resolve.rs
+@@ -623,9 +623,10 @@ pub static RAID_MARKS: std::sync::RwLock<[u64; 8]> = std::sync::RwLock::new([0;
+ /// names in place of the world pick's.
+ pub static MOUSEOVER_OVERRIDE: std::sync::RwLock<u64> = std::sync::RwLock::new(0);
+ 
+-/// benilla-octo: a later client's token for units 1.12 has none of (`boss1`, `arena2target`).
++/// benilla-octo: a later client's token for units 1.12 has none of (`boss1`, `arena2target`,
++/// `totem1`, `nameplate3`).
+ fn nobody_token(token: &[u8]) -> bool {
+-    ["boss", "arena"].iter().any(|p| {
++    ["boss", "arena", "totem", "nameplate"].iter().any(|p| {
+         has_prefix(token, p) && token.get(p.len()).is_some_and(|b| b.is_ascii_digit())
+     })
+ }
+-- 
+2.56.1
+
