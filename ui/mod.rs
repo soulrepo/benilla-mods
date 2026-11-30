@@ -74,6 +74,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("unit.lua", include_str!("lua/unit.lua")),
     ("attributes.lua", include_str!("lua/attributes.lua")),
     ("combatlog.lua", include_str!("lua/combatlog.lua")),
+    ("casts.lua", include_str!("lua/casts.lua")),
     ("late.lua", include_str!("lua/late.lua")),
     ("apis.lua", include_str!("lua/apis.lua")),
 ];
@@ -91,6 +92,11 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     crate::script::glue::octo_add_events(&[
         "CLASSICAPI_COMBAT_LOG_RAW", "COMBAT_LOG_EVENT_UNFILTERED", "COMBAT_LOG_EVENT",
         "ACTION_RANGE_CHECK_UPDATE", "PLAYER_SWING", "PLAYER_SWING_RANGE_UPDATE", "LOOT_SCAN_COMPLETED",
+        "CLASSICAPI_CAST_RAW", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP",
+        "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_DELAYED",
+        "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_CHANNEL_STOP",
+        "UNIT_SPELLCAST_CHANNEL_UPDATE", "UNIT_SPELLCAST_INTERRUPTIBLE",
+        "UNIT_SPELLCAST_NOT_INTERRUPTIBLE", "UNIT_SPELLCAST_SENT",
     ]);
     let g = lua.globals();
     // __classicapi_fire(event, ...): raise an event to the frames registered for it, from the Lua

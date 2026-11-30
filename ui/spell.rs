@@ -153,9 +153,6 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(Some(t))
         })?,
     )?;
-    for name in ["UnitCastingInfo", "UnitChannelInfo", "CastingInfo"] {
-        c.set(name, lua.create_function(|_, _: mlua::MultiValue| Ok(()))?)?;
-    }
     lua.globals().set("C_Spell", c)?;
 
     lua.globals().set(

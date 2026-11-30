@@ -6,12 +6,14 @@ use bevy::prelude::*;
 
 use benilla_ui::script::octo_mods::classicapi::spell::{set_spells, SpellRow};
 
+mod casts;
 mod combatlog;
 mod loot;
 
 pub(crate) fn build(app: &mut App) {
     app.add_systems(Update, (seat_spell_table, seat_creature_tables, publish_spell_bonus));
     combatlog::build(app);
+    casts::build(app);
     loot::build(app);
 }
 
