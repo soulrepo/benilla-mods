@@ -29,6 +29,11 @@ if not string.match then
 end
 string.gmatch = string.gmatch or string.gfind
 
+-- `a % b` (the parser patch compiles it to this): 5.1's floored modulo.
+function __benilla_mod(a, b)
+    return a - math.floor(a / b) * b
+end
+
 -- 5.1 aliases that addons reach for.
 if not math.fmod then math.fmod = math.mod end
 if not table.wipe and wipe then table.wipe = wipe end

@@ -1,0 +1,109 @@
+From f4af0022aca5331e8912344d2662447bd6cf5389 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 11:08:05 +0100
+Subject: [PATCH] octo/classicapi: Lua 5.1's % operator, as __benilla_mod(a, b)
+
+Parsed at * and /'s priority; the left operand's register takes the result. The
+parser's syntax-error test now pins that #, % and ... parse.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-lua/src/lib.rs   | 11 +++------
+ crates/benilla-lua/src/parse.rs | 43 +++++++++++++++++++++++++++++----
+ 2 files changed, 42 insertions(+), 12 deletions(-)
+
+diff --git a/crates/benilla-lua/src/lib.rs b/crates/benilla-lua/src/lib.rs
+index 0000c930..7588ac19 100644
+--- a/crates/benilla-lua/src/lib.rs
++++ b/crates/benilla-lua/src/lib.rs
+@@ -204,13 +204,10 @@ mod tests {
+     fn syntax_errors_are_the_script_hosts() {
+         assert_eq!(err("x = 1 +"), "t:1: unexpected symbol near `<eof>'");
+         assert_eq!(err("local function"), "t:1: `<name>' expected near `<eof>'");
+-        assert_eq!(err("x = #t"), "t:1: unexpected symbol near `#'");
+-        // `x = a` ends; `%` then opens a statement.
+-        assert_eq!(err("x = a % b"), "t:1: unexpected symbol near `%'");
+-        assert_eq!(
+-            err("return function(...) return ... end"),
+-            "t:1: unexpected symbol near `...'"
+-        );
++        // benilla-octo (ClassicAPI): `#`, `%` and the vararg expression parse, as in 5.1.
++        assert!(check(b"x = #t", b"=t").is_ok());
++        assert!(check(b"x = a % b * c", b"=t").is_ok());
++        assert!(check(b"return function(...) return ... end", b"=t").is_ok());
+         assert_eq!(err("for x do end"), "t:1: `=' or `in' expected near `do'");
+         assert_eq!(
+             err("x = 1..2"),
+diff --git a/crates/benilla-lua/src/parse.rs b/crates/benilla-lua/src/parse.rs
+index 7be00bf1..ec933bf4 100644
+--- a/crates/benilla-lua/src/parse.rs
++++ b/crates/benilla-lua/src/parse.rs
+@@ -23,6 +23,9 @@ const MAXLISTITEMS: u32 = 0x3ffff;
+ /// The client's `LUA_MAXPARSERLEVEL`, 5.0's 200 (`0x6fcc99`, `0x6fd180`): nested syntax levels,
+ /// counted from 0 in each chunk (`0x6fc9d0`).
+ const MAXPARSERLEVEL: u32 = 200;
++/// benilla-octo (ClassicAPI): 5.1's `%` binds as `*` and `/` do.
++const MOD_PRIORITY: u8 = 7;
++
+ /// 5.1's `UNARY_PRIORITY`.
+ const UNARY_PRIORITY: u8 = 8;
+ 
+@@ -1352,20 +1355,50 @@ impl<'a> Parser<'a> {
+             None => self.simpleexp()?,
+             }
+         };
+-        let mut op = getbinopr(self.tok());
+-        while let Some(o) = op {
++        loop {
++            // benilla-octo (ClassicAPI): 5.1's `%`, at `*`'s priority, as `__benilla_mod(a, b)`.
++            if self.tok() == Tok::Char(b'%') {
++                if MOD_PRIORITY <= limit {
++                    break;
++                }
++                self.next()?;
++                v = self.modulo(v)?;
++                continue;
++            }
++            let Some(o) = getbinopr(self.tok()) else {
++                break;
++            };
+             let (left, right) = priority(o);
+             if left <= limit {
+                 break;
+             }
+             self.next()?;
+             self.infix(o, &mut v)?;
+-            let (mut v2, nextop) = self.subexpr(right)?;
++            let (mut v2, _) = self.subexpr(right)?;
+             self.posfix(o, &mut v, &mut v2)?;
+-            op = nextop;
+         }
+         self.leavelevel();
+-        Ok((v, op))
++        Ok((v, getbinopr(self.tok())))
++    }
++
++    /// benilla-octo (ClassicAPI): `left % <operand>` as a call of the global `__benilla_mod`:
++    /// the left value in register r, the function in r+1, its arguments in r+2 and r+3, and the
++    /// result moved back to r.
++    fn modulo(&mut self, mut left: Exp) -> R<Exp> {
++        self.exp2nextreg(&mut left)?;
++        let Kind::NonReloc(r) = left.k else {
++            unreachable!("the left operand is in a register")
++        };
++        let mut f = Exp::new(Kind::Global(self.string_k(b"__benilla_mod")?));
++        self.exp2nextreg(&mut f)?;
++        self.code(Op::Move(r + 2, r), 1)?;
++        self.reserveregs(1)?;
++        let (mut right, _) = self.subexpr(MOD_PRIORITY)?;
++        self.exp2nextreg(&mut right)?;
++        self.code(Op::Call(r + 1, 3, 2), 1)?;
++        self.code(Op::Move(r, r + 1), 1)?;
++        self.fs().freereg = r + 1;
++        Ok(Exp::new(Kind::NonReloc(r)))
+     }
+ 
+     fn expr(&mut self) -> R<Exp> {
+-- 
+2.56.1
+
