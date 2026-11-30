@@ -1,0 +1,110 @@
+From 9ccd268c6b60cf83521ca59b7ceb89d173c592ae Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 16:20:29 +0100
+Subject: [PATCH] octo/classicapi: a relativeKey anchor to an object not built
+ yet waits for the frame's children
+
+pfUI's dropdown anchors its Text (in <Layers>) to $parent.Arrow, a child frame built after the
+layers; resolved at once it fell back to the parent and the text got no width.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/loader/geometry.rs | 11 +++++++----
+ crates/benilla-ui/src/loader/mod.rs      | 24 ++++++++++++++++++++++++
+ 2 files changed, 31 insertions(+), 4 deletions(-)
+
+diff --git a/crates/benilla-ui/src/loader/geometry.rs b/crates/benilla-ui/src/loader/geometry.rs
+index 696a1e126..b07ba60c6 100644
+--- a/crates/benilla-ui/src/loader/geometry.rs
++++ b/crates/benilla-ui/src/loader/geometry.rs
+@@ -198,10 +198,8 @@ impl Loader<'_> {
+             let args = (point.to_string(), rel_to, rel_point.to_string());
+             // benilla-octo (ClassicAPI): `relativeKey="$parent.ScrollBar"` names the target by
+             // keys from this object, and `x=`/`y=` on the anchor are its offset.
+-            let rel_obj = anchor
+-                .attr("relativeKey")
+-                .filter(|k| !k.is_empty())
+-                .and_then(|k| super::octo_xml::resolve_relative_key(wrapper, k));
++            let rel_key = anchor.attr("relativeKey").filter(|k| !k.is_empty());
++            let rel_obj = rel_key.and_then(|k| super::octo_xml::resolve_relative_key(wrapper, k));
+             let offset = children_named(anchor, "Offset").next().cloned().or_else(|| {
+                 (anchor.attr("x").is_some() || anchor.attr("y").is_some()).then(|| anchor.clone())
+             });
+@@ -214,6 +212,11 @@ impl Loader<'_> {
+                 dbg: dbg.to_string(),
+                 rel_obj,
+             };
++            // A key naming an object not built yet waits for the enclosing frame's children.
++            if let (Some(k), None) = (rel_key, &d.rel_obj) {
++                self.octo_deferred.push((k.to_string(), d));
++                continue;
++            }
+             self.apply_anchor(d);
+         }
+     }
+diff --git a/crates/benilla-ui/src/loader/mod.rs b/crates/benilla-ui/src/loader/mod.rs
+index 23f240909..33647c5e3 100644
+--- a/crates/benilla-ui/src/loader/mod.rs
++++ b/crates/benilla-ui/src/loader/mod.rs
+@@ -107,6 +107,7 @@ pub fn load_into_under(
+         status_root,
+         report: LoadReport::default(),
+         warned: HashSet::new(),
++        octo_deferred: Vec::new(),
+     };
+     loader.report.warnings.extend(doc.warnings.iter().cloned());
+     loader.load_doc(doc);
+@@ -134,6 +135,7 @@ pub fn apply_template(lua: &mlua::Lua, wrapper: &Table, kind: &str, template: &s
+         status_root: "",
+         report: LoadReport::default(),
+         warned: HashSet::new(),
++        octo_deferred: Vec::new(),
+     };
+ 
+     let (own_name, parent_name) = loader.frame_names(wrapper);
+@@ -263,6 +265,10 @@ struct Loader<'a> {
+     pub(super) report: LoadReport,
+     /// Warn-once keys.
+     pub(super) warned: HashSet<String>,
++    /// benilla-octo (ClassicAPI): anchors whose `relativeKey` names an object not built yet (a
++    /// FontString in `<Layers>` anchored to `$parent.Arrow`, a child frame): retried once the
++    /// enclosing frame's children are.
++    pub(super) octo_deferred: Vec<(String, XmlAnchor)>,
+ }
+ 
+ /// The nodes an element's `LoadXML` reads, in the order it reads them: the reference merges no
+@@ -953,6 +959,9 @@ impl Loader<'_> {
+             }
+         }
+ 
++        // benilla-octo (ClassicAPI): relativeKey anchors that waited for this subtree.
++        self.octo_retry_deferred();
++
+         // 4 · this frame's OnLoad, now that its subtree is complete (bottom-up).
+         if let Some(func) = onload {
+             self.fire_onload(wrapper, &func, dbg_name);
+@@ -1017,6 +1026,21 @@ impl Loader<'_> {
+     /// `0x76c700`), so a target not yet built is a miss, logged as spelled (`0x878440`, at
+     /// `0x76796d`), and the anchor dropped (`0x76797b`); the object itself (`0x878420`,
+     /// `0x76797d`) is logged and skipped too. Nothing retries it.
++    /// benilla-octo (ClassicAPI): apply each deferred `relativeKey` anchor whose target exists
++    /// now; the rest wait for an enclosing frame.
++    pub(super) fn octo_retry_deferred(&mut self) {
++        let pending = std::mem::take(&mut self.octo_deferred);
++        for (key, mut d) in pending {
++            match octo_xml::resolve_relative_key(&d.wrapper, &key) {
++                Some(obj) => {
++                    d.rel_obj = Some(obj);
++                    self.apply_anchor(d);
++                }
++                None => self.octo_deferred.push((key, d)),
++            }
++        }
++    }
++
+     pub(super) fn apply_anchor(&mut self, d: XmlAnchor) {
+         let rel: Value = match (&d.rel_obj, d.args.1.as_deref()) {
+             (Some(obj), _) => Value::Table(obj.clone()),
+-- 
+2.56.1
+
