@@ -248,6 +248,31 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     .set_name("@SuperWoW\\autoloot")
     .exec()?;
 
+    // UnitPosition(unit) -> x, y, z: a unit's world position. Partial: answered for players
+    // (yourself, party and raid members, players nearby), through the same read the world map
+    // uses, and with z as 0. Nil for anything else, as SuperWoW answers a unit it cannot see.
+    g.set(
+        "UnitPosition",
+        lua.create_function(|lua, token: Value| {
+            let token = crate::script::binding_abi::string_arg(lua, token, "Usage: UnitPosition(\"unit\")")?;
+            let guid = {
+                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                crate::script::unit::guid_of(lua, &model, &token)?
+            };
+            let pos = guid.and_then(|g| {
+                crate::script::live::ask(lua, &crate::script::UnitMapPositionQuery(g)).flatten()
+            });
+            Ok(match pos {
+                Some(p) => MultiValue::from_vec(vec![
+                    Value::Number(f64::from(p.x)),
+                    Value::Number(f64::from(p.y)),
+                    Value::Number(0.0),
+                ]),
+                None => MultiValue::new(),
+            })
+        })?,
+    )?;
+
     // SetMouseoverUnit([unit]): point the `mouseover` token at a unit (unit frames call it on
     // enter, so mouseover macros reach the frame's unit), or clear it with no argument. Answers 1
     // while `mouseover` then names a unit (core patch 0003).

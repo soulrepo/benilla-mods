@@ -29,5 +29,6 @@ is the reference.
 | `SetMouseoverUnit` (core patch 0003) | done |
 | `CastSpellByName(spell, unit)` (cast on a unit or guid; Puppeteer) | done (clear target, cast, target the unit, restore) |
 | GUID tokens with `target` hops (core patch 0004) | done |
-| `UnitPosition`, `CursorPosition`, ... | todo |
+| `UnitPosition` | partial (players only, z = 0) |
+| `CursorPosition`, ... | todo |
 | `UNIT_CASTEVENT`, `RAW_COMBATLOG`, `CREATE_CHATBUBBLE` | todo (app side) |
