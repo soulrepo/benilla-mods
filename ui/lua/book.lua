@@ -46,3 +46,66 @@ function GetUnitGUID(unit)
     local _, guid = UnitExists(unit)
     return guid
 end
+
+-- GetNampowerVersion() -> 4, 6, 3: the version this mod ports (mod.toml). Addons gate features
+-- on it; the spell queue and some events are not built yet, and the addons that use them check
+-- each function's presence too (SuperCleveRoidMacros' HasFeature, pfUI's nampower module).
+function GetNampowerVersion() return 4, 6, 3 end
+
+-- nampower's settings as CVars (its README's list and defaults), so addons can read and set
+-- them. Only some change behaviour here yet; the rest are stored.
+do
+    local CVARS = {
+    { "NP_ChannelLatencyReductionPercentage", "75" },
+    { "NP_ChannelQueueWindowMs", "1500" },
+    { "NP_ChatBubbleDistance", "60" },
+    { "NP_ChatBubblesBattleground", "0" },
+    { "NP_ChatBubblesRaid", "0" },
+    { "NP_ChatBubblesWhisper", "0" },
+    { "NP_CooldownQueueWindowMs", "250" },
+    { "NP_DoomguardAutocastData", "0" },
+    { "NP_DoubleCastToEndChannelEarly", "0" },
+    { "NP_EnableAuraCastEvents", "0" },
+    { "NP_EnableAutoAttackEvents", "0" },
+    { "NP_EnableEnhancedTooltips", "1" },
+    { "NP_EnableLocalSetRaidTarget", "1" },
+    { "NP_EnableSpellEnergizeEvents", "0" },
+    { "NP_EnableSpellGoEvents", "0" },
+    { "NP_EnableSpellHealEvents", "0" },
+    { "NP_EnableSpellStartEvents", "0" },
+    { "NP_EnableUnitEventsGuid", "1" },
+    { "NP_EnableUnitEventsGuidFiltering", "1" },
+    { "NP_EnableUnitEventsMouseover", "1" },
+    { "NP_EnableUnitEventsParty", "1" },
+    { "NP_EnableUnitEventsPet", "1" },
+    { "NP_EnableUnitEventsRaid", "1" },
+    { "NP_FelguardAutocastData", "0" },
+    { "NP_InterruptChannelsOutsideQueueWindow", "0" },
+    { "NP_MaxBufferIncreaseMs", "30" },
+    { "NP_MinBufferTimeMs", "55" },
+    { "NP_NameplateDistance", "0" },
+    { "NP_NonGcdBufferTimeMs", "100" },
+    { "NP_OnSwingBufferCooldownMs", "500" },
+    { "NP_OptimizeBufferUsingPacketTimings", "0" },
+    { "NP_PreserveGreaterDemonAutocast", "1" },
+    { "NP_PreventMountingWhenBuffCapped", "1" },
+    { "NP_PreventRightClickPvPAttack", "0" },
+    { "NP_PreventRightClickTargetChange", "0" },
+    { "NP_QueueCastTimeSpells", "1" },
+    { "NP_QueueChannelingSpells", "1" },
+    { "NP_QueueInstantSpells", "1" },
+    { "NP_QueueOnSwingSpells", "0" },
+    { "NP_QueueSpellsOnCooldown", "1" },
+    { "NP_QueueTargetingSpells", "1" },
+    { "NP_QuickcastOnDoubleCast", "0" },
+    { "NP_QuickcastTargetingSpells", "0" },
+    { "NP_ReplaceMatchingNonGcdCategory", "0" },
+    { "NP_RetryServerRejectedSpells", "1" },
+    { "NP_SpamProtectionEnabled", "1" },
+    { "NP_SpellQueueWindowMs", "500" },
+    { "NP_TargetingQueueWindowMs", "500" }
+    }
+    for _, row in ipairs(CVARS) do
+        if RegisterCVar then pcall(RegisterCVar, row[1], row[2]) end
+    end
+end
