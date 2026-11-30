@@ -19,7 +19,28 @@ pub(crate) fn build(app: &mut App) {
     app.add_systems(
         Update,
         publish.run_if(resource_exists::<benilla_world::collision::MoverTraceExclusions>),
-    );
+    )
+    .add_systems(Last, fps_cap);
+}
+
+/// UnitXP's frame caps: the frame sleeps out what is left of `1 / cap` (the background cap while
+/// the window has no focus).
+fn fps_cap(windows: Query<&Window>, mut last: Local<Option<std::time::Instant>>) {
+    use benilla_ui::script::octo_mods::unitxp::{BACKGROUND_FPS_CAP, FPS_CAP};
+    use std::sync::atomic::Ordering::Relaxed;
+    let focused = windows.iter().any(|w| w.focused);
+    let cap = if focused { FPS_CAP.load(Relaxed) } else { BACKGROUND_FPS_CAP.load(Relaxed) };
+    let now = std::time::Instant::now();
+    if cap > 0 {
+        if let Some(prev) = *last {
+            let frame = std::time::Duration::from_secs_f64(1.0 / f64::from(cap));
+            let spent = now.duration_since(prev);
+            if spent < frame {
+                std::thread::sleep(frame - spent);
+            }
+        }
+    }
+    *last = Some(std::time::Instant::now());
 }
 
 #[allow(clippy::type_complexity)]

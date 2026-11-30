@@ -199,12 +199,22 @@ end
 COMMANDS["unitPosition"] = function(u) return __unitxp_position(u or "player") end
 COMMANDS["cameraPosition"] = function() return __unitxp_camera() end
 COMMANDS["target"] = function(sub, arg) return target_mode(sub, arg) end
+-- FPScap(n) / backgroundFPScap(n): the frame caps the app half applies, 0 for none; the mod
+-- floors a set cap at 8 frames.
+local function cap(v)
+    v = tonumber(v)
+    if not v then return nil end
+    if v > 0 and v < 8 then v = 8 end
+    return math.floor(v)
+end
 COMMANDS["FPScap"] = function(v)
-    if tonumber(v) then settings.FPScap = tonumber(v) end
+    local n = cap(v)
+    if n then settings.FPScap = n; __unitxp_fps(settings.FPScap, settings.backgroundFPScap) end
     return settings.FPScap
 end
 COMMANDS["backgroundFPScap"] = function(v)
-    if tonumber(v) then settings.backgroundFPScap = tonumber(v) end
+    local n = cap(v)
+    if n then settings.backgroundFPScap = n; __unitxp_fps(settings.FPScap, settings.backgroundFPScap) end
     return settings.backgroundFPScap
 end
 COMMANDS["notify"] = function() return true end

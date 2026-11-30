@@ -40,6 +40,10 @@ pub struct Board {
 
 static BOARD: RwLock<Option<Board>> = RwLock::new(None);
 
+/// UnitXP's `FPScap` and `backgroundFPScap`, 0 for none; the app half sleeps the frame to them.
+pub static FPS_CAP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub static BACKGROUND_FPS_CAP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// The app's per-frame publish.
 pub fn set_board(board: Board) {
     if let Ok(mut b) = BOARD.write() {
@@ -233,6 +237,17 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 out.raw_set(i, t)?;
             }
             Ok(out)
+        })?,
+    )?;
+
+    // __unitxp_fps(foreground, background): the frame caps, 0 for none.
+    g.set(
+        "__unitxp_fps",
+        lua.create_function(|_, (fg, bg): (f64, f64)| {
+            use std::sync::atomic::Ordering::Relaxed;
+            FPS_CAP.store(fg.max(0.0) as u32, Relaxed);
+            BACKGROUND_FPS_CAP.store(bg.max(0.0) as u32, Relaxed);
+            Ok(())
         })?,
     )?;
 
