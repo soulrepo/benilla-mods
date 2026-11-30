@@ -1,0 +1,34 @@
+From 655cfd2c6c872747d2e599417fc9e8b98e0ca081 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 18:18:06 +0100
+Subject: [PATCH] octo/classicapi: each for-loop pass has its own loop
+ variables (ClassicAPI's per-pass semantics)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-lua/src/parse.rs | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/crates/benilla-lua/src/parse.rs b/crates/benilla-lua/src/parse.rs
+index c8105c3b4..d6c5a21b7 100644
+--- a/crates/benilla-lua/src/parse.rs
++++ b/crates/benilla-lua/src/parse.rs
+@@ -637,6 +637,15 @@ impl<'a> Parser<'a> {
+         self.checknext(Tok::Do)?;
+         self.enterblock(true);
+         self.block()?;
++        // benilla-octo (ClassicAPI): each pass has its own loop variables. When the body made a
++        // function that holds one, the loop's upvalues close at the end of every pass, so that
++        // function keeps the values of its pass; the register goes on, so an assignment in the
++        // body still carries into the next pass, as ClassicAPI documents.
++        let n = self.fsr().bl.len();
++        if n >= 2 && self.fsr().bl[n - 2].upval {
++            let level = self.fsr().bl[n - 2].nactvar;
++            self.code(Op::Close(level), 1)?;
++        }
+         self.patchtohere(prep as i32)?;
+         let endfor = match num {
+             Some(true) => self.code(Op::ForLoopUp(base, NO_JUMP), 1)?,
+-- 
+2.56.1
+
