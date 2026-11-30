@@ -9,7 +9,7 @@ use benilla_ui::script::octo_mods::classicapi::spell::{set_spells, SpellRow};
 mod combatlog;
 
 pub(crate) fn build(app: &mut App) {
-    app.add_systems(Update, (seat_spell_table, seat_creature_tables));
+    app.add_systems(Update, (seat_spell_table, seat_creature_tables, publish_spell_bonus));
     combatlog::build(app);
 }
 
@@ -77,4 +77,19 @@ fn seat_creature_tables(
     class_rows.sort_by_key(|c| c.id);
     set_tables(race_rows, class_rows);
     *done = true;
+}
+
+/// `GetSpellBonusDamage(school)`: the player's `PLAYER_FIELD_MOD_DAMAGE_DONE_POS + NEG` per school,
+/// handed to the UI half whenever the player's fields change.
+fn publish_spell_bonus(
+    me: Query<&crate::net::ObjectStore, (With<crate::net::SelfPlayer>, Changed<crate::net::ObjectStore>)>,
+) {
+    let Ok(store) = me.single() else { return };
+    let f = &store.0;
+    let mut bonus = [0i32; 7];
+    for (school, b) in bonus.iter_mut().enumerate() {
+        let s = school as u8;
+        *b = f.player_mod_damage_done_pos(s).unwrap_or(0) + f.player_mod_damage_done_neg(s).unwrap_or(0);
+    }
+    benilla_ui::script::octo_mods::classicapi::set_spell_bonus(bonus);
 }

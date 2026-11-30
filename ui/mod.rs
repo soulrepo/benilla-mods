@@ -77,6 +77,15 @@ const CHUNKS: &[(&str, &str)] = &[
     ("apis.lua", include_str!("lua/apis.lua")),
 ];
 
+static SPELL_BONUS: std::sync::RwLock<[i32; 7]> = std::sync::RwLock::new([0; 7]);
+
+/// The player's spell damage bonus per school, physical first (the app half).
+pub fn set_spell_bonus(bonus: [i32; 7]) {
+    if let Ok(mut b) = SPELL_BONUS.write() {
+        *b = bonus;
+    }
+}
+
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     crate::script::glue::octo_add_events(&[
         "CLASSICAPI_COMBAT_LOG_RAW", "COMBAT_LOG_EVENT_UNFILTERED", "COMBAT_LOG_EVENT",
@@ -130,6 +139,19 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                     Ok(MultiValue::new())
                 }
             }
+        })?,
+    )?;
+    // GetSpellBonusDamage(school): school 1 physical .. 7 arcane, off the app's player fields.
+    g.set(
+        "GetSpellBonusDamage",
+        lua.create_function(|_, school: Value| {
+            let s = match school {
+                Value::Integer(i) => i,
+                Value::Number(n) => n as i64,
+                _ => 2,
+            };
+            let bonus = SPELL_BONUS.read().map(|b| *b).unwrap_or([0; 7]);
+            Ok(usize::try_from(s - 1).ok().and_then(|i| bonus.get(i).copied()).unwrap_or(0))
         })?,
     )?;
     // GetInventoryItemDurability(slot) -> current, maximum; nothing for an item without.

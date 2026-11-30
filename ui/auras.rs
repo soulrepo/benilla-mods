@@ -81,23 +81,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             let Some(a) = nth_aura(lua, &token, index, harmful(&filter))? else {
                 return Ok(None);
             };
-            let t = lua.create_table()?;
-            if let Some(n) = &a.name {
-                t.set("name", n.as_str())?;
-            }
-            if let Some(i) = &a.icon {
-                t.set("icon", i.as_str())?;
-            }
-            t.set("applications", a.count)?;
-            if let Some(d) = &a.debuff_type {
-                t.set("dispelName", d.as_str())?;
-            }
-            t.set("duration", a.duration)?;
-            t.set("expirationTime", a.expiration_time)?;
-            t.set("spellId", a.spell_id)?;
-            t.set("isHelpful", a.helpful)?;
-            t.set("isHarmful", !a.helpful)?;
-            Ok(Some(t))
+            Ok(Some(aura_table(lua, &a)?))
         })?,
     )?;
     install_slots(lua, &ns)?;

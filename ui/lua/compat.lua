@@ -352,6 +352,8 @@ do
                         local _, _, _, hex = GetItemQualityColor(quality or 1)
                         return (hex or "|cffffffff") .. "|H" .. link .. "|h[" .. name .. "]|h|r"
                     end
+                    -- not cached yet: still an item, with its id
+                    return "|H" .. link .. "|h[]|h"
                 end
                 return nil
             end,
@@ -389,8 +391,39 @@ do
         end
         methods.GetItem = function(self)
             local link = self.__classicapi_item
-            return name_of(link), link
+            local id
+            if link then
+                local _, _, digits = string.find(link, "item:(%d+)")
+                id = tonumber(digits)
+            end
+            return name_of(link), link, id
         end
+        methods.HasItem = function(self) return self.__classicapi_item ~= nil end
+        methods.HasUnit = function(self) return self.__classicapi_unit ~= nil end
+        -- SetUnitAura(unit, index, filter) and the by-instance-ID forms, over SetUnitBuff /
+        -- SetUnitDebuff. An instance ID is the aura's slot + 1: buffs 1-32, debuffs 33-48.
+        methods.SetUnitAura = methods.SetUnitAura or function(self, unit, index, filter)
+            if type(filter) == "string" and string.find(string.upper(filter), "HARMFUL", 1, true) then
+                return self:SetUnitDebuff(unit, index)
+            end
+            return self:SetUnitBuff(unit, index)
+        end
+        local function by_instance(self, unit, id, harmful)
+            local filter = harmful and "HARMFUL" or "HELPFUL"
+            for i = 1, 40 do
+                local aura = C_UnitAuras.GetAuraDataByIndex(unit, i, filter)
+                if not aura then return end
+                if aura.auraInstanceID == id then
+                    if harmful then return self:SetUnitDebuff(unit, i) end
+                    return self:SetUnitBuff(unit, i)
+                end
+            end
+        end
+        methods.SetUnitAuraByAuraInstanceID = function(self, unit, id)
+            return by_instance(self, unit, id, (tonumber(id) or 0) > 32)
+        end
+        methods.SetUnitBuffByAuraInstanceID = function(self, unit, id) return by_instance(self, unit, id, false) end
+        methods.SetUnitDebuffByAuraInstanceID = function(self, unit, id) return by_instance(self, unit, id, true) end
         methods.GetUnit = function(self)
             local unit = self.__classicapi_unit
             if not unit then return nil end

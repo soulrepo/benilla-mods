@@ -577,3 +577,29 @@ do
         for k, v in pairs(G) do visit(k, v) end
     end)
 end
+
+IsModifierKeyDown = IsModifierKeyDown or function()
+    return (IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown()) and true or false
+end
+
+-- Per-addon memory: 1.12 counts only the whole VM (gcinfo), so each addon reads 0.
+UpdateAddOnMemoryUsage = UpdateAddOnMemoryUsage or function() end
+GetAddOnMemoryUsage = GetAddOnMemoryUsage or function() return 0 end
+UpdateAddOnCPUUsage = UpdateAddOnCPUUsage or function() end
+GetAddOnCPUUsage = GetAddOnCPUUsage or function() return 0 end
+GetSpellBonusHealing = GetSpellBonusHealing or function() return 0 end
+
+-- Model:SetPortraitZoom(zoom): kept and read back; the camera does not move.
+do
+    for _, kind in ipairs({ "PlayerModel", "Model", "DressUpModel", "TabardModel" }) do
+        local ok, m = pcall(CreateFrame, kind)
+        local methods = ok and getmetatable(m) and getmetatable(m).__index
+        if ok and m.Hide then m:Hide() end
+        if type(methods) == "table" and not methods.SetPortraitZoom then
+            methods.SetPortraitZoom = function(self, z) self.__portraitZoom = z end
+            methods.GetPortraitZoom = function(self) return self.__portraitZoom or 0 end
+            methods.SetCamDistanceScale = methods.SetCamDistanceScale or function() end
+            methods.SetViewTranslation = methods.SetViewTranslation or function() end
+        end
+    end
+end
