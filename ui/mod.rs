@@ -13,6 +13,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("lua51.lua", include_str!("lua/lua51.lua")),
     ("timer.lua", include_str!("lua/timer.lua")),
     ("unit.lua", include_str!("lua/unit.lua")),
+    ("attributes.lua", include_str!("lua/attributes.lua")),
 ];
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
