@@ -318,3 +318,32 @@ end
 
 C_Macro.CreateMacro = C_Macro.CreateMacro or CreateMacro
 C_Macro.EditMacro = C_Macro.EditMacro or EditMacro
+
+-- C_ActionBar.EnableActionRangeCheck(slot, on): ACTION_RANGE_CHECK_UPDATE(slot, inRange,
+-- checksRange) whenever an enabled slot's range changes, polled five times a second.
+do
+    local enabled, last, poll = {}, {}, nil
+    local acc = 0
+    C_ActionBar.EnableActionRangeCheck = C_ActionBar.EnableActionRangeCheck or function(slot, on)
+        enabled[slot] = on and true or nil
+        last[slot] = nil
+        if not poll then
+            poll = CreateFrame("Frame")
+            poll:SetScript("OnUpdate", function()
+                acc = acc + (arg1 or 0)
+                if acc < 0.2 then return end
+                acc = 0
+                for s in pairs(enabled) do
+                    local r = IsActionInRange(s)
+                    local inRange, checks = r == 1, r ~= nil
+                    local key = (inRange and 1 or 0) + (checks and 2 or 0)
+                    if last[s] ~= key then
+                        last[s] = key
+                        __classicapi_fire("ACTION_RANGE_CHECK_UPDATE", s, inRange, checks)
+                    end
+                end
+            end)
+        end
+    end
+end
+

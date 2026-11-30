@@ -70,10 +70,32 @@ const CHUNKS: &[(&str, &str)] = &[
     ("timer.lua", include_str!("lua/timer.lua")),
     ("unit.lua", include_str!("lua/unit.lua")),
     ("attributes.lua", include_str!("lua/attributes.lua")),
+    ("late.lua", include_str!("lua/late.lua")),
 ];
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();
+    // __classicapi_fire(event, ...): raise an event to the frames registered for it, from the Lua
+    // half (the later clients' events this mod produces in Lua).
+    g.set(
+        "__classicapi_fire",
+        lua.create_function(|lua, (event, args): (String, mlua::Variadic<Value>)| {
+            let args = args
+                .into_iter()
+                .map(|v| match v {
+                    Value::Boolean(b) => crate::script::ScriptValue::Bool(b),
+                    Value::Integer(i) => crate::script::ScriptValue::Int(i),
+                    Value::Number(n) => crate::script::ScriptValue::Number(n),
+                    Value::String(s) => {
+                        crate::script::ScriptValue::Str(s.to_str().map(|s| s.to_string()).unwrap_or_default())
+                    }
+                    _ => crate::script::ScriptValue::Nil,
+                })
+                .collect();
+            crate::script::tick::fire_event_into(lua, &event, args);
+            Ok(())
+        })?,
+    )?;
     spell::install(lua)?;
     creature::install(lua)?;
     auras::install(lua)?;
