@@ -7,7 +7,10 @@ use mlua::{Lua, Value};
 use crate::script::Model;
 
 /// The Lua half, run in this order once per in-game VM, after the stock surface.
-const CHUNKS: &[(&str, &str)] = &[("timer.lua", include_str!("lua/timer.lua"))];
+const CHUNKS: &[(&str, &str)] = &[
+    ("lua51.lua", include_str!("lua/lua51.lua")),
+    ("timer.lua", include_str!("lua/timer.lua")),
+];
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();

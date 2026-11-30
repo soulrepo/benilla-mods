@@ -1,0 +1,93 @@
+From 7e947a6cbb92d13d76c9247ce905155bcd61c687 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 10:48:15 +0100
+Subject: [PATCH] octo/classicapi: strings share a metatable, as in 5.1
+
+ClassicAPI gives strings 5.1's method syntax, ("x"):match(...). The heap keeps
+one optional metatable for all strings (a collection root), and the base library
+gets __benilla_setstringmeta(t) to set it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-lua/src/heap.rs     |  5 +++++
+ crates/benilla-lua/src/lib_base.rs | 12 ++++++++++++
+ crates/benilla-lua/src/vm.rs       |  3 +++
+ 3 files changed, 20 insertions(+)
+
+diff --git a/crates/benilla-lua/src/heap.rs b/crates/benilla-lua/src/heap.rs
+index 0e1f38d3..e384f3ac 100644
+--- a/crates/benilla-lua/src/heap.rs
++++ b/crates/benilla-lua/src/heap.rs
+@@ -461,6 +461,9 @@ pub struct Heap {
+     /// grown to each concatenation's length, 32 at least (`luaZ_openspace`, `0x6fb5d1`), and
+     /// halved by a collection while over 64 (`checkSizes`, `0x6f73a1`..`0x6f73cf`).
+     concat50: usize,
++    /// benilla-octo (ClassicAPI): the metatable every string shares, as 5.1 gives strings one
++    /// (`("x"):upper()`); `None` in a stock 5.0 state. A collection root ([`crate::vm::Vm`]).
++    pub string_meta: Option<TableRef>,
+     /// Where the client's allocator keeps the concatenation buffer, which `luaZ_resizebuffer`
+     /// reallocates (`0x6fb5d1`, `0x6f73c1`).
+     concat_block: Block,
+@@ -593,6 +596,7 @@ impl Default for Heap {
+             strt: vec![STRT_EMPTY; 128],
+             strt_buckets: STRT_FIRST,
+             concat50: 0,
++            string_meta: None,
+             concat_block: Block::None,
+             tables: Tables {
+                 arena: Arena::new(),
+@@ -974,6 +978,7 @@ impl Heap {
+         match v.unpack() {
+             V::Table(t) => self.table(t).meta,
+             V::User(u) => self.user(u).meta,
++            V::Str(_) => self.string_meta,
+             _ => None,
+         }
+     }
+diff --git a/crates/benilla-lua/src/lib_base.rs b/crates/benilla-lua/src/lib_base.rs
+index b0d1b67f..582b03e4 100644
+--- a/crates/benilla-lua/src/lib_base.rs
++++ b/crates/benilla-lua/src/lib_base.rs
+@@ -36,6 +36,7 @@ pub fn open(vm: &mut Vm, host: crate::heap::NativeFn) {
+     vm.register("error", error);
+     vm.register("getmetatable", getmetatable);
+     vm.register("setmetatable", setmetatable);
++    vm.register("__benilla_setstringmeta", set_string_meta);
+     vm.register("getfenv", getfenv);
+     vm.register("setfenv", setfenv);
+     vm.register("next", next);
+@@ -96,6 +97,17 @@ fn getmetatable(vm: &mut Vm, nargs: usize) -> R<usize> {
+     }))
+ }
+ 
++/// benilla-octo (ClassicAPI): `__benilla_setstringmeta(t)` makes `t` (or nil) the metatable all
++/// strings share, which 5.0 has no other way to set.
++fn set_string_meta(vm: &mut Vm, nargs: usize) -> R<usize> {
++    vm.heap.string_meta = match vm.arg(nargs, 0).unpack() {
++        V::Table(m) => Some(m),
++        V::Nil => None,
++        _ => return Err(vm.arg_error(1, "nil or table expected")),
++    };
++    Ok(0)
++}
++
+ fn setmetatable(vm: &mut Vm, nargs: usize) -> R<usize> {
+     let mt = vm.arg(nargs, 1);
+     let t = vm.check_table(nargs, 1)?;
+diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
+index 8fe92172..a3ad5f10 100644
+--- a/crates/benilla-lua/src/vm.rs
++++ b/crates/benilla-lua/src/vm.rs
+@@ -2389,6 +2389,9 @@ impl Vm {
+         // The generic `for` fast path compares against it by identity: a freed `next` whose id
+         // a new function took would step a table without calling that function.
+         roots.push(self.builtin_next);
++        if let Some(m) = self.heap.string_meta {
++            roots.push(Value::Table(m));
++        }
+         let open: Vec<u32> = self.open.iter().map(|&(_, u)| u).collect();
+         // Names live forever: the VM reads them by id, so a freed one would come back under
+         // another.
+-- 
+2.56.1
+

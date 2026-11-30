@@ -1,0 +1,39 @@
+-- The Lua 5.1 library pieces ClassicAPI backports and 5.1-era addons call, over 1.12's 5.0.
+-- Written in 5.0 (the file runs before the parser patch matters to anyone).
+
+-- select(n, ...) / select("#", ...)
+if not select then
+    function select(n, ...)
+        if n == "#" then return arg.n end
+        n = tonumber(n)
+        if not n then error("bad argument #1 to 'select' (number expected)", 2) end
+        if n < 0 then n = arg.n + n + 1 end
+        if n < 1 then error("bad argument #1 to 'select' (index out of range)", 2) end
+        local out = {}
+        for i = n, arg.n do out[i - n + 1] = arg[i] end
+        out.n = arg.n - n + 1
+        return unpack(out)
+    end
+end
+
+-- string.match: string.find's captures without the indices (the whole match with none).
+if not string.match then
+    function string.match(s, pattern, init)
+        local r = { string.find(s, pattern, init) }
+        if r[1] == nil then return nil end
+        if table.getn(r) == 2 then return string.sub(s, r[1], r[2]) end
+        table.remove(r, 1)
+        table.remove(r, 1)
+        return unpack(r)
+    end
+end
+string.gmatch = string.gmatch or string.gfind
+
+-- 5.1 aliases that addons reach for.
+if not math.fmod then math.fmod = math.mod end
+if not table.wipe and wipe then table.wipe = wipe end
+
+-- ("x"):upper(): every string indexes the string library.
+if __benilla_setstringmeta then
+    __benilla_setstringmeta({ __index = string })
+end
