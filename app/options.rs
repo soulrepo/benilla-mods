@@ -3,6 +3,7 @@
 //!
 //! - Combat: `autoStand`, `autoDismount`, `autoUnshift` (the validator's auto bits,
 //!   `crate::spell::validator::OCTO_AUTO_PREPARE`) and `stopAutoAttackOnTargetChange`.
+//! - Interface: the nameplate kinds and alphas (`crate::vplates::OCTO_PLATE_FILTER`).
 
 use bevy::prelude::*;
 
@@ -34,6 +35,27 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>) {
         }
     }
     OCTO_AUTO_PREPARE.store(bits, std::sync::atomic::Ordering::Relaxed);
+
+    let flag = |name: &str, stock: bool| cvars.flag(name).unwrap_or(stock);
+    let alpha = |name: &str| cvars.get(name).and_then(|v| v.trim().parse::<f32>().ok());
+    let stock = crate::vplates::OctoPlateFilter::STOCK;
+    let filter = crate::vplates::OctoPlateFilter {
+        enemy_minions: flag("nameplateShowEnemyMinions", stock.enemy_minions),
+        enemy_pets: flag("nameplateShowEnemyPets", stock.enemy_pets),
+        enemy_guardians: flag("nameplateShowEnemyGuardians", stock.enemy_guardians),
+        enemy_totems: flag("nameplateShowEnemyTotems", stock.enemy_totems),
+        friendly_players: flag("nameplateShowFriendlyPlayers", stock.friendly_players),
+        friendly_minions: flag("nameplateShowFriendlyPlayerMinions", stock.friendly_minions),
+        friendly_pets: flag("nameplateShowFriendlyPlayerPets", stock.friendly_pets),
+        friendly_guardians: flag("nameplateShowFriendlyPlayerGuardians", stock.friendly_guardians),
+        friendly_totems: flag("nameplateShowFriendlyPlayerTotems", stock.friendly_totems),
+        friendly_npcs: flag("nameplateShowFriendlyNpcs", stock.friendly_npcs),
+        selected_alpha: alpha("nameplateSelectedAlpha"),
+        not_selected_alpha: alpha("nameplateNotSelectedAlpha"),
+    };
+    if let Ok(mut f) = crate::vplates::OCTO_PLATE_FILTER.write() {
+        *f = filter;
+    }
 }
 
 /// `stopAutoAttackOnTargetChange`: a new selection while swinging at another unit stops the swing
