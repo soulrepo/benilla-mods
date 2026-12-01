@@ -20,6 +20,11 @@ pub(crate) fn build(app: &mut App) {
     if let Ok(mut roots) = crate::ui_script::addons::OCTO_ADDON_ROOTS.lock() {
         roots.push(embed);
     }
+    // Its embedded textures (Interface\Common\MinimalCheckbox and the rest), ahead of the install.
+    let textures = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/classicapi/embed/Textures"));
+    if let Ok(mut roots) = benilla_assets::OCTO_LOOSE_ROOTS.lock() {
+        roots.push(textures);
+    }
     casts::build(app);
     loot::build(app);
     options::build(app);

@@ -1,0 +1,57 @@
+From 09821a042c8a5654b2fd84b74ae2b6c3c211fbde Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 18:47:37 +0100
+Subject: [PATCH] octo/classicapi: XML function= handlers and atlas= textures
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/loader/octo_xml.rs | 11 +++++++++++
+ crates/benilla-ui/src/loader/regions.rs  | 10 ++++++++++
+ 2 files changed, 21 insertions(+)
+
+diff --git a/crates/benilla-ui/src/loader/octo_xml.rs b/crates/benilla-ui/src/loader/octo_xml.rs
+index 3c1daf883..6522bcb3e 100644
+--- a/crates/benilla-ui/src/loader/octo_xml.rs
++++ b/crates/benilla-ui/src/loader/octo_xml.rs
+@@ -118,6 +118,17 @@ pub(super) fn handler_body(handler: &Element, script: &str) -> String {
+             return format!("local self = this; if self.{m} then self:{m}({args}) end");
+         }
+     }
++    // `function="X"` with no body calls the global `X(self, ...)`, as `method` calls the mixin's.
++    if let Some(f) = handler.attr("function").filter(|f| !f.is_empty()) {
++        if handler.body.trim().is_empty() {
++            let args = if script.eq_ignore_ascii_case("OnEvent") {
++                "event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9"
++            } else {
++                "arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9"
++            };
++            return format!("local self = this; if {f} then {f}(self, {args}) end");
++        }
++    }
+     if handler.body.is_empty() {
+         return String::new();
+     }
+diff --git a/crates/benilla-ui/src/loader/regions.rs b/crates/benilla-ui/src/loader/regions.rs
+index 37a975073..595b28368 100644
+--- a/crates/benilla-ui/src/loader/regions.rs
++++ b/crates/benilla-ui/src/loader/regions.rs
+@@ -356,6 +356,16 @@ impl Loader<'_> {
+                 Err(e) => self.report.fault(format!("{dbg}: region SetTexture: {e}")),
+             }
+         }
++        // octo/classicapi: `atlas=` (later clients) through the region's `SetAtlas`, which
++        // ClassicAPI provides; `useAtlasSize` sizes the region to the atlas entry.
++        if let Some(atlas) = node.attr("atlas").filter(|a| !a.is_empty()) {
++            let use_size = node.attr_bool_opt("useAtlasSize").unwrap_or(false);
++            if let Ok(f) = wrapper.get::<mlua::Function>("SetAtlas") {
++                if let Err(e) = f.call::<()>((wrapper.clone(), atlas, use_size)) {
++                    self.report.fault(format!("{dbg}: region SetAtlas: {e}"));
++                }
++            }
++        }
+         if let Some(mode) = node.attr("alphaMode") {
+             if let Err(e) = crate::script::load_blend_mode(self.lua, wrapper, mode) {
+                 self.report.fault(format!("{dbg}: region alphaMode: {e}"));
+-- 
+2.56.1
+

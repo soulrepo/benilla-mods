@@ -1,0 +1,54 @@
+From fa6ceb6c6ec7eedfdda30f9c0495160258853fa8 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 18:47:37 +0100
+Subject: [PATCH] octo/classicapi: loose-file roots a mod ships, ahead of the
+ install
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-assets/src/world_assets/mod.rs | 22 +++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/crates/benilla-assets/src/world_assets/mod.rs b/crates/benilla-assets/src/world_assets/mod.rs
+index 8a029b9d4..4996dba02 100644
+--- a/crates/benilla-assets/src/world_assets/mod.rs
++++ b/crates/benilla-assets/src/world_assets/mod.rs
+@@ -468,6 +468,9 @@ impl LooseFiles {
+             }
+         }
+         let norm = normalize_path(path);
++        if let Some(file) = octo_loose_file(&norm) {
++            return Some(file);
++        }
+         if norm.starts_with(ADDONS_PREFIX) {
+             return self
+                 .addons
+@@ -494,6 +497,25 @@ pub fn read_loose_or_chain(
+     }
+ }
+ 
++/// octo/classicapi: folders of loose files a mod ships (ClassicAPI's embedded textures), laid out
++/// as the install is (`Interface\Common\MinimalCheckbox.blp`), looked in ahead of the install
++/// and the archives.
++pub static OCTO_LOOSE_ROOTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
++
++fn octo_loose_file(norm: &str) -> Option<LooseFile> {
++    let roots = OCTO_LOOSE_ROOTS.lock().ok()?;
++    roots.iter().find_map(|root| {
++        let mut at = root.clone();
++        for comp in norm.split('\\') {
++            if comp.is_empty() || comp.starts_with('.') || comp.contains(':') {
++                return None;
++            }
++            at = child_ignoring_case(&at, comp)?;
++        }
++        at.is_file().then(|| LooseFile::Plain(at))
++    })
++}
++
+ /// The normalized prefix of an addon path.
+ const ADDONS_PREFIX: &str = "interface\\addons\\";
+ 
+-- 
+2.56.1
+
