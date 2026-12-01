@@ -1,0 +1,96 @@
+From ec8add57a4f54f026b7d98b601524c164d94a364 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 21:24:44 +0100
+Subject: [PATCH] octo/unitxp: weatherAlwaysClear's filter on SMSG_WEATHER,
+ re-applied when the switches change
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/net.rs       |  2 +-
+ crates/benilla-app/src/net/world.rs | 50 ++++++++++++++++++++++++++++-
+ 2 files changed, 50 insertions(+), 2 deletions(-)
+
+diff --git a/crates/benilla-app/src/net.rs b/crates/benilla-app/src/net.rs
+index 4b1001dd8..049052240 100644
+--- a/crates/benilla-app/src/net.rs
++++ b/crates/benilla-app/src/net.rs
+@@ -37,7 +37,7 @@ mod session;
+ #[cfg(test)]
+ pub(crate) use session::fire_worldport_timer;
+ pub(crate) use session::{world_ported, PendingWorldports, WorldportTimer};
+-mod world;
++pub(crate) mod world;
+ 
+ pub(crate) use reputations::Reputations;
+ 
+diff --git a/crates/benilla-app/src/net/world.rs b/crates/benilla-app/src/net/world.rs
+index 37ef1278d..36b530702 100644
+--- a/crates/benilla-app/src/net/world.rs
++++ b/crates/benilla-app/src/net/world.rs
+@@ -12,7 +12,49 @@ use crate::world_state::WorldStates;
+ pub(super) fn register(app: &mut App) {
+     use SessionEventKind as K;
+     app.net_handler(K::Weather, on_weather)
+-        .net_handler(K::WorldStates, on_world_states);
++        .net_handler(K::WorldStates, on_world_states)
++        .add_systems(Update, octo_reapply_weather);
++}
++
++/// octo/unitxp: UnitXP's `weatherAlwaysClear` switches (`weather.cpp`): bit 1 rain, 2 snow, 4
++/// sandstorm. A weather of a cleared kind arrives as fine; the mod's UI half writes the bits.
++pub static OCTO_WEATHER_CLEAR: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
++
++/// The last `SMSG_WEATHER` as the server sent it, so a change of the switches applies at once.
++static OCTO_LAST_WEATHER: std::sync::Mutex<Option<(u32, f32, u32)>> = std::sync::Mutex::new(None);
++
++fn octo_cleared(weather_type: u32) -> u32 {
++    let bits = OCTO_WEATHER_CLEAR.load(std::sync::atomic::Ordering::Relaxed);
++    let bit = match weather_type {
++        1 => 1,
++        2 => 2,
++        3 => 4,
++        _ => 0,
++    };
++    if bits & bit != 0 {
++        0
++    } else {
++        weather_type
++    }
++}
++
++/// A change of the switches re-sends the last weather, filtered, instantly.
++fn octo_reapply_weather(mut seen: Local<u8>, mut out: MessageWriter<WeatherMessage>) {
++    let bits = OCTO_WEATHER_CLEAR.load(std::sync::atomic::Ordering::Relaxed);
++    if bits == *seen {
++        return;
++    }
++    *seen = bits;
++    let last = OCTO_LAST_WEATHER.lock().ok().and_then(|l| *l);
++    if let Some((weather_type, grade, sound_id)) = last {
++        let cleared = octo_cleared(weather_type);
++        out.write(WeatherMessage {
++            weather_type: cleared,
++            grade,
++            sound_id: if cleared == weather_type { sound_id } else { 0 },
++            instant: true,
++        });
++    }
+ }
+ 
+ fn on_weather(In(ev): In<SessionEvent>, mut out: MessageWriter<WeatherMessage>) {
+@@ -54,6 +96,12 @@ fn weather(
+     instant: bool,
+     out: &mut MessageWriter<WeatherMessage>,
+ ) {
++    if let Ok(mut last) = OCTO_LAST_WEATHER.lock() {
++        *last = Some((weather_type, grade, sound_id));
++    }
++    let cleared = octo_cleared(weather_type);
++    let sound_id = if cleared == weather_type { sound_id } else { 0 };
++    let weather_type = cleared;
+     out.write(WeatherMessage {
+         weather_type,
+         grade,
+-- 
+2.56.1
+

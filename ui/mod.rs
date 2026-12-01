@@ -44,6 +44,10 @@ static BOARD: RwLock<Option<Board>> = RwLock::new(None);
 pub static FPS_CAP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 pub static BACKGROUND_FPS_CAP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// `weatherAlwaysClear`'s switches: bit 1 rain, 2 snow, 4 sandstorm cleared; the app half hands
+/// them to the core's weather.
+pub static WEATHER_CLEAR: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 /// The app's per-frame publish.
 pub fn set_board(board: Board) {
     if let Ok(mut b) = BOARD.write() {
@@ -247,6 +251,15 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             use std::sync::atomic::Ordering::Relaxed;
             FPS_CAP.store(fg.max(0.0) as u32, Relaxed);
             BACKGROUND_FPS_CAP.store(bg.max(0.0) as u32, Relaxed);
+            Ok(())
+        })?,
+    )?;
+
+    // __unitxp_weather(bits): the cleared weather kinds.
+    g.set(
+        "__unitxp_weather",
+        lua.create_function(|_, bits: u8| {
+            WEATHER_CLEAR.store(bits, std::sync::atomic::Ordering::Relaxed);
             Ok(())
         })?,
     )?;

@@ -223,7 +223,7 @@ COMMANDS["timer"] = function() return nil end
 for _, name in ipairs({ "modernNameplateDistance", "hideEXPtext", "hideCritterNameplate",
     "prioritizeTargetNameplate", "prioritizeMarkedNameplate", "nameplateCombatFilter",
     "showInCombatNameplatesNearPlayer", "cameraFollowTarget", "cameraOrganicSmooth",
-    "cameraPinHeight", "weatherAlwaysClear", "combatTextSP3" }) do
+    "cameraPinHeight", "combatTextSP3" }) do
     local key = name -- 5.0 shares loop variables: copy for the closure
     COMMANDS[key] = function(v, w)
         if v == "debugText" then return "benilla: not drawn by the mod" end
@@ -240,6 +240,38 @@ for _, name in ipairs({ "modernNameplateDistance", "hideEXPtext", "hideCritterNa
         return switches[key] or false, true
     end
 end
+-- weatherAlwaysClear (weather.cpp): "enable"/"disable" clear all three kinds or none,
+-- "enable<Kind>"/"disable<Kind>" let one through or clear it; anything else asks, three booleans,
+-- whether rain, snow and sandstorm show. The core's weather reads the bits.
+do
+    local KIND = { Rain = 1, Snow = 2, Sandstorm = 4 }
+    local cleared = 0
+    COMMANDS["weatherAlwaysClear"] = function(v)
+        if v == "enable" then cleared = 7
+        elseif v == "disable" then cleared = 0
+        elseif type(v) == "string" then
+            local _, _, how, kind = string.find(v, "^(%a-)(Rain)$")
+            if not how then _, _, how, kind = string.find(v, "^(%a-)(Snow)$") end
+            if not how then _, _, how, kind = string.find(v, "^(%a-)(Sandstorm)$") end
+            local bit = kind and KIND[kind]
+            if bit and how == "disable" then
+                if math.mod(math.floor(cleared / bit), 2) == 0 then cleared = cleared + bit end
+                __unitxp_weather(cleared)
+                return false
+            elseif bit and how == "enable" then
+                if math.mod(math.floor(cleared / bit), 2) == 1 then cleared = cleared - bit end
+                __unitxp_weather(cleared)
+                return true
+            end
+        end
+        __unitxp_weather(cleared)
+        if v == "enable" then return true end
+        if v == "disable" then return false end
+        local on = function(b) return math.mod(math.floor(cleared / b), 2) == 0 end
+        return on(1), on(2), on(4)
+    end
+end
+
 -- Camera numbers: ("set", value) stores, anything else asks.
 for _, name in ipairs({ "cameraVerticalDisplacement", "cameraHeight", "cameraPitch",
     "cameraHorizontalDisplacement" }) do

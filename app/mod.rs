@@ -20,7 +20,15 @@ pub(crate) fn build(app: &mut App) {
         Update,
         publish.run_if(resource_exists::<benilla_world::collision::MoverTraceExclusions>),
     )
-    .add_systems(Last, fps_cap);
+    .add_systems(Last, fps_cap)
+    .add_systems(Update, weather_clear);
+}
+
+/// `weatherAlwaysClear`: the UI half's switches into the core's weather filter.
+fn weather_clear() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let bits = benilla_ui::script::octo_mods::unitxp::WEATHER_CLEAR.load(Relaxed);
+    crate::net::world::OCTO_WEATHER_CLEAR.store(bits, Relaxed);
 }
 
 /// UnitXP's frame caps: the frame sleeps out what is left of `1 / cap` (the background cap while
