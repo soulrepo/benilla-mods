@@ -84,6 +84,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("sort.lua", include_str!("lua/sort.lua")),
     ("soft.lua", include_str!("lua/soft.lua")),
     ("damagemeter.lua", include_str!("lua/damagemeter.lua")),
+    ("chatclass.lua", include_str!("lua/chatclass.lua")),
     ("capi_natives.lua", include_str!("lua/capi_natives.lua")),
 ];
 

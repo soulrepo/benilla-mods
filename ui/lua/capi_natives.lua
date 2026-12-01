@@ -477,14 +477,7 @@ do
 end
 
 -- Chat names coloured by class, per chat type (pfUI colours names itself; this keeps the setting).
-do
-    local byClass = {}
-    SetChatColorNameByClass = SetChatColorNameByClass or function(chatType, on)
-        byClass[chatType] = on and true or false
-        if ChatTypeInfo and ChatTypeInfo[chatType] then ChatTypeInfo[chatType].colorNameByClass = on and true or false end
-    end
-    GetChatColorNameByClass = GetChatColorNameByClass or function(chatType) return byClass[chatType] or false end
-end
+-- SetChatColorNameByClass / GetChatColorNameByClass are chatclass.lua.
 
 -- Macro icons: C_Macro.GetMacroIcon(slot) and the icon lists the icon picker fills.
 do
