@@ -326,6 +326,25 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     .set_name("@SuperWoW\\focus")
     .exec()?;
 
+    // GetPlayerBuffID(buffIndex) -> the spell id of the player's aura at that position (the index
+    // GetPlayerBuff answers), nil for an empty one.
+    g.set(
+        "GetPlayerBuffID",
+        lua.create_function(|lua, index: Value| {
+            let Some(pos) = crate::script::binding_abi::is_number(lua, index)
+                .filter(|n| *n >= 0.0 && n.is_finite())
+                .map(|n| n as usize)
+            else {
+                return Ok(None);
+            };
+            let model = lua.app_data_ref::<crate::script::Model>().expect("model app_data");
+            Ok(model.player_auras.get(pos).map(|a| a.spell_id).filter(|id| *id != 0))
+        })?,
+    )?;
+    // CombatLogAdd(text [, addToRawLog]): a line in the combat log file. benilla's combat log
+    // file is written from the combat log itself (classicapi), so the line is dropped.
+    g.set("CombatLogAdd", lua.create_function(|_, _: mlua::MultiValue| Ok(()))?)?;
+
     // SpellInfo(spellId) -> name, rank, texture, minRange, maxRange, for any spell in the
     // client's Spell.dbc, not only the player's book. Nothing for an unknown id. Without a range
     // row the pair is nil, not 0, which an addon would read as melee.
