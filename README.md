@@ -42,3 +42,6 @@ data). Local edits to the copy, to redo when updating it:
 - `Menu/Compositor.lua`: the original metatable's `__index` may be a table here.
 - `Options/Panel.lua`: AddKeybinding skips an action this client has no binding for.
 - `Bindings.xml` (new): FOCUSTARGET, TARGETFOCUS, INTERACTTARGET, INTERACTMOUSEOVER and AOELOOT, which the DLL splices into the engine's bindings.
+- `Textures/`: ClassicAPI's embedded textures, served ahead of the install. The three with a
+  1024-texel side (Options, 128RedButton, UI-Background-Rock) are halved to TGA: 1.12's texture
+  path makes no texture of 1024 or more.
