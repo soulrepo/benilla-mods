@@ -1,0 +1,34 @@
+From e2dbbc62c568d5e596de788206923531b01a37a1 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 21:00:21 +0100
+Subject: [PATCH] octo/classicapi: an attack with no enemy targeted goes to the
+ soft enemy
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/script_calls.rs | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/script_calls.rs b/crates/benilla-app/src/script_calls.rs
+index 8eba476d6..ef529afd1 100644
+--- a/crates/benilla-app/src/script_calls.rs
++++ b/crates/benilla-app/src/script_calls.rs
+@@ -923,7 +923,14 @@ impl ScriptCallHost<'_, '_> {
+     /// the toggle at the target it settled. Its `SelectTarget`s bind a unit to a standing
+     /// targeting cursor's cast inside the validator, so that cast is sent ahead of the swing.
+     fn attack(&mut self, script: &mut UiScript, at: &mut Signalled, may_pick: bool) {
+-        self.attack_at(script, at, None, may_pick);
++        // octo/classicapi: action targeting, an attack with no enemy targeted goes to the soft
++        // enemy (`SoftAttack.cpp`).
++        let soft = crate::spell::cast_target::OCTO_SOFT
++            .read()
++            .map(|s| *s)
++            .unwrap_or_default();
++        let passed = soft.enemy.filter(|_| !soft.selection_enemy).map(|(_, guid)| guid);
++        self.attack_at(script, at, passed, may_pick);
+     }
+ 
+     /// [`Self::attack`] with `passed` as the validator's candidate (`0x6131a0(guid)`). A unit its
+-- 
+2.56.1
+
