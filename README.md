@@ -41,4 +41,4 @@ data). Local edits to the copy, to redo when updating it:
 - `!!!ClassicAPI.toc`: DressUpFrame.xml/.lua commented out (no ModelScene frames here).
 - `Menu/Compositor.lua`: the original metatable's `__index` may be a table here.
 - `Options/Panel.lua`: AddKeybinding skips an action this client has no binding for.
-- `Bindings.xml` (new): INTERACTTARGET and INTERACTMOUSEOVER, which the DLL adds natively.
+- `Bindings.xml` (new): FOCUSTARGET, TARGETFOCUS, INTERACTTARGET, INTERACTMOUSEOVER and AOELOOT, which the DLL splices into the engine's bindings.
