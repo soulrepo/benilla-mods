@@ -10,8 +10,8 @@ use benilla_ui::script::octo_mods::unitxp::{set_board, Board, UnitGeo};
 /// Units farther than this from the player are left off the board.
 const BOARD_RANGE: f32 = 100.0;
 /// Line of sight is measured out to this distance, each unit at most this often.
-const SIGHT_RANGE: f32 = 60.0;
-const SIGHT_EVERY: f32 = 0.2;
+const SIGHT_RANGE: f32 = 45.0;
+const SIGHT_EVERY: f32 = 0.5;
 /// Chest height above a unit's feet, yards, for the line-of-sight ray's two ends.
 const CHEST: f32 = 1.5;
 
