@@ -38,7 +38,6 @@ Settings and AddOn list code as an embedded addon. A copy is in `embed/AddOns/!!
 loaded before the player's addons (core patch: mods may ship addons). The C functions it calls
 are answered by this mod's Rust and Lua (`ui/lua/capi_*.lua` are generated from ClassicAPI's C++
 data). Local edits to the copy, to redo when updating it:
-- `!!!ClassicAPI.toc`: DressUpFrame.xml/.lua commented out (no ModelScene frames here).
 - `Menu/Compositor.lua`: the original metatable's `__index` may be a table here.
 - `Options/Panel.lua`: AddKeybinding skips an action this client has no binding for.
 - `Bindings.xml` (new): FOCUSTARGET, TARGETFOCUS, INTERACTTARGET, INTERACTMOUSEOVER and AOELOOT, which the DLL splices into the engine's bindings.
