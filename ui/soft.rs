@@ -14,8 +14,38 @@ pub static SOFT_FRIEND: AtomicU64 = AtomicU64::new(0);
 /// A pending interact: 0 none, 1 the soft-interact object (or the target), 2 the mouseover.
 pub static INTERACT_REQUEST: AtomicU8 = AtomicU8::new(0);
 
+/// One soft target's icon: its side (1 enemy, 2 friend, 3 interact), where it stands on screen
+/// (0..1 from the bottom left) and the cursor image over it (`Attack`, `UnableSpeak`, ...).
+#[derive(Clone, Debug)]
+pub struct SoftIcon {
+    pub side: u8,
+    pub x: f32,
+    pub y: f32,
+    pub stem: String,
+}
+
+pub static SOFT_ICONS: std::sync::Mutex<Vec<SoftIcon>> = std::sync::Mutex::new(Vec::new());
+
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();
+    // __classicapi_soft_icons() -> { { side, x, y, stem }, ... }
+    g.set(
+        "__classicapi_soft_icons",
+        lua.create_function(|lua, ()| {
+            let out = lua.create_table()?;
+            if let Ok(icons) = SOFT_ICONS.lock() {
+                for (i, icon) in icons.iter().enumerate() {
+                    let t = lua.create_table()?;
+                    t.set("side", icon.side)?;
+                    t.set("x", icon.x)?;
+                    t.set("y", icon.y)?;
+                    t.set("stem", icon.stem.as_str())?;
+                    out.raw_set(i + 1, t)?;
+                }
+            }
+            Ok(out)
+        })?,
+    )?;
     // __classicapi_soft_interact() -> "0x…" or nil
     g.set(
         "__classicapi_soft_interact",

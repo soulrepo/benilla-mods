@@ -39,3 +39,45 @@ if UnitGUID_stock then
         return UnitGUID_stock(unit)
     end
 end
+
+-- The soft-target icons (SoftTargetIconEnemy / Friend / Interact): the cursor image the mouse
+-- would show over the object, above it. The plain pointer and other low-priority images show
+-- only with SoftTargetLowPriorityIcons. One object gets one icon, enemy before friend before
+-- interact.
+do
+    local CVAR = { "SoftTargetIconEnemy", "SoftTargetIconFriend", "SoftTargetIconInteract" }
+    local LOW = { Point = true, Inspect = true }
+    local holder = CreateFrame("Frame", nil, UIParent)
+    holder:SetAllPoints(UIParent)
+    holder:SetFrameStrata("BACKGROUND")
+    local icons = {}
+    for i = 1, 3 do
+        local t = holder:CreateTexture(nil, "OVERLAY")
+        t:Hide()
+        icons[i] = t
+    end
+    holder:SetScript("OnUpdate", function()
+        local list = __classicapi_soft_icons()
+        local low = GetCVar("SoftTargetLowPriorityIcons") == "1"
+        local size = tonumber(GetCVar("SoftTargetNameplateSize") or "") or 19
+        if size <= 0 then size = 19 end
+        local w, h = UIParent:GetWidth(), UIParent:GetHeight()
+        local used, seen = 0, {}
+        for _, icon in ipairs(list) do
+            local key = math.floor(icon.x * 10000) .. ":" .. math.floor(icon.y * 10000)
+            local base = string.gsub(icon.stem, "^Unable", "")
+            if GetCVar(CVAR[icon.side]) == "1" and not seen[key] and (low or not LOW[base]) then
+                seen[key] = true
+                used = used + 1
+                local t = icons[used]
+                t:SetTexture("Interface\\Cursor\\" .. icon.stem)
+                t:SetWidth(size)
+                t:SetHeight(size)
+                t:ClearAllPoints()
+                t:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", icon.x * w, icon.y * h)
+                t:Show()
+            end
+        end
+        for i = used + 1, 3 do icons[i]:Hide() end
+    end)
+end

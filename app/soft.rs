@@ -20,7 +20,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use bevy::prelude::*;
 use benilla_protocol::EntityKind;
 use benilla_ui::script::octo_mods::classicapi::soft::{
-    INTERACT_REQUEST, SOFT_ENEMY, SOFT_FRIEND, SOFT_INTERACT,
+    SoftIcon, INTERACT_REQUEST, SOFT_ENEMY, SOFT_FRIEND, SOFT_ICONS, SOFT_INTERACT,
 };
 
 use crate::spell::cast_target::{OctoSoft, OCTO_SOFT, OCTO_SOFT_SELECT};
@@ -115,7 +115,7 @@ fn classify_one(
 fn pick(
     cvars: Option<Res<crate::cvars::Cvars>>,
     me: Query<&Transform, With<crate::net::SelfPlayer>>,
-    camera: Query<&GlobalTransform, With<benilla_world::view::WorldCamera>>,
+    camera: Query<(&Camera, &GlobalTransform), With<benilla_world::view::WorldCamera>>,
     objects: Query<
         (Entity, &crate::net::Guid, &crate::net::NetEntity, &Transform, Option<&crate::net::ObjectStore>),
         Without<crate::net::SelfPlayer>,
@@ -129,6 +129,9 @@ fn pick(
         SOFT_INTERACT.store(0, Relaxed);
         SOFT_ENEMY.store(0, Relaxed);
         SOFT_FRIEND.store(0, Relaxed);
+        if let Ok(mut icons) = SOFT_ICONS.lock() {
+            icons.clear();
+        }
         if let Ok(mut s) = OCTO_SOFT.write() {
             *s = OctoSoft::default();
         }
@@ -177,12 +180,14 @@ fn pick(
     let fwd = camera
         .iter()
         .next()
-        .map(|c| c.forward().as_vec3())
+        .map(|(_, c)| c.forward().as_vec3())
         .unwrap_or(me_tf.forward().as_vec3());
     let flat_fwd = Vec2::new(fwd.x, fwd.z).normalize_or_zero();
     let look = LOOK.max(interact_range).max(enemy.range).max(friend.range);
     let (mut b_interact, mut b_enemy, mut b_friend) =
         (Best::default(), Best::default(), Best::default());
+    // Each candidate's cursor image and the point its icon sits on.
+    let mut marks: std::collections::HashMap<Entity, (String, Vec3)> = Default::default();
     for (entity, guid, net, tf, store) in &objects {
         if !matches!(
             net.kind,
@@ -205,6 +210,8 @@ fn pick(
         let cursor = classify_one(&inputs, entity, guid.0, net.kind);
         let unit = matches!(net.kind, EntityKind::Unit | EntityKind::Player);
         let alive = store.is_some_and(|s| s.0.unit_health().unwrap_or(0) > 0);
+        let lift = if unit { 2.6 * tf.scale.y.max(0.5) } else { 1.5 };
+        marks.insert(entity, (cursor.stem(), tf.translation + Vec3::Y * lift));
         if unit && alive && cursor.kind == CursorKind::Attack {
             if enemy_on && d <= enemy.range && angle <= enemy.arc {
                 b_enemy.offer(score, entity, guid.0, soft.enemy.map(|e| e.0));
@@ -238,6 +245,25 @@ fn pick(
     SOFT_INTERACT.store(soft.interact.map_or(0, |s| s.1), Relaxed);
     SOFT_ENEMY.store(soft.enemy.map_or(0, |s| s.1), Relaxed);
     SOFT_FRIEND.store(soft.friend.map_or(0, |s| s.1), Relaxed);
+    if let Ok(mut icons) = SOFT_ICONS.lock() {
+        icons.clear();
+        if let Some((cam, cam_tf)) = camera.iter().next() {
+            let size = cam.logical_viewport_size();
+            for (side, held) in [(1u8, soft.enemy), (2, soft.friend), (3, soft.interact)] {
+                let Some((entity, _)) = held else { continue };
+                let Some((stem, at)) = marks.get(&entity) else { continue };
+                let (Some(size), Ok(px)) = (size, cam.world_to_viewport(cam_tf, *at)) else {
+                    continue;
+                };
+                icons.push(SoftIcon {
+                    side,
+                    x: px.x / size.x,
+                    y: 1.0 - px.y / size.y,
+                    stem: stem.clone(),
+                });
+            }
+        }
+    }
     if let Ok(mut s) = OCTO_SOFT.write() {
         *s = OctoSoft {
             enemy: soft.enemy,
