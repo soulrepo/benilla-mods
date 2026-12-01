@@ -93,6 +93,79 @@ local function swing_of(e)
     if speed and speed > 0 then __classicapi_fire("PLAYER_SWING", speed, kind) end
 end
 
+-- ── the combat log file (classicCombatLogging): Classic Era lines, COMBAT_LOG_VERSION 9 ──
+local realm
+local function era_guid(guid)
+    if not guid or guid == "0x0000000000000000" then return "0000000000000000" end
+    local hi = string.sub(guid, 3, 6)
+    if hi == "0000" then
+        return "Player-0-" .. string.sub(guid, 11, 18)
+    end
+    local entry = tonumber(string.sub(guid, 7, 12), 16) or 0
+    local kind = (hi == "F140") and "Pet" or ((hi == "F110") and "GameObject" or "Creature")
+    return kind .. "-0-0-0-0-" .. entry .. "-00" .. string.sub(guid, 11, 18)
+end
+local function era_name(guid, name)
+    if not name then return "nil" end
+    realm = realm or (GetRealmName and GetRealmName()) or ""
+    if guid and string.sub(guid, 3, 6) == "0000" and realm ~= "" then
+        name = name .. "-" .. realm
+    end
+    return '"' .. name .. '"'
+end
+local function era_value(v)
+    local t = type(v)
+    if t == "nil" or v == false then return "nil" end
+    if v == true then return "1" end
+    if t == "number" then
+        if v == math.floor(v) then return string.format("%d", v) end
+        return tostring(v)
+    end
+    return tostring(v)
+end
+local logging_was = false
+local function log_header()
+    __classicapi_clog_line("COMBAT_LOG_VERSION,9,ADVANCED_LOG_ENABLED," ..
+        (GetCVar("advancedCombatLogging") == "1" and "1" or "0") .. ",BUILD_VERSION,1.15.5,PROJECT_ID,2")
+    local zone = GetRealZoneText and GetRealZoneText() or ""
+    __classicapi_clog_line('ZONE_CHANGE,0,"' .. zone .. '",0')
+end
+local function file_on()
+    local on = LoggingCombat and LoggingCombat() and GetCVar("classicCombatLogging") ~= "0"
+    on = on and true or false
+    if on and not logging_was then
+        __classicapi_clog_start()
+        log_header()
+    end
+    logging_was = on
+    return on
+end
+local function write_line(e)
+    if not file_on() then return end
+    local parts = { e[2], era_guid(e[4]), era_name(e[4], e[5]), string.format("0x%x", e[6] or 0),
+        string.format("0x%x", e[7] or 0), era_guid(e[8]), era_name(e[8], e[9]),
+        string.format("0x%x", e[10] or 0), string.format("0x%x", e[11] or 0) }
+    local i = 12
+    local sub = e[2] or ""
+    if string.find(sub, "^SPELL_") or string.find(sub, "^RANGE_") then
+        table.insert(parts, era_value(e[12]))
+        table.insert(parts, '"' .. tostring(e[13] or "") .. '"')
+        table.insert(parts, string.format("0x%x", tonumber(e[14]) or 0))
+        i = 15
+    end
+    for k = i, e.n do table.insert(parts, era_value(e[k])) end
+    -- trailing nils trimmed
+    while table.getn(parts) > 9 and parts[table.getn(parts)] == "nil" do table.remove(parts) end
+    __classicapi_clog_line(table.concat(parts, ","))
+end
+
+local zoneWatch = CreateFrame("Frame")
+zoneWatch:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+zoneWatch:RegisterEvent("PLAYER_ENTERING_WORLD")
+zoneWatch:SetScript("OnEvent", function()
+    if file_on() then log_header() end
+end)
+
 local listener = CreateFrame("Frame")
 listener:RegisterEvent("CLASSICAPI_COMBAT_LOG_RAW")
 listener:SetScript("OnEvent", function()
@@ -108,6 +181,7 @@ listener:SetScript("OnEvent", function()
     if count() > MAX then entries[first] = nil; first = first + 1 end
     current = e
     swing_of(e)
+    write_line(e)
     __classicapi_fire("COMBAT_LOG_EVENT_UNFILTERED", unpack(e, 1, e.n))
     if passes(e) then
         __classicapi_fire("COMBAT_LOG_EVENT", unpack(e, 1, e.n))

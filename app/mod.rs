@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use benilla_ui::script::octo_mods::classicapi::spell::{set_spells, SpellRow};
 
 mod casts;
+mod combatfile;
 mod combatlog;
 mod loot;
 mod options;
@@ -30,6 +31,7 @@ pub(crate) fn build(app: &mut App) {
     options::build(app);
     app.init_resource::<soft::SoftTargets>();
     soft::build(app);
+    combatfile::build(app);
 }
 
 /// Hand `GetSpellInfo` the client's Spell.dbc, once, when the spell catalogs have loaded.

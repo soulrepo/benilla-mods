@@ -179,6 +179,7 @@ do
         { "TargetPriorityPvpLock", "0" },
         { "addonPerformanceMsgWarning", "0" },
         { "advancedCombatLogging", "0" },
+        { "classicCombatLogging", "1" },
         { "advancedCombatLoggingMovement", "0" },
         { "autoCompleteResortNamesOnRecency", "1" },
         { "autoCompleteUseContext", "1" },

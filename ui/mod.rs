@@ -3,6 +3,7 @@
 //! DLL. grom's benilla-octo `script/compat/classic_api/` is the reference.
 
 pub mod auras;
+pub mod combatfile;
 pub mod creature;
 pub mod encoding;
 pub mod loot;
@@ -152,6 +153,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     loot::install(lua)?;
     encoding::install(lua)?;
     soft::install(lua)?;
+    combatfile::install(lua)?;
     // __classicapi_item_class(itemID) -> classID, subClassID, inventoryType, itemLevel, maxCount,
     // quality, off the item template cache; asks
     // for an uncached one, as GetItemInfo does.
