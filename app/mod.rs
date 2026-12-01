@@ -11,6 +11,7 @@ mod combatfile;
 mod combatlog;
 mod loot;
 mod options;
+mod player;
 mod soft;
 
 pub(crate) fn build(app: &mut App) {
@@ -32,6 +33,7 @@ pub(crate) fn build(app: &mut App) {
     app.init_resource::<soft::SoftTargets>();
     soft::build(app);
     combatfile::build(app);
+    player::build(app);
 }
 
 /// Hand `GetSpellInfo` the client's Spell.dbc, once, when the spell catalogs have loaded.

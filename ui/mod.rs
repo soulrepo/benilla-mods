@@ -8,6 +8,7 @@ pub mod creature;
 pub mod encoding;
 pub mod loot;
 pub mod message_frame;
+pub mod player;
 pub mod soft;
 pub mod spell;
 
@@ -86,6 +87,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("soft.lua", include_str!("lua/soft.lua")),
     ("damagemeter.lua", include_str!("lua/damagemeter.lua")),
     ("chatclass.lua", include_str!("lua/chatclass.lua")),
+    ("basics.lua", include_str!("lua/basics.lua")),
     ("capi_natives.lua", include_str!("lua/capi_natives.lua")),
 ];
 
@@ -154,6 +156,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     encoding::install(lua)?;
     soft::install(lua)?;
     combatfile::install(lua)?;
+    player::install(lua)?;
     // __classicapi_item_class(itemID) -> classID, subClassID, inventoryType, itemLevel, maxCount,
     // quality, off the item template cache; asks
     // for an uncached one, as GetItemInfo does.
