@@ -7,6 +7,39 @@ use mlua::{Lua, MultiValue, Value};
 use crate::script::aura::AuraState;
 use crate::script::Model;
 
+/// The player's own auras carry no timing in the list (the getters ask the host by slot): their
+/// expiry is the host's, and their duration the time left when that expiry was first seen, kept
+/// per slot until a refresh moves the expiry.
+static PLAYER_DURATIONS: std::sync::Mutex<Vec<(u8, u32, f64, f64)>> = std::sync::Mutex::new(Vec::new());
+
+fn fill_player_timing(lua: &Lua, guid: u64, a: &mut AuraState) {
+    let me = lua.app_data_ref::<Model>().expect("model app_data").unit_guids.player;
+    if guid != me || a.duration > 0.0 {
+        return;
+    }
+    let expiry = crate::script::aura::expiry_of(lua, a);
+    if expiry <= 0.0 {
+        return;
+    }
+    let now = crate::script::clock::now(lua);
+    let Ok(mut known) = PLAYER_DURATIONS.lock() else { return };
+    let duration = match known.iter_mut().find(|k| k.0 == a.slot && k.1 == a.spell_id) {
+        Some(k) if (k.2 - expiry).abs() < 0.5 => k.3,
+        Some(k) => {
+            *k = (a.slot, a.spell_id, expiry, (expiry - now).max(0.0));
+            k.3
+        }
+        None => {
+            known.retain(|k| k.0 != a.slot);
+            let d = (expiry - now).max(0.0);
+            known.push((a.slot, a.spell_id, expiry, d));
+            d
+        }
+    };
+    a.duration = duration;
+    a.expiration_time = expiry;
+}
+
 fn nth_aura(lua: &Lua, token: &str, index: usize, harmful: bool) -> mlua::Result<Option<AuraState>> {
     let guid = {
         let model = lua.app_data_ref::<Model>().expect("model app_data");
@@ -29,6 +62,9 @@ fn nth_aura(lua: &Lua, token: &str, index: usize, harmful: bool) -> mlua::Result
             false
         });
     });
+    if let Some(a) = out.as_mut() {
+        fill_player_timing(lua, guid, a);
+    }
     Ok(out)
 }
 
@@ -109,6 +145,9 @@ fn auras_of(lua: &Lua, token: &str) -> mlua::Result<Vec<AuraState>> {
             false
         });
     });
+    for a in &mut out {
+        fill_player_timing(lua, guid, a);
+    }
     Ok(out)
 }
 
