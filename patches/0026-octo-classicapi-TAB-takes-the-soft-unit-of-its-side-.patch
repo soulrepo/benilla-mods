@@ -1,0 +1,38 @@
+From 7f1a1d31afb821dfc877981fd632a6d2fb2f8a82 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 21:04:06 +0100
+Subject: [PATCH] octo/classicapi: TAB takes the soft unit of its side first
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/target/scan.rs | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/target/scan.rs b/crates/benilla-app/src/target/scan.rs
+index d34e4e292..9041a91cd 100644
+--- a/crates/benilla-app/src/target/scan.rs
++++ b/crates/benilla-app/src/target/scan.rs
+@@ -864,7 +864,19 @@ pub(super) fn cycle(
+     let back = reverse
+         .then(|| pick_back(&visited, &pool, selection.guid))
+         .flatten();
+-    let (entity, guid, wrapped) = match back {
++    // octo/classicapi: with a soft unit of the press's side that is not the target, TAB targets
++    // it first (`Tab.cpp`).
++    let soft = crate::spell::cast_target::OCTO_SOFT.read().map(|s| *s).unwrap_or_default();
++    let soft_unit = match side {
++        ScanSide::Enemy => soft.enemy,
++        _ => soft.friend,
++    };
++    let soft_pick = (!reverse)
++        .then_some(soft_unit)
++        .flatten()
++        .filter(|(_, g)| selection.guid != Some(*g))
++        .and_then(|(_, g)| pool.iter().position(|c| c.guid == g));
++    let (entity, guid, wrapped) = match soft_pick.or(back) {
+         Some(i) => (pool[i].entity, pool[i].guid, false),
+         None => {
+             let Some((i, wrapped)) = pick_forward(&pool, &visited, selection.guid) else {
+-- 
+2.56.1
+
