@@ -8,6 +8,9 @@ use mlua::Lua;
 
 /// The soft-interact object's guid, 0 for none.
 pub static SOFT_INTERACT: AtomicU64 = AtomicU64::new(0);
+/// The soft enemy's and soft friend's guids (action targeting), 0 for none.
+pub static SOFT_ENEMY: AtomicU64 = AtomicU64::new(0);
+pub static SOFT_FRIEND: AtomicU64 = AtomicU64::new(0);
 /// A pending interact: 0 none, 1 the soft-interact object (or the target), 2 the mouseover.
 pub static INTERACT_REQUEST: AtomicU8 = AtomicU8::new(0);
 
@@ -18,6 +21,14 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "__classicapi_soft_interact",
         lua.create_function(|_, ()| {
             let guid = SOFT_INTERACT.load(Relaxed);
+            Ok((guid != 0).then(|| format!("0x{guid:016X}")))
+        })?,
+    )?;
+    // __classicapi_soft_unit("enemy" | "friend") -> "0x…" or nil
+    g.set(
+        "__classicapi_soft_unit",
+        lua.create_function(|_, side: String| {
+            let guid = if side == "enemy" { SOFT_ENEMY.load(Relaxed) } else { SOFT_FRIEND.load(Relaxed) };
             Ok((guid != 0).then(|| format!("0x{guid:016X}")))
         })?,
     )?;

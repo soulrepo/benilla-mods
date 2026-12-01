@@ -31,6 +31,10 @@ if UnitGUID_stock then
             local u = string.lower(unit)
             if u == "softinteract" then return __classicapi_soft_interact() end
             if u == "anyinteract" then return __classicapi_soft_interact() or UnitGUID_stock("target") end
+            if u == "softenemy" then return __classicapi_soft_unit("enemy") end
+            if u == "softfriend" then return __classicapi_soft_unit("friend") end
+            if u == "anyenemy" then return __classicapi_soft_unit("enemy") or UnitGUID_stock("target") end
+            if u == "anyfriend" then return __classicapi_soft_unit("friend") or UnitGUID_stock("target") end
         end
         return UnitGUID_stock(unit)
     end

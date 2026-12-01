@@ -118,7 +118,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_CHANNEL_STOP",
         "UNIT_SPELLCAST_CHANNEL_UPDATE", "UNIT_SPELLCAST_INTERRUPTIBLE",
         "UNIT_SPELLCAST_NOT_INTERRUPTIBLE", "UNIT_SPELLCAST_SENT",
-        "PLAYER_SOFT_INTERACT_CHANGED",
+        "PLAYER_SOFT_INTERACT_CHANGED", "PLAYER_SOFT_ENEMY_CHANGED", "PLAYER_SOFT_FRIEND_CHANGED",
     ]);
     let g = lua.globals();
     // __classicapi_fire(event, ...): raise an event to the frames registered for it, from the Lua

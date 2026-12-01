@@ -1,0 +1,116 @@
+From 7e4c16a5be78be012ce5c065b0205d28ff047a4a Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 20:50:19 +0100
+Subject: [PATCH] octo/classicapi: action targeting, a bar spell of a side with
+ no unit of that side targeted goes to its soft unit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/spell/cast_target.rs | 65 +++++++++++++++++++++
+ crates/benilla-app/src/ui_action/drain.rs   | 13 +++--
+ 2 files changed, 73 insertions(+), 5 deletions(-)
+
+diff --git a/crates/benilla-app/src/spell/cast_target.rs b/crates/benilla-app/src/spell/cast_target.rs
+index 7e6f31dca..2a83ec4a1 100644
+--- a/crates/benilla-app/src/spell/cast_target.rs
++++ b/crates/benilla-app/src/spell/cast_target.rs
+@@ -402,7 +402,72 @@ pub(crate) struct CastTargeting<'w, 's> {
+     items: Option<Res<'w, crate::items::Items>>,
+ }
+ 
++/// octo/classicapi: ClassicAPI's action targeting (`SoftCast.cpp`), published each frame by the
++/// classicapi mod: the soft enemy and soft friend, and whether the selection is already a unit of
++/// each side. A spell pressed with no unit given goes to the soft unit of its side when the
++/// selection is not one ([`CastTargeting::octo_action_context`]).
++#[derive(Clone, Copy, Debug, Default)]
++pub(crate) struct OctoSoft {
++    pub(crate) enemy: Option<(Entity, u64)>,
++    pub(crate) friend: Option<(Entity, u64)>,
++    pub(crate) selection_enemy: bool,
++    pub(crate) selection_friend: bool,
++    /// `TargetAutoEnemy` / `TargetAutoFriend`: the soft unit a spell went to becomes the target.
++    pub(crate) auto_enemy: bool,
++    pub(crate) auto_friend: bool,
++}
++
++pub(crate) static OCTO_SOFT: std::sync::RwLock<OctoSoft> = std::sync::RwLock::new(OctoSoft {
++    enemy: None,
++    friend: None,
++    selection_enemy: false,
++    selection_friend: false,
++    auto_enemy: false,
++    auto_friend: false,
++});
++
++/// The guid a soft cast asked to become the target, taken by the classicapi mod.
++pub(crate) static OCTO_SOFT_SELECT: std::sync::atomic::AtomicU64 =
++    std::sync::atomic::AtomicU64::new(0);
++
++/// `TARGET_UNIT_ENEMY` (6), and the single-friend targets `TARGET_SINGLE_FRIEND` (21) and
++/// `TARGET_SINGLE_FRIEND_2` (57).
++fn octo_spell_side(d: &benilla_formats::SpellDisplay) -> (bool, bool) {
++    let any = |set: &[u32]| {
++        (0..3).any(|i| {
++            set.contains(&d.effect_implicit_target_a[i]) || set.contains(&d.effect_implicit_target_b[i])
++        })
++    };
++    (any(&[6]), any(&[21, 57]))
++}
++
+ impl CastTargeting<'_, '_> {
++    /// octo/classicapi: [`Self::context`], or the soft unit's for a spell of its side when the
++    /// selection is not a unit of that side.
++    pub(crate) fn octo_action_context(
++        &self,
++        spell: Option<&benilla_formats::SpellDisplay>,
++    ) -> CastContext<'_> {
++        let soft = OCTO_SOFT.read().map(|s| *s).unwrap_or_default();
++        if let Some(d) = spell {
++            let (harmful, helpful) = octo_spell_side(d);
++            let pick = if harmful && !soft.selection_enemy {
++                soft.enemy.map(|e| (e, soft.auto_enemy))
++            } else if helpful && !soft.selection_friend {
++                soft.friend.map(|f| (f, soft.auto_friend))
++            } else {
++                None
++            };
++            if let Some(((entity, guid), select)) = pick {
++                if select {
++                    OCTO_SOFT_SELECT.store(guid, std::sync::atomic::Ordering::Relaxed);
++                }
++                return self.context_at(entity, guid);
++            }
++        }
++        self.context()
++    }
++
+     /// This frame's [`CastContext`].
+     pub(crate) fn context(&self) -> CastContext<'_> {
+         self.context_on(self.selection.target, self.selection.guid)
+diff --git a/crates/benilla-app/src/ui_action/drain.rs b/crates/benilla-app/src/ui_action/drain.rs
+index 31a7f16f2..70e387901 100644
+--- a/crates/benilla-app/src/ui_action/drain.rs
++++ b/crates/benilla-app/src/ui_action/drain.rs
+@@ -469,11 +469,14 @@ fn press_slot(
+                 selection.guid,
+                 if press.on_self { ", on self" } else { "" }
+             );
+-            ladder.send_spell(
+-                b.action,
+-                &targeting.context().self_bound(press.on_self),
+-                press.on_self,
+-            );
++            // octo/classicapi: action targeting, the soft unit of the spell's side.
++            let ctx = if press.on_self {
++                targeting.context().self_bound(true)
++            } else {
++                let def = ladder.spells.as_ref().and_then(|s| s.catalog.get(b.action));
++                targeting.octo_action_context(def)
++            };
++            ladder.send_spell(b.action, &ctx, press.on_self);
+         }
+         // An item action names an entry, so the click finds a copy. A miss only logs, with no
+         // red error line: nothing was attempted.
+-- 
+2.56.1
+

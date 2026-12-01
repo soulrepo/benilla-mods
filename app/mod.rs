@@ -28,7 +28,7 @@ pub(crate) fn build(app: &mut App) {
     casts::build(app);
     loot::build(app);
     options::build(app);
-    app.init_resource::<soft::SoftInteract>();
+    app.init_resource::<soft::SoftTargets>();
     soft::build(app);
 }
 
