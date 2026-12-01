@@ -419,13 +419,7 @@ do
     P.SetEnabled = P.SetEnabled or function(v) on = v and true or false end
 end
 
--- C_DamageMeter: ClassicAPI's damage meter is not built here.
-do
-    local D = ns("C_DamageMeter")
-    D.IsDamageMeterAvailable = D.IsDamageMeterAvailable or function()
-        return false, "Not available in benilla yet."
-    end
-end
+-- C_DamageMeter is damagemeter.lua.
 
 -- Slider: later clients' enable state and step-on-drag.
 do

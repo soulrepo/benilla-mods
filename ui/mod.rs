@@ -83,6 +83,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("apis.lua", include_str!("lua/apis.lua")),
     ("sort.lua", include_str!("lua/sort.lua")),
     ("soft.lua", include_str!("lua/soft.lua")),
+    ("damagemeter.lua", include_str!("lua/damagemeter.lua")),
     ("capi_natives.lua", include_str!("lua/capi_natives.lua")),
 ];
 
@@ -119,6 +120,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "UNIT_SPELLCAST_CHANNEL_UPDATE", "UNIT_SPELLCAST_INTERRUPTIBLE",
         "UNIT_SPELLCAST_NOT_INTERRUPTIBLE", "UNIT_SPELLCAST_SENT",
         "PLAYER_SOFT_INTERACT_CHANGED", "PLAYER_SOFT_ENEMY_CHANGED", "PLAYER_SOFT_FRIEND_CHANGED",
+        "DAMAGE_METER_COMBAT_SESSION_UPDATED", "DAMAGE_METER_CURRENT_SESSION_UPDATED", "DAMAGE_METER_RESET",
     ]);
     let g = lua.globals();
     // __classicapi_fire(event, ...): raise an event to the frames registered for it, from the Lua
