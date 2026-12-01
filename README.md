@@ -47,3 +47,6 @@ data). Local edits to the copy, to redo when updating it:
   path makes no texture of 1024 or more.
 - `ClassicAPI_DamageMeter` (the DLL's load-on-demand meter window), with `Dependencies: !!!ClassicAPI`
   added to its TOC. Its data, `C_DamageMeter`, is counted in Lua (`ui/lua/damagemeter.lua`).
+- `FrameXML/ModelScene/OctoModelScene.{lua,xml}` (new): ModelScene and Actor as intrinsic Frames
+  with their engine calls as no-ops, so `DressUpFrame.xml/.lua` load again (pfUI's dress-up skin
+  needs `DressUpFrameModelScene`); the mount preview shows an empty scene.

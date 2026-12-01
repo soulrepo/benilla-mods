@@ -1,0 +1,9 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+	<!-- benilla-octo: ModelScene and Actor as intrinsic Frames (OctoModelScene.lua). -->
+	<Frame name="ModelScene" intrinsic="true">
+		<Scripts>
+			<OnLoad>OctoModelScene_OnLoad(self)</OnLoad>
+		</Scripts>
+	</Frame>
+	<Frame name="Actor" intrinsic="true"/>
+</Ui>
