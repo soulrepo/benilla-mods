@@ -10,6 +10,7 @@ mod casts;
 mod combatlog;
 mod loot;
 mod options;
+mod soft;
 
 pub(crate) fn build(app: &mut App) {
     app.add_systems(Update, (seat_spell_table, seat_creature_tables, publish_spell_bonus, publish_facing));
@@ -22,6 +23,8 @@ pub(crate) fn build(app: &mut App) {
     casts::build(app);
     loot::build(app);
     options::build(app);
+    app.init_resource::<soft::SoftInteract>();
+    soft::build(app);
 }
 
 /// Hand `GetSpellInfo` the client's Spell.dbc, once, when the spell catalogs have loaded.

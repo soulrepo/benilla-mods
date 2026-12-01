@@ -1,0 +1,9 @@
+<Bindings>
+	<!-- benilla-octo: the Interact Key's bindings (ClassicAPI's DLL adds them natively). -->
+	<Binding name="INTERACTTARGET" header="CLASSICAPI">
+		ClassicAPI_InteractTarget();
+	</Binding>
+	<Binding name="INTERACTMOUSEOVER">
+		ClassicAPI_InteractMouseover();
+	</Binding>
+</Bindings>

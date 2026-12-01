@@ -7,6 +7,7 @@ pub mod creature;
 pub mod encoding;
 pub mod loot;
 pub mod message_frame;
+pub mod soft;
 pub mod spell;
 
 use mlua::{Lua, MultiValue, Value};
@@ -81,6 +82,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("late.lua", include_str!("lua/late.lua")),
     ("apis.lua", include_str!("lua/apis.lua")),
     ("sort.lua", include_str!("lua/sort.lua")),
+    ("soft.lua", include_str!("lua/soft.lua")),
     ("capi_natives.lua", include_str!("lua/capi_natives.lua")),
 ];
 
@@ -116,6 +118,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_CHANNEL_STOP",
         "UNIT_SPELLCAST_CHANNEL_UPDATE", "UNIT_SPELLCAST_INTERRUPTIBLE",
         "UNIT_SPELLCAST_NOT_INTERRUPTIBLE", "UNIT_SPELLCAST_SENT",
+        "PLAYER_SOFT_INTERACT_CHANGED",
     ]);
     let g = lua.globals();
     // __classicapi_fire(event, ...): raise an event to the frames registered for it, from the Lua
@@ -145,6 +148,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     message_frame::install(lua)?;
     loot::install(lua)?;
     encoding::install(lua)?;
+    soft::install(lua)?;
     // __classicapi_item_class(itemID) -> classID, subClassID, inventoryType, itemLevel, maxCount,
     // quality, off the item template cache; asks
     // for an uncached one, as GetItemInfo does.
