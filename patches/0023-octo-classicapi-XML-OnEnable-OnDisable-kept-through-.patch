@@ -1,0 +1,34 @@
+From 58ab555f9cac8b95dc1ed0b6faac51cb5f9ab5aa Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 20:32:39 +0100
+Subject: [PATCH] octo/classicapi: XML OnEnable/OnDisable kept through
+ SetScript
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/loader/scripts.rs | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/crates/benilla-ui/src/loader/scripts.rs b/crates/benilla-ui/src/loader/scripts.rs
+index 32416547d..7ab34d570 100644
+--- a/crates/benilla-ui/src/loader/scripts.rs
++++ b/crates/benilla-ui/src/loader/scripts.rs
+@@ -26,6 +26,15 @@ impl Loader<'_> {
+                 .call_method::<mlua::Value>("HasScript", name.clone())
+                 .is_ok_and(|v| !v.is_nil());
+             if !known {
++                // benilla-octo (ClassicAPI): a later client's OnEnable / OnDisable is kept through
++                // `SetScript`, which ClassicAPI's compat runs from Enable / Disable.
++                let later = ["OnEnable", "OnDisable"].iter().any(|n| name.eq_ignore_ascii_case(n));
++                if later {
++                    if let Some(func) = self.compile_handler(handler, &name, &owner, dbg) {
++                        let _ = wrapper.call_method::<()>("SetScript", (name.clone(), func));
++                    }
++                    continue;
++                }
+                 self.status_warning(format!("Frame {owner}: Unknown script element {name}"));
+                 continue;
+             }
+-- 
+2.56.1
+

@@ -1,4 +1,4 @@
-From 31596c57983f7f714c35d3e9071214d82edae84f Mon Sep 17 00:00:00 2001
+From f9a99077d86268b5bc6ec16b6188f59c8f5029cb Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:08:05 +0100
 Subject: [PATCH] octo/classicapi: Lua 5.1's % operator, as __benilla_mod(a, b)
