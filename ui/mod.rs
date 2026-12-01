@@ -178,6 +178,29 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             }
         })?,
     )?;
+    // __classicapi_propagate_motion(frame, on): the core's motion propagation set.
+    g.set(
+        "__classicapi_propagate_motion",
+        lua.create_function(|lua, (frame, on): (mlua::Table, bool)| {
+            let Ok(h) = crate::script::object::frame_handle_of(lua, &frame) else { return Ok(()) };
+            let mut model = lua.app_data_mut::<Model>().expect("model app_data");
+            if on {
+                model.octo_propagate_motion.insert(h);
+            } else {
+                model.octo_propagate_motion.remove(&h);
+            }
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_motion_focus(frame): the frame holds the hover, on top or by propagation.
+    g.set(
+        "__classicapi_motion_focus",
+        lua.create_function(|lua, frame: mlua::Table| {
+            let Ok(h) = crate::script::object::frame_handle_of(lua, &frame) else { return Ok(false) };
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            Ok(model.mouseover == Some(h) || model.octo_motion_foci.contains(&h))
+        })?,
+    )?;
     // __classicapi_register_cvar(name, default): RegisterCVar outside 1.12's 30-CVar Lua limit
     // (the DLL registers its CVars natively).
     g.set(

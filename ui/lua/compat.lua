@@ -456,3 +456,31 @@ do
     end
     if ok and tt and tt.Hide then tt:Hide() end
 end
+
+-- ScrollingMessageFrame: the later clients' scroll-by-lines calls, over 1.12's ScrollUp /
+-- ScrollDown. A positive amount scrolls up, toward older lines, as the mouse wheel does.
+do
+    local probe = CreateFrame("ScrollingMessageFrame")
+    probe:Hide()
+    local m = getmetatable(probe).__index
+    if m.ScrollUp and not m.ScrollByAmount then
+        m.ScrollByAmount = function(self, amount)
+            amount = math.floor((tonumber(amount) or 0) + 0.5)
+            if amount > 0 then
+                for _ = 1, amount do if self:AtTop() then break end; self:ScrollUp() end
+            elseif amount < 0 then
+                for _ = 1, -amount do if self:AtBottom() then break end; self:ScrollDown() end
+            end
+        end
+        m.GetMaxScrollRange = m.GetMaxScrollRange or function(self)
+            local n = self.GetNumMessages and self:GetNumMessages() or 0
+            local shown = self.GetNumLinesDisplayed and self:GetNumLinesDisplayed() or 0
+            return math.max(0, n - shown)
+        end
+        m.GetScrollOffset = m.GetScrollOffset or function(self) return self:GetCurrentScroll() end
+        m.SetScrollOffset = m.SetScrollOffset or function(self, offset)
+            self:ScrollToBottom()
+            self:ScrollByAmount(tonumber(offset) or 0)
+        end
+    end
+end

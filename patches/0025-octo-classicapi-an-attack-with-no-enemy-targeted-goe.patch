@@ -1,4 +1,4 @@
-From e2dbbc62c568d5e596de788206923531b01a37a1 Mon Sep 17 00:00:00 2001
+From 822dd8b2a7bdbb54b847400982d95cd177a6a798 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 21:00:21 +0100
 Subject: [PATCH] octo/classicapi: an attack with no enemy targeted goes to the

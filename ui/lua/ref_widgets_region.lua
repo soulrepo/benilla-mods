@@ -134,9 +134,9 @@ return function(W)
     function m.CanChangeAttribute(self) return 1 end
     function m.AllowAttributeChanges(self) end
 
-    -- Motion is not passed to the frames behind, so the one hover frame is the whole focus.
+    -- The hovered frame, or one the motion reached through SetPropagateMouseMotion.
     function m.IsMouseMotionFocus(self)
-        return GetMouseFocus() == self
+        return __classicapi_motion_focus(self)
     end
 
     -- SetDesaturation on each texture of the frame (unless excludeRoot) and of every frame

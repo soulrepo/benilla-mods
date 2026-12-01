@@ -1,0 +1,110 @@
+From 3dda073e529615adf1c8144c77a1f367b95f21a6 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 21:36:12 +0100
+Subject: [PATCH] octo/classicapi: mouse motion propagates
+ (SetPropagateMouseMotion): the frames below the hover hold it too
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/model.rs   |  6 +++
+ crates/benilla-ui/src/script/pointer.rs | 57 +++++++++++++++++++++++++
+ 2 files changed, 63 insertions(+)
+
+diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
+index 0a9620718..45733ddd6 100644
+--- a/crates/benilla-ui/src/script/model.rs
++++ b/crates/benilla-ui/src/script/model.rs
+@@ -332,6 +332,10 @@ pub(crate) struct Model {
+ 
+     /// The mouse-enabled frame under the cursor, for the next move's `OnLeave`/`OnEnter`.
+     pub(crate) mouseover: Option<FrameHandle>,
++    /// octo/classicapi: frames that pass mouse motion on (`SetPropagateMouseMotion`), and the
++    /// frames under [`Self::mouseover`] that the motion reached, which also hold the hover.
++    pub(crate) octo_propagate_motion: std::collections::HashSet<FrameHandle>,
++    pub(crate) octo_motion_foci: Vec<FrameHandle>,
+     /// The hovered frame hid, or a mouse-enabled frame showed, so the tick re-runs the hover walk
+     /// at the saved position and a newly exposed frame gets `OnEnter` without a mouse move: the
+     /// reference's `[root+0x1100]` flag (set at `0x764cbb`/`0x764b8d`, pumped at `0x7657a1` into
+@@ -1406,6 +1410,8 @@ impl Model {
+             alt_down: false,
+             key_consumers: HashMap::new(),
+             mouseover: None,
++            octo_propagate_motion: Default::default(),
++            octo_motion_foci: Vec::new(),
+             hover_repick: false,
+             world_mouseover: None,
+             minimap_blip: None,
+diff --git a/crates/benilla-ui/src/script/pointer.rs b/crates/benilla-ui/src/script/pointer.rs
+index a312c41ca..4bea45f0d 100644
+--- a/crates/benilla-ui/src/script/pointer.rs
++++ b/crates/benilla-ui/src/script/pointer.rs
+@@ -303,9 +303,66 @@ impl UiScript {
+         if let (Some(nid), Some(h)) = (enter_id, new_handle) {
+             super::mouseover::enter(&self.lua, h, nid);
+         }
++        self.octo_motion_walk(x, y, new_handle);
+         new_id
+     }
+ 
++    /// octo/classicapi: the later clients' motion propagation. While the hovered frame passes
++    /// motion on (`SetPropagateMouseMotion`), the next frame under the cursor holds the hover too,
++    /// and so on down; each frame joining that chain gets `OnEnter`, each leaving it `OnLeave`.
++    fn octo_motion_walk(&self, x: f32, y: f32, top: Option<FrameHandle>) {
++        let chain = {
++            let model = self.model_ref();
++            let mut chain: Vec<FrameHandle> = Vec::new();
++            let mut at = top;
++            if !model.octo_propagate_motion.is_empty() {
++                let sorted = order::pick_order(&model.arena);
++                while let Some(h) = at {
++                    if !model.octo_propagate_motion.contains(&h) || chain.len() > 16 {
++                        break;
++                    }
++                    let next = order::hit_test(&sorted, |fh| {
++                        fh != h
++                            && Some(fh) != top
++                            && !chain.contains(&fh)
++                            && model.arena.is_mouse_enabled(fh)
++                            && frame_contains(&model, fh, x, y)
++                    });
++                    if let Some(n) = next {
++                        chain.push(n);
++                    }
++                    at = next;
++                }
++            }
++            chain
++        };
++        let (left, entered) = {
++            let mut model = self.model_mut();
++            if model.octo_motion_foci == chain {
++                return;
++            }
++            let old = std::mem::replace(&mut model.octo_motion_foci, chain.clone());
++            let id = |m: &Model, h: FrameHandle| m.frame_to_id.get(&h).copied();
++            let left: Vec<(FrameHandle, Option<u32>)> = old
++                .iter()
++                .filter(|h| !chain.contains(h) && model.arena.frame(**h).is_some())
++                .map(|h| (*h, id(&model, *h)))
++                .collect();
++            let entered: Vec<(FrameHandle, u32)> = chain
++                .iter()
++                .filter(|h| !old.contains(h))
++                .filter_map(|h| id(&model, *h).map(|i| (*h, i)))
++                .collect();
++            (left, entered)
++        };
++        for (h, script) in left {
++            super::mouseover::leave(&self.lua, h, script);
++        }
++        for (h, id) in entered {
++            super::mouseover::enter(&self.lua, h, id);
++        }
++    }
++
+     /// `SetMouseFocus` (`0x764dc0`) with the `WorldFrame`, which the freelook entry calls after
+     /// the world frame's own half (`0x50fe30` → `0x493070` → `0x493085`). The hover moves to the
+     /// world frame (`0x764dd6`): the old one's leave (`vtbl+0x50`, `0x764ddf`), then the world
+-- 
+2.56.1
+

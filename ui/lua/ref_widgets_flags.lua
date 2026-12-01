@@ -44,6 +44,13 @@ return function(W)
     local m = W.Frame
     pair(m, "CanPropagateMouseClicks", "SetPropagateMouseClicks", false)
     pair(m, "CanPropagateMouseMotion", "SetPropagateMouseMotion", false)
+    do
+        local set = m.SetPropagateMouseMotion
+        m.SetPropagateMouseMotion = function(self, value)
+            set(self, value)
+            __classicapi_propagate_motion(self, self:CanPropagateMouseMotion() and true or false)
+        end
+    end
     pair(m, "IsUsingParentLevel", "SetUsingParentLevel", false)
 
     local unsaved = kept()
