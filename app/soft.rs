@@ -183,7 +183,26 @@ fn pick(
         .map(|(_, c)| c.forward().as_vec3())
         .unwrap_or(me_tf.forward().as_vec3());
     let flat_fwd = Vec2::new(fwd.x, fwd.z).normalize_or_zero();
-    let look = LOOK.max(interact_range).max(enemy.range).max(friend.range);
+    // Only the sides that are on reach out.
+    let mut look: f32 = 0.0;
+    if interact_on {
+        look = look.max(LOOK).max(interact_range);
+    }
+    if enemy_on {
+        look = look.max(enemy.range);
+    }
+    if friend_on {
+        look = look.max(friend.range);
+    }
+    let widest = [
+        (interact_on, interact_arc),
+        (enemy_on, enemy.arc),
+        (friend_on, friend.arc),
+    ]
+    .into_iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, a)| a)
+    .fold(0.0f32, f32::max);
     let (mut b_interact, mut b_enemy, mut b_friend) =
         (Best::default(), Best::default(), Best::default());
     // Each candidate's cursor image and the point its icon sits on.
@@ -206,6 +225,10 @@ fn pick(
         } else {
             flat.normalize().dot(flat_fwd).clamp(-1.0, 1.0).acos()
         };
+        // Outside every side's arc: no classifier run.
+        if angle > widest {
+            continue;
+        }
         let score = angle.to_degrees() * 0.25 + d;
         let cursor = classify_one(&inputs, entity, guid.0, net.kind);
         let unit = matches!(net.kind, EntityKind::Unit | EntityKind::Player);
