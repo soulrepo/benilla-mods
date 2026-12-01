@@ -4,6 +4,7 @@
 //! - Combat: `autoStand`, `autoDismount`, `autoUnshift` (the validator's auto bits,
 //!   `crate::spell::validator::OCTO_AUTO_PREPARE`) and `stopAutoAttackOnTargetChange`.
 //! - Interface: the nameplate kinds and alphas (`crate::vplates::OCTO_PLATE_FILTER`).
+//! - Graphics: `useMaxFPS`/`maxFPS` and `useMaxFPSBk`/`maxFPSBk`, the frame caps.
 
 use bevy::prelude::*;
 
@@ -12,7 +13,35 @@ use crate::spell::validator::{
 };
 
 pub(crate) fn build(app: &mut App) {
-    app.add_systems(Update, (mirror_cvars, stop_attack_on_target_change));
+    app.add_systems(Update, (mirror_cvars, stop_attack_on_target_change))
+        .add_systems(Last, fps_cap);
+}
+
+/// The frame caps: the frame sleeps out what is left of `1 / cap`, the background cap while the
+/// window has no focus.
+fn fps_cap(
+    cvars: Option<Res<crate::cvars::Cvars>>,
+    windows: Query<&Window>,
+    mut last: Local<Option<std::time::Instant>>,
+) {
+    let Some(cvars) = cvars else { return };
+    let focused = windows.iter().any(|w| w.focused);
+    let (use_cvar, cap_cvar) = if focused { ("useMaxFPS", "maxFPS") } else { ("useMaxFPSBk", "maxFPSBk") };
+    let cap = if on(&cvars, use_cvar) {
+        cvars.get(cap_cvar).map(crate::cvars::record_float).unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    if cap >= 1.0 {
+        if let Some(prev) = *last {
+            let frame = std::time::Duration::from_secs_f64(1.0 / f64::from(cap));
+            let spent = prev.elapsed();
+            if spent < frame {
+                std::thread::sleep(frame - spent);
+            }
+        }
+    }
+    *last = Some(std::time::Instant::now());
 }
 
 fn on(cvars: &crate::cvars::Cvars, name: &str) -> bool {
