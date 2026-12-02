@@ -9,12 +9,30 @@ use benilla_ui::script::octo_mods::nampower::spell::{set_spells, SpellRec};
 pub(crate) fn build(app: &mut App) {
     use crate::net::handlers::NetHandlerApp as _;
     use benilla_protocol::SessionEventKind as K;
-    app.add_systems(Update, (seat_spell_table, aura_events));
+    app.add_systems(Update, (seat_spell_table, aura_events, player_state));
     app.net_handler(K::SpellStart, spell_events)
         .net_handler(K::SpellGo, spell_events)
         .net_handler(K::SpellFailedOther, spell_events)
         .net_handler(K::SpellDelayed, spell_events)
         .net_handler(K::SpellGo, aura_cast_events);
+}
+
+/// The scripts' player state and their aura cancels (`ui/scripts.rs`).
+fn player_state(
+    player: Option<Res<crate::player::Player>>,
+    commands: Option<Res<crate::net::NetCommands>>,
+) {
+    use benilla_ui::script::octo_mods::nampower::scripts::{CANCELS, MOVE_FLAGS};
+    MOVE_FLAGS.store(
+        player.as_deref().map_or(0, |p| p.move_flags()),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let ids = CANCELS.lock().map(|mut c| std::mem::take(&mut *c)).unwrap_or_default();
+    if let Some(commands) = commands {
+        for spell_id in ids {
+            let _ = commands.0.send(crate::net::ClientCommand::CancelAura { spell_id });
+        }
+    }
 }
 
 fn guid_str(g: u64) -> benilla_ui::script::ScriptValue {
@@ -150,11 +168,69 @@ fn aura_events(
     });
 }
 
-fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Local<bool>) {
+/// A WDBC file's rows: `(fields, strings)` per record, u32 fields.
+fn wdbc(bytes: &[u8]) -> Option<(Vec<Vec<u32>>, &[u8])> {
+    let u = |o: usize| bytes.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if bytes.get(0..4)? != b"WDBC" {
+        return None;
+    }
+    let (n, fields, size, strings) = (u(4)? as usize, u(8)? as usize, u(12)? as usize, u(16)? as usize);
+    let base = 20;
+    let mut rows = Vec::with_capacity(n);
+    for r in 0..n {
+        let at = base + r * size;
+        rows.push((0..fields).map(|f| u(at + f * 4).unwrap_or(0)).collect());
+    }
+    let strs = bytes.get(base + n * size..base + n * size + strings)?;
+    Some((rows, strs))
+}
+
+fn cstr(strs: &[u8], at: u32) -> String {
+    let at = at as usize;
+    let end = strs[at.min(strs.len())..].iter().position(|b| *b == 0).map_or(strs.len(), |e| at + e);
+    String::from_utf8_lossy(&strs[at.min(strs.len())..end]).into_owned()
+}
+
+/// `Spell.dbc`'s `SpellIconID` (column 117) per spell, and `SpellIcon.dbc`'s paths.
+fn icon_tables(
+    assets: Option<&benilla_assets::WorldAssets>,
+) -> (HashMap<u32, u32>, HashMap<u32, String>) {
+    use benilla_assets::LockRecover as _;
+    let (mut ids, mut paths) = (HashMap::new(), HashMap::new());
+    let Some(assets) = assets else { return (ids, paths) };
+    let mut chain = assets.chain.lock_recover();
+    if let Ok(bytes) = chain.read_file("DBFilesClient\\Spell.dbc") {
+        if let Some((rows, _)) = wdbc(&bytes) {
+            for r in rows {
+                if let (Some(id), Some(icon)) = (r.first(), r.get(117)) {
+                    ids.insert(*id, *icon);
+                }
+            }
+        }
+    }
+    if let Ok(bytes) = chain.read_file("DBFilesClient\\SpellIcon.dbc") {
+        if let Some((rows, strs)) = wdbc(&bytes) {
+            for r in rows {
+                if let (Some(id), Some(at)) = (r.first(), r.get(1)) {
+                    paths.insert(*id, cstr(strs, *at));
+                }
+            }
+        }
+    }
+    (ids, paths)
+}
+
+fn seat_spell_table(
+    spells: Option<Res<crate::ui_action::Spells>>,
+    assets: Option<Res<benilla_assets::WorldAssets>>,
+    mut done: Local<bool>,
+) {
     if *done {
         return;
     }
     let Some(spells) = spells else { return };
+    let (icon_ids, icon_paths) = icon_tables(assets.as_deref());
+    benilla_ui::script::octo_mods::nampower::spell::set_icon_paths(icon_paths);
     let rows: HashMap<u32, SpellRec> = spells
         .catalog
         .iter()
@@ -176,6 +252,12 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
                 spell_family_flags: d.spell_family_flags,
                 recovery_ms: d.recovery_ms,
                 category_recovery_ms: d.category_recovery_ms,
+                duration_ms: spells.durations.get(d.duration_index).map_or(0, |r| r.base_ms),
+                icon: d.icon.clone(),
+                icon_id: icon_ids.get(&id).copied().unwrap_or(0),
+                effect_apply_aura: d.effect_apply_aura,
+                effect_implicit_target_a: d.effect_implicit_target_a,
+                range: spells.ranges.get(d.range_index).map_or((0.0, 0.0), |r| (r.min, r.max)),
             };
             (id, rec)
         })

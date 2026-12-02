@@ -24,6 +24,15 @@ pub struct SpellRec {
     pub spell_family_flags: u64,
     pub recovery_ms: u32,
     pub category_recovery_ms: u32,
+    /// `SpellDuration.dbc`'s base, ms; 0 for none.
+    pub duration_ms: i32,
+    /// The icon's path (`Interface\Icons\…`) and its `SpellIcon.dbc` id.
+    pub icon: Option<String>,
+    pub icon_id: u32,
+    pub effect_apply_aura: [u32; 3],
+    pub effect_implicit_target_a: [u32; 3],
+    /// `SpellRange.dbc`'s min and max, yards.
+    pub range: (f32, f32),
 }
 
 struct Table {
@@ -72,6 +81,7 @@ fn field(lua: &Lua, r: &SpellRec, name: &str) -> mlua::Result<Option<Value>> {
         "spellFamilyName" => int(r.spell_family),
         "spellFamilyFlags" => Some(Value::Number(r.spell_family_flags as f64)),
         "recoveryTime" => int(r.recovery_ms),
+        "spellIconID" => int(r.icon_id),
         "categoryRecoveryTime" => int(r.category_recovery_ms),
         _ => None,
     })
@@ -83,6 +93,23 @@ const FIELDS: &[&str] = &[
     "rangeIndex", "castingTimeIndex", "durationIndex", "stackAmount", "spellFamilyName",
     "spellFamilyFlags", "recoveryTime", "categoryRecoveryTime",
 ];
+
+/// A spell row, for the scripts' Rust helpers.
+pub(super) fn rec(id: u32) -> Option<&'static SpellRec> {
+    SPELLS.get()?.rows.get(&id)
+}
+
+static ICON_PATHS: OnceLock<HashMap<u32, String>> = OnceLock::new();
+
+/// Seat `SpellIcon.dbc`'s paths (the mod's app half).
+pub fn set_icon_paths(paths: HashMap<u32, String>) {
+    let _ = ICON_PATHS.set(paths);
+}
+
+/// The path of a `SpellIcon.dbc` id.
+pub(super) fn icon_path(icon_id: u32) -> Option<&'static str> {
+    ICON_PATHS.get()?.get(&icon_id).map(String::as_str)
+}
 
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();

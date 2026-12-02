@@ -5,13 +5,17 @@
 //! debuff tracking at 3.0, DoiteAuras at 4.1.3, SuperCleveRoidMacros per function), and claiming
 //! a version turns those on before the events and spell queue they need exist here.
 
+pub mod scripts;
 pub mod spell;
 
 use mlua::{Lua, Value};
 
 use crate::script::Model;
 
-const CHUNKS: &[(&str, &str)] = &[("book.lua", include_str!("lua/book.lua"))];
+const CHUNKS: &[(&str, &str)] = &[
+    ("book.lua", include_str!("lua/book.lua")),
+    ("scripts.lua", include_str!("lua/scripts.lua")),
+];
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     crate::script::glue::octo_add_events(&[
@@ -22,6 +26,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "AURA_CAST_ON_SELF", "AURA_CAST_ON_OTHER",
     ]);
     spell::install(lua)?;
+    scripts::install(lua)?;
 
     // GetUnitField(unit, field[, copy]): "aura" is the unit's 48 aura slots, 1-based (debuffs
     // 33-48), as spell ids; "auraApplications" the same slots' stacks minus one, the wire's
