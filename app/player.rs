@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use bevy::prelude::*;
 use benilla_ui::script::octo_mods::classicapi::player::{
-    CLIPBOARD, EQUIPPED, FORM, KEYS, MOUSE, MOUNTED, MOVE_FLAGS, OUTDOORS, SPEEDS, STEALTHED,
+    CLIPBOARD, CRIT, EQUIPPED, FORM, KEYS, MOUSE, MOUNTED, MOVE_FLAGS, OUTDOORS, SPEEDS, STEALTHED,
 };
 
 pub(crate) fn build(app: &mut App) {
@@ -35,6 +35,10 @@ fn publish(
     OUTDOORS.store(outdoors.as_deref().is_none_or(|o| o.0), Relaxed);
     let Ok((me_tf, me_store)) = me.single() else { return };
     FORM.store(me_store.0.unit_shapeshift_form(), Relaxed);
+    if let Ok(mut c) = CRIT.lock() {
+        let ranged = me_store.0.raw_fields().find(|(i, _)| *i == 1110).map_or(0.0, |(_, v)| f32::from_bits(v));
+        *c = (me_store.0.player_crit_percentage().unwrap_or(0.0), ranged);
+    }
     if let Ok(mut e) = EQUIPPED.lock() {
         for (i, g) in e.iter_mut().enumerate() {
             *g = me_store.0.player_inv_slot(i as u8).unwrap_or(0);

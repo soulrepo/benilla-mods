@@ -22,6 +22,8 @@ pub static SPEEDS: Mutex<Option<HashMap<u64, [f32; 3]>>> = Mutex::new(None);
 pub static CLIPBOARD: Mutex<Option<String>> = Mutex::new(None);
 /// The player's equipped item guids: index 0 is inventory slot 1 (head).
 pub static EQUIPPED: Mutex<[u64; 19]> = Mutex::new([0; 19]);
+/// `PLAYER_CRIT_PERCENTAGE` and the ranged one after it.
+pub static CRIT: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();
@@ -39,6 +41,10 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
     g.set("__classicapi_keys", lua.create_function(|_, ()| Ok(KEYS.load(Relaxed)))?)?;
+    g.set(
+        "__classicapi_crit",
+        lua.create_function(|_, ()| Ok(CRIT.lock().map(|c| *c).unwrap_or((0.0, 0.0))))?,
+    )?;
     g.set("__classicapi_mouse", lua.create_function(|_, ()| Ok(MOUSE.load(Relaxed)))?)?;
     // __classicapi_unit_speed(token) -> current, run, swim (nothing for an unknown unit)
     g.set(
