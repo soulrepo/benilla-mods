@@ -9,7 +9,7 @@ use benilla_ui::script::octo_mods::nampower::spell::{set_spells, SpellRec};
 pub(crate) fn build(app: &mut App) {
     use crate::net::handlers::NetHandlerApp as _;
     use benilla_protocol::SessionEventKind as K;
-    app.add_systems(Update, (seat_spell_table, aura_events, player_state, publish_items, publish_mods));
+    app.add_systems(Update, (seat_spell_table, aura_events, player_state, publish_items, publish_mods, publish_units));
     app.net_handler(K::SpellStart, spell_events)
         .net_handler(K::SpellGo, spell_events)
         .net_handler(K::SpellFailedOther, spell_events)
@@ -255,6 +255,35 @@ fn icon_tables(
         }
     }
     (ids, paths)
+}
+
+/// `GetUnitData`'s descriptors: each unit's, written when it changes, dropped when it goes.
+fn publish_units(
+    units: Query<(Entity, &crate::net::Guid, Ref<crate::net::ObjectStore>)>,
+    mut removed: RemovedComponents<crate::net::ObjectStore>,
+    mut by_entity: Local<HashMap<Entity, u64>>,
+) {
+    use benilla_ui::script::octo_mods::nampower::unitdata::UNITS;
+    let Ok(mut map) = UNITS.write() else { return };
+    let map = map.get_or_insert_with(HashMap::new);
+    for e in removed.read() {
+        if let Some(g) = by_entity.remove(&e) {
+            map.remove(&g);
+        }
+    }
+    for (entity, guid, store) in &units {
+        if !store.is_unit() || !(store.is_changed() || !map.contains_key(&guid.0)) {
+            continue;
+        }
+        let mut words = vec![0u32; 0xBC];
+        for (i, v) in store.0.raw_fields() {
+            if let Some(w) = words.get_mut(usize::from(i)) {
+                *w = v;
+            }
+        }
+        map.insert(guid.0, words);
+        by_entity.insert(entity, guid.0);
+    }
 }
 
 /// `GetItemStats`' records: every template the client holds, re-published when one lands.

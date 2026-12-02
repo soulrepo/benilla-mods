@@ -13,4 +13,4 @@ the installed addons call it (`octo/octo survey`).
 | `BUFF/DEBUFF_ADDED/REMOVED_SELF/OTHER` (aura slot diff each frame) | done (app half), untested in-game |
 | `SPELL_START_*`, `SPELL_GO_*`, `SPELL_FAILED_OTHER`, `SPELL_DELAYED_*` | done (app half), untested in-game |
 | `AURA_CAST_ON_SELF/OTHER` (base duration, cap status 0) | done (app half), untested in-game |
-| Spell queue (`SPELL_QUEUE_EVENT`, `QueueSpellByName`), `IsSpellInRange`, combat-log events | todo |
+| Every SCRIPTS.md function (queue run when not casting and off the GCD; no network-timed queue) | done |

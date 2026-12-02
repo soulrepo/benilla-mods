@@ -8,6 +8,7 @@
 pub mod data;
 pub mod scripts;
 pub mod spell;
+pub mod unitdata;
 
 use mlua::{Lua, Value};
 
@@ -29,6 +30,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     spell::install(lua)?;
     scripts::install(lua)?;
     data::install(lua)?;
+    unitdata::install(lua)?;
 
     // GetUnitField(unit, field[, copy]): "aura" is the unit's 48 aura slots, 1-based (debuffs
     // 33-48), as spell ids; "auraApplications" the same slots' stacks minus one, the wire's
@@ -47,7 +49,12 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                     return f.call::<Value>(token);
                 }
                 "aura" | "auraApplications" => {}
-                _ => return Ok(Value::Nil),
+                other => {
+                    return match unitdata::field(lua, &token, other)? {
+                        Some(v) => Ok(v),
+                        None => Err(mlua::Error::runtime(format!("GetUnitField: unknown field {other}"))),
+                    };
+                }
             }
             let guid = {
                 let model = lua.app_data_ref::<Model>().expect("model app_data");
