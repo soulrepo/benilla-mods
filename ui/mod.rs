@@ -11,6 +11,7 @@ pub mod message_frame;
 pub mod player;
 pub mod soft;
 pub mod spell;
+pub mod units2;
 
 use mlua::{Lua, MultiValue, Value};
 
@@ -160,6 +161,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     soft::install(lua)?;
     combatfile::install(lua)?;
     player::install(lua)?;
+    units2::install(lua)?;
     // __classicapi_item_class(itemID) -> classID, subClassID, inventoryType, itemLevel, maxCount,
     // quality, off the item template cache; asks
     // for an uncached one, as GetItemInfo does.

@@ -1,0 +1,114 @@
+From 2d7e4c43425d2f73fd45902dda46be4b23ece410 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 21:56:09 +0100
+Subject: [PATCH] octo/classicapi: nameplate pool readable by guid; override
+ bindings over the live table
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/keybind.rs   | 52 ++++++++++++++++++++++-
+ crates/benilla-ui/src/script/nameplate.rs | 11 +++++
+ 2 files changed, 62 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-ui/src/script/keybind.rs b/crates/benilla-ui/src/script/keybind.rs
+index bf649faa4..336d59594 100644
+--- a/crates/benilla-ui/src/script/keybind.rs
++++ b/crates/benilla-ui/src/script/keybind.rs
+@@ -157,6 +157,9 @@ pub(crate) struct KeybindState {
+     /// moves [`Self::generation`] alone.
+     signal_owed: bool,
+     requests: Vec<KeybindRequest>,
++    /// octo/classicapi: the later clients' override bindings, `(owner frame id, priority, key,
++    /// command)` in the order they were set; unsaved, above the live table while they stand.
++    octo_overrides: Vec<(u32, bool, String, String)>,
+ }
+ 
+ impl KeybindState {
+@@ -276,6 +279,53 @@ impl KeybindState {
+     /// `SetBinding(key[, command])` on the live set: refused only for a key string the validator
+     /// rejects (`0x4b762c`). The command is never read (`0x4b7490`), so a name no `Bindings.xml`
+     /// declared is stored and answered like any other.
++    /// octo/classicapi: `SetOverrideBinding(owner, priority, key[, command])`; no command removes
++    /// that owner's override of the key. Whether the key was one.
++    pub(crate) fn octo_set_override(
++        &mut self,
++        owner: u32,
++        priority: bool,
++        key: &str,
++        command: Option<&str>,
++    ) -> bool {
++        let Some(key) = normalize_binding_key(key) else {
++            return false;
++        };
++        self.octo_overrides.retain(|(o, _, k, _)| !(*o == owner && *k == key));
++        if let Some(c) = command.filter(|c| !c.is_empty()) {
++            self.octo_overrides.push((owner, priority, key, c.to_string()));
++        }
++        self.generation += 1;
++        true
++    }
++
++    /// octo/classicapi: `ClearOverrideBindings(owner)`.
++    pub(crate) fn octo_clear_overrides(&mut self, owner: u32) {
++        let before = self.octo_overrides.len();
++        self.octo_overrides.retain(|(o, _, _, _)| *o != owner);
++        if self.octo_overrides.len() != before {
++            self.generation += 1;
++        }
++    }
++
++    /// The live table with the overrides over it: normal ones, then priority ones, newest last,
++    /// so for one key the newest priority override wins, then the newest normal one.
++    fn octo_effective(&self) -> Vec<KeyBinding> {
++        if self.octo_overrides.is_empty() {
++            return self.live.clone();
++        }
++        let mut out = self.live.clone();
++        for prio in [false, true] {
++            for (_, p, key, command) in &self.octo_overrides {
++                if *p == prio {
++                    out.retain(|(k, _)| k != key);
++                    out.push((key.clone(), command.clone()));
++                }
++            }
++        }
++        out
++    }
++
+     pub(super) fn set_binding(&mut self, key: &str, command: Option<&str>) -> bool {
+         let Some(key) = normalize_binding_key(key) else {
+             return false;
+@@ -416,7 +466,7 @@ impl super::UiScript {
+ 
+     /// The live keys as `(chord, command)` in bind order, for dispatch.
+     pub fn binding_keys(&self) -> Vec<KeyBinding> {
+-        self.model_mut().keybinds.live.clone()
++        self.model_mut().keybinds.octo_effective()
+     }
+ 
+     /// The live table as `(command, chords)`: every declared command in registration order, then
+diff --git a/crates/benilla-ui/src/script/nameplate.rs b/crates/benilla-ui/src/script/nameplate.rs
+index 14998a609..82b32dd7e 100644
+--- a/crates/benilla-ui/src/script/nameplate.rs
++++ b/crates/benilla-ui/src/script/nameplate.rs
+@@ -251,6 +251,17 @@ impl NamePlates {
+         self.by_frame.keys().copied()
+     }
+ 
++    /// octo/classicapi: each unit holding a plate, with its plate frame, in pool order.
++    pub(crate) fn octo_live(&self) -> Vec<(FrameHandle, u64)> {
++        let mut out: Vec<(usize, FrameHandle, u64)> = self
++            .assigned
++            .iter()
++            .filter_map(|(guid, slot)| self.plates.get(*slot).map(|p| (*slot, p.frame, *guid)))
++            .collect();
++        out.sort_by_key(|(slot, _, _)| *slot);
++        out.into_iter().map(|(_, f, g)| (f, g)).collect()
++    }
++
+     /// Whether the `0x7cba30` veto refuses `frame`: only a plate, only while the veto stands.
+     pub(crate) fn vetoes(&self, frame: FrameHandle) -> bool {
+         self.hit_test_vetoed && self.by_frame.contains_key(&frame)
+-- 
+2.56.1
+

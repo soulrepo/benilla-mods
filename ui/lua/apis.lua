@@ -189,7 +189,7 @@ do
 end
 
 -- ── C_NamePlate, C_NewItems, maps ────────────────────────────────────────────────────────────
-def(ns("C_NamePlate"), "GetNamePlateForUnit", function() return nil end)
+-- C_NamePlate is units2.rs.
 local N = ns("C_NewItems")
 def(N, "IsNewItem", function() return false end)
 def(N, "ClearAll", function() end)
