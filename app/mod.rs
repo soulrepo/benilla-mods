@@ -9,7 +9,7 @@ use benilla_ui::script::octo_mods::nampower::spell::{set_spells, SpellRec};
 pub(crate) fn build(app: &mut App) {
     use crate::net::handlers::NetHandlerApp as _;
     use benilla_protocol::SessionEventKind as K;
-    app.add_systems(Update, (seat_spell_table, aura_events, player_state));
+    app.add_systems(Update, (seat_spell_table, aura_events, player_state, publish_items, publish_mods));
     app.net_handler(K::SpellStart, spell_events)
         .net_handler(K::SpellGo, spell_events)
         .net_handler(K::SpellFailedOther, spell_events)
@@ -191,6 +191,43 @@ fn cstr(strs: &[u8], at: u32) -> String {
     String::from_utf8_lossy(&strs[at.min(strs.len())..end]).into_owned()
 }
 
+/// `ItemDisplayInfo.dbc`'s inventory icons (column 5) and `SpellRange.dbc`'s rows (min, max,
+/// flags, the enUS name at column 4).
+fn seat_dbc_tables(assets: Option<&benilla_assets::WorldAssets>) {
+    use benilla_assets::LockRecover as _;
+    use benilla_ui::script::octo_mods::nampower::data::{DISPLAY_ICONS, RANGES};
+    let Some(assets) = assets else { return };
+    let mut chain = assets.chain.lock_recover();
+    let mut icons = HashMap::new();
+    if let Ok(bytes) = chain.read_file("DBFilesClient\\ItemDisplayInfo.dbc") {
+        if let Some((rows, strs)) = wdbc(&bytes) {
+            for r in rows {
+                if let (Some(id), Some(at)) = (r.first(), r.get(5)) {
+                    let name = cstr(strs, *at);
+                    if !name.is_empty() {
+                        icons.insert(*id, format!("Interface\\Icons\\{name}"));
+                    }
+                }
+            }
+        }
+    }
+    let _ = DISPLAY_ICONS.set(icons);
+    let mut ranges = HashMap::new();
+    if let Ok(bytes) = chain.read_file("DBFilesClient\\SpellRange.dbc") {
+        if let Some((rows, strs)) = wdbc(&bytes) {
+            for r in rows {
+                if r.len() > 4 {
+                    ranges.insert(
+                        r[0],
+                        (f32::from_bits(r[1]), f32::from_bits(r[2]), r[3], cstr(strs, r[4])),
+                    );
+                }
+            }
+        }
+    }
+    let _ = RANGES.set(ranges);
+}
+
 /// `Spell.dbc`'s `SpellIconID` (column 117) per spell, and `SpellIcon.dbc`'s paths.
 fn icon_tables(
     assets: Option<&benilla_assets::WorldAssets>,
@@ -220,6 +257,108 @@ fn icon_tables(
     (ids, paths)
 }
 
+/// `GetItemStats`' records: every template the client holds, re-published when one lands.
+fn publish_items(items: Res<crate::items::Items>, mut seen: Local<Option<u64>>) {
+    use benilla_ui::script::octo_mods::nampower::data::{Field, ITEMS};
+    let count = items.change_count();
+    if *seen == Some(count) {
+        return;
+    }
+    *seen = Some(count);
+    let mut out = HashMap::new();
+    for entry in items.cached_template_ids() {
+        let Some(t) = items.template(entry, 0, crate::query_cache::Ask::Read) else { continue };
+        let i = |v: i64| Field::Int(v);
+        let arr = |v: Vec<f64>| Field::Arr(v);
+        let mut m: HashMap<&'static str, Field> = HashMap::new();
+        m.insert("displayName", Field::Str(t.name.clone()));
+        m.insert("description", Field::Str(t.description.clone()));
+        m.insert("class", i(t.class.into()));
+        m.insert("subclass", i(t.subclass.into()));
+        m.insert("displayInfoID", i(t.display_info_id.into()));
+        m.insert("quality", i(t.quality.into()));
+        m.insert("flags", i(t.flags.into()));
+        m.insert("buyPrice", i(t.buy_price.into()));
+        m.insert("sellPrice", i(t.sell_price.into()));
+        m.insert("inventoryType", i(t.inventory_type.into()));
+        m.insert("allowableClass", i(t.allowable_class.into()));
+        m.insert("allowableRace", i(t.allowable_race.into()));
+        m.insert("itemLevel", i(t.item_level.into()));
+        m.insert("requiredLevel", i(t.required_level.into()));
+        m.insert("requiredSkill", i(t.required_skill.into()));
+        m.insert("requiredSkillRank", i(t.required_skill_rank.into()));
+        m.insert("requiredSpell", i(t.required_spell.into()));
+        m.insert("requiredHonorRank", i(t.required_honor_rank.into()));
+        m.insert("requiredCityRank", i(t.required_city_rank.into()));
+        m.insert("requiredRep", i(t.required_rep_faction.into()));
+        m.insert("requiredRepRank", i(t.required_rep_rank.into()));
+        m.insert("maxCount", i(t.max_count.into()));
+        m.insert("stackable", i(t.stackable.into()));
+        m.insert("containerSlots", i(t.container_slots.into()));
+        m.insert("bonusStat", arr(t.stats.iter().map(|s| f64::from(s.0)).collect()));
+        m.insert("bonusAmount", arr(t.stats.iter().map(|s| f64::from(s.1)).collect()));
+        m.insert("minDamage", arr(t.damages.iter().map(|d| f64::from(d.min)).collect()));
+        m.insert("maxDamage", arr(t.damages.iter().map(|d| f64::from(d.max)).collect()));
+        m.insert("damageType", arr(t.damages.iter().map(|d| f64::from(d.school)).collect()));
+        let mut res = vec![f64::from(t.armor)];
+        res.extend(t.resistances.iter().map(|r| f64::from(*r)));
+        m.insert("resistances", arr(res));
+        m.insert("delay", i(t.delay_ms.into()));
+        m.insert("ammoType", i(t.ammo_type.into()));
+        m.insert("rangedModRange", Field::Num(f64::from(t.ranged_mod_range)));
+        m.insert("spellID", arr(t.spells.iter().map(|s| f64::from(s.spell_id)).collect()));
+        m.insert("spellTrigger", arr(t.spells.iter().map(|s| f64::from(s.trigger)).collect()));
+        m.insert("spellCharges", arr(t.spells.iter().map(|s| f64::from(s.charges)).collect()));
+        m.insert("spellCooldown", arr(t.spells.iter().map(|s| f64::from(s.cooldown_ms)).collect()));
+        m.insert("spellCategory", arr(t.spells.iter().map(|s| f64::from(s.category)).collect()));
+        m.insert("bonding", i(t.bonding.into()));
+        m.insert("pageText", i(t.page_text.into()));
+        m.insert("languageID", i(t.language_id.into()));
+        m.insert("pageMaterial", i(t.page_material.into()));
+        m.insert("startQuestID", i(t.start_quest.into()));
+        m.insert("lockID", i(t.lock_id.into()));
+        m.insert("material", i(t.material.into()));
+        m.insert("sheatheType", i(t.sheath.into()));
+        m.insert("randomProperty", i(t.random_property.into()));
+        m.insert("block", i(t.block.into()));
+        m.insert("itemSet", i(t.item_set.into()));
+        m.insert("maxDurability", i(t.max_durability.into()));
+        m.insert("area", i(t.area.into()));
+        m.insert("map", i(t.map.into()));
+        m.insert("bagFamily", i(t.bag_family.into()));
+        out.insert(entry, m);
+    }
+    if let Ok(mut w) = ITEMS.write() {
+        *w = Some(out);
+    }
+}
+
+/// `GetSpellModifiers`' tables and `GetSpellPower`'s fields, when they change.
+fn publish_mods(
+    mods: Option<Res<crate::spell::SpellModifiers>>,
+    me: Query<&crate::net::ObjectStore, With<crate::net::SelfPlayer>>,
+) {
+    use benilla_ui::script::octo_mods::nampower::data::{MODS, SPELL_POWER};
+    if let Some(mods) = mods.filter(|m| m.is_changed()) {
+        let (flat, pct, family, ops) = mods.octo_tables();
+        if let Ok(mut m) = MODS.lock() {
+            *m = Some((flat.to_vec(), pct.to_vec(), family, ops));
+        }
+    }
+    if let Ok(store) = me.single() {
+        let f = &store.0;
+        let mut pos = [0i64; 7];
+        let mut neg = [0i64; 7];
+        for s in 0..7u8 {
+            pos[usize::from(s)] = i64::from(f.player_mod_damage_done_pos(s).unwrap_or(0));
+            neg[usize::from(s)] = i64::from(f.player_mod_damage_done_neg(s).unwrap_or(0));
+        }
+        if let Ok(mut p) = SPELL_POWER.lock() {
+            *p = Some((pos, neg));
+        }
+    }
+}
+
 fn seat_spell_table(
     spells: Option<Res<crate::ui_action::Spells>>,
     assets: Option<Res<benilla_assets::WorldAssets>>,
@@ -230,6 +369,7 @@ fn seat_spell_table(
     }
     let Some(spells) = spells else { return };
     let (icon_ids, icon_paths) = icon_tables(assets.as_deref());
+    seat_dbc_tables(assets.as_deref());
     benilla_ui::script::octo_mods::nampower::spell::set_icon_paths(icon_paths);
     let rows: HashMap<u32, SpellRec> = spells
         .catalog
@@ -242,6 +382,7 @@ fn seat_spell_table(
                 mechanic: d.mechanic,
                 attributes: d.attributes,
                 attributes_ex: d.attributes_ex,
+                attributes_ex3: d.attributes_ex3,
                 power_type: d.power_type,
                 mana_cost: d.mana_cost,
                 range_index: d.range_index,

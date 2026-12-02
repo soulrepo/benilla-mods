@@ -1,0 +1,31 @@
+From 19ac37f88a5fa9d56e5cff822eb23b0745b0053b Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 20:47:37 +0100
+Subject: [PATCH] octo/nampower: the spell modifier tables readable, for
+ GetSpellModifiers
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/spell/mods.rs | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/crates/benilla-app/src/spell/mods.rs b/crates/benilla-app/src/spell/mods.rs
+index fc4d88da9..57780d7f6 100644
+--- a/crates/benilla-app/src/spell/mods.rs
++++ b/crates/benilla-app/src/spell/mods.rs
+@@ -158,6 +158,12 @@ impl SpellModifiers {
+         self.class_family = family;
+     }
+ 
++    /// octo/nampower: the two tables (bit-major, `OPS` ops a bit) and the class family, for
++    /// nampower's `GetSpellModifiers`.
++    pub(crate) fn octo_tables(&self) -> (&[i32], &[i32], u32, usize) {
++        (&self.flat, &self.pct, self.class_family, OPS)
++    }
++
+     /// Zero both tables and the class family, the set `0x6e7150` zeroes.
+     pub(crate) fn clear(&mut self) {
+         self.flat = [0; CELLS];
+-- 
+2.56.1
+

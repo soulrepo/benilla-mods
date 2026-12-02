@@ -14,6 +14,7 @@ pub struct SpellRec {
     pub mechanic: u32,
     pub attributes: u32,
     pub attributes_ex: u32,
+    pub attributes_ex3: u32,
     pub power_type: u32,
     pub mana_cost: u32,
     pub range_index: u32,

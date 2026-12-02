@@ -5,6 +5,7 @@
 //! debuff tracking at 3.0, DoiteAuras at 4.1.3, SuperCleveRoidMacros per function), and claiming
 //! a version turns those on before the events and spell queue they need exist here.
 
+pub mod data;
 pub mod scripts;
 pub mod spell;
 
@@ -27,6 +28,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     ]);
     spell::install(lua)?;
     scripts::install(lua)?;
+    data::install(lua)?;
 
     // GetUnitField(unit, field[, copy]): "aura" is the unit's 48 aura slots, 1-based (debuffs
     // 33-48), as spell ids; "auraApplications" the same slots' stacks minus one, the wire's

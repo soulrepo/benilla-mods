@@ -82,10 +82,13 @@ function IsAuraHidden(spellId)
 end
 
 -- ── Spell information ────────────────────────────────────────────────────────────────────
--- GetSpellDuration(spellId[, ignoreModifiers]) -> ms (the base; benilla applies no modifiers).
+-- GetSpellDuration(spellId[, ignoreModifiers]) -> ms, with the player's duration modifiers
+-- (op 1) unless asked not to.
 function GetSpellDuration(spellId, ignoreModifiers)
-    local d = __nampower_spell(num(spellId) or 0)
-    return d or 0
+    local id = num(spellId) or 0
+    local d = __nampower_spell(id) or 0
+    if ignoreModifiers and ignoreModifiers ~= 0 then return d end
+    return __nampower_mod_apply(id, 1, d)
 end
 
 function GetSpellIconTexture(iconId)
