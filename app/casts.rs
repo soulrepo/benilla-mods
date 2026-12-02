@@ -49,11 +49,14 @@ fn packet(
     use benilla_protocol::SessionEvent as E;
     let me = me.0.unwrap_or(0);
     let args = match ev {
-        E::SpellStart { caster, spell_id, cast_time_ms, .. } if cast_time_ms > 0 => {
-            vec![s("START"), g(caster), i(spell_id), i(cast_time_ms)]
+        E::SpellStart { caster, spell_id, cast_time_ms, target, .. } if cast_time_ms > 0 => {
+            vec![s("START"), g(caster), i(spell_id), i(cast_time_ms), g(target.unwrap_or(0))]
         }
-        E::SpellGo { caster, spell_id, .. } => {
-            vec![s("GO"), g(caster), i(spell_id), i(channel_ms(spells.as_deref(), spell_id))]
+        E::SpellGo { caster, spell_id, target, .. } => {
+            vec![
+                s("GO"), g(caster), i(spell_id), i(channel_ms(spells.as_deref(), spell_id)),
+                g(target.unwrap_or(0)),
+            ]
         }
         E::SpellFailedOther { caster, spell_id } => vec![s("FAILED"), g(caster), i(spell_id)],
         E::CastResult { spell_id, success: false, .. } => vec![s("FAILED"), g(me), i(spell_id)],

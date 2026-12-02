@@ -201,7 +201,7 @@ end
 
 -- Totem slots: 1.12 reports none to the UI, so no slot holds a totem.
 GetTotemTimeLeft = GetTotemTimeLeft or function() return 0 end
-GetTotemInfo = GetTotemInfo or function() return false, "", 0, 0, "" end
+-- GetTotemInfo is totems.lua.
 
 -- C_QuestLog.IsQuestDataCachedByID: quest text is asked for on demand here; report it cached.
 C_QuestLog.IsQuestDataCachedByID = C_QuestLog.IsQuestDataCachedByID or function() return true end

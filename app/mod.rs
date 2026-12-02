@@ -13,6 +13,8 @@ mod loot;
 mod options;
 mod player;
 mod soft;
+mod totems;
+mod factions;
 
 pub(crate) fn build(app: &mut App) {
     app.add_systems(Update, (seat_spell_table, seat_creature_tables, publish_spell_bonus, publish_facing));
@@ -34,6 +36,8 @@ pub(crate) fn build(app: &mut App) {
     soft::build(app);
     combatfile::build(app);
     player::build(app);
+    totems::build(app);
+    factions::build(app);
 }
 
 /// Hand `GetSpellInfo` the client's Spell.dbc, once, when the spell catalogs have loaded.

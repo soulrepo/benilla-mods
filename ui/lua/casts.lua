@@ -34,10 +34,11 @@ local function stop(guid, how)
     fire(c.channel and "UNIT_SPELLCAST_CHANNEL_STOP" or "UNIT_SPELLCAST_STOP", guid, c, c.spell)
 end
 
-local function begin(guid, spell, ms, channel)
+local function begin(guid, spell, ms, channel, target)
     serial = serial + 1
     local t = now_ms()
-    local c = { spell = spell, startMs = t, endMs = t + ms, channel = channel, castID = serial }
+    local c = { spell = spell, startMs = t, endMs = t + ms, channel = channel, castID = serial,
+        target = (target and target ~= "0x0000000000000000") and target or nil }
     casts[guid] = c
     fire(channel and "UNIT_SPELLCAST_CHANNEL_START" or "UNIT_SPELLCAST_START", guid, c, spell)
 end
@@ -47,12 +48,12 @@ local listener = CreateFrame("Frame")
 listener:RegisterEvent("CLASSICAPI_CAST_RAW")
 listener:SetScript("OnEvent", function()
     if event ~= "CLASSICAPI_CAST_RAW" then return end
-    local kind, guid, spell, ms = arg1, arg2, arg3, arg4
+    local kind, guid, spell, ms, target = arg1, arg2, arg3, arg4, arg5
     player_guid = player_guid or UnitGUID("player")
     local c = casts[guid]
     if kind == "START" then
         if c then stop(guid) end
-        begin(guid, spell, ms or 0, false)
+        begin(guid, spell, ms or 0, false, target)
     elseif kind == "GO" then
         if c and not c.channel and c.spell == spell then
             casts[guid] = nil
@@ -64,7 +65,7 @@ listener:SetScript("OnEvent", function()
         -- another unit's channel starts at its spell-go; ours comes as CHANNEL_START
         if (ms or 0) > 0 and guid ~= player_guid then
             if casts[guid] then stop(guid) end
-            begin(guid, spell, ms, true)
+            begin(guid, spell, ms, true, target)
         end
     elseif kind == "FAILED" then
         if c and (spell == 0 or c.spell == spell) then
@@ -123,3 +124,27 @@ CastingInfo = CastingInfo or function() return info("player", false) end
 ChannelInfo = ChannelInfo or function() return info("player", true) end
 C_Spell.CastingInfo = C_Spell.CastingInfo or CastingInfo
 C_Spell.ChannelInfo = C_Spell.ChannelInfo or ChannelInfo
+
+-- The unit a cast or channel goes at: UnitSpellTargetName / UnitSpellTargetClass /
+-- UnitShouldDisplaySpellTargetName / PlayerIsSpellTarget.
+local function target_of(unit)
+    local guid = unit and UnitGUID(unit)
+    local c = guid and casts[guid]
+    if not c or not c.target or c.target == guid then return nil end
+    return c.target
+end
+function UnitSpellTargetName(unit)
+    local t = target_of(unit)
+    return t and UnitName(t) or nil
+end
+function UnitSpellTargetClass(unit)
+    local t = target_of(unit)
+    if not t or not UnitIsPlayer(t) then return nil end
+    local _, class = UnitClass(t)
+    return class
+end
+function UnitShouldDisplaySpellTargetName(unit) return target_of(unit) ~= nil end
+function PlayerIsSpellTarget(unit)
+    local t = target_of(unit)
+    return t ~= nil and t == UnitGUID("player")
+end

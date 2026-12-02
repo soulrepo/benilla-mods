@@ -63,3 +63,47 @@ function GetSendMailItemLink()
     if not name then return nil end
     return (select(2, GetItemInfo(name)))
 end
+
+-- GetFactionInfoByID(id): GetFactionInfo's values for the faction in the reputation list with that
+-- Faction.dbc name; Neutral defaults for one the player has no standing with; nil for no such id.
+function GetFactionInfoByID(id)
+    local name, description = __classicapi_faction(tonumber(id) or -1)
+    if not name or name == "" then return nil end
+    for i = 1, GetNumFactions() do
+        local n, d, standing, barMin, barMax, value, atWar, canToggle, isHeader, isCollapsed, hasRep = GetFactionInfo(i)
+        if n == name then
+            return n, d, standing, barMin, barMax, value, atWar, canToggle, isHeader, isCollapsed, hasRep
+        end
+    end
+    return name, description, 4, 0, 3000, 0, nil, nil, nil, nil, nil
+end
+
+-- GetInventoryItemsForSlot(slot, t): every item equipped or in bags 0-4 that can go in the slot,
+-- keyed by the packed item location, valued by its link.
+local SLOT_TYPES = {
+    [1] = { 1 }, [2] = { 2 }, [3] = { 3 }, [4] = { 4 }, [5] = { 5, 20 }, [6] = { 6 }, [7] = { 7 },
+    [8] = { 8 }, [9] = { 9 }, [10] = { 10 }, [11] = { 11 }, [12] = { 11 }, [13] = { 12 }, [14] = { 12 },
+    [15] = { 16 }, [16] = { 13, 17, 21 }, [17] = { 13, 14, 22, 23 }, [18] = { 15, 25, 26, 28 }, [19] = { 19 },
+}
+function GetInventoryItemsForSlot(slot, out)
+    out = out or {}
+    local want = {}
+    for _, t in ipairs(SLOT_TYPES[tonumber(slot) or 0] or {}) do want[t] = true end
+    local function inv_type(link)
+        local id = item_id_of(link)
+        if not id then return nil end
+        local _, _, inv = __classicapi_item_class(id)
+        return inv
+    end
+    for s = 1, 19 do
+        local link = GetInventoryItemLink("player", s)
+        if link and want[inv_type(link)] then out[0x00100000 + s] = link end
+    end
+    for bag = 0, 4 do
+        for s = 1, GetContainerNumSlots(bag) or 0 do
+            local link = GetContainerItemLink(bag, s)
+            if link and want[inv_type(link)] then out[0x00300000 + bag * 256 + s] = link end
+        end
+    end
+    return out
+end

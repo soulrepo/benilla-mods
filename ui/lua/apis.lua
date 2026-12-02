@@ -423,7 +423,7 @@ EARTH_TOTEM_SLOT = EARTH_TOTEM_SLOT or 2
 WATER_TOTEM_SLOT = WATER_TOTEM_SLOT or 3
 AIR_TOTEM_SLOT = AIR_TOTEM_SLOT or 4
 MAX_TOTEMS = MAX_TOTEMS or 4
-GetTotemInfo = GetTotemInfo or function() return false, "", 0, 0, "" end
+-- GetTotemInfo is totems.lua.
 GetTotemTimeLeft = GetTotemTimeLeft or function() return 0 end
 
 -- ── ItemLocation and Item ────────────────────────────────────────────────────────────────────

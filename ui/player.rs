@@ -22,6 +22,15 @@ pub static SPEEDS: Mutex<Option<HashMap<u64, [f32; 3]>>> = Mutex::new(None);
 pub static CLIPBOARD: Mutex<Option<String>> = Mutex::new(None);
 /// The player's equipped item guids: index 0 is inventory slot 1 (head).
 pub static EQUIPPED: Mutex<[u64; 19]> = Mutex::new([0; 19]);
+/// `Faction.dbc`: id to (name, description).
+static FACTIONS: std::sync::OnceLock<HashMap<u32, (String, String)>> = std::sync::OnceLock::new();
+
+pub fn set_factions(map: HashMap<u32, (String, String)>) {
+    let _ = FACTIONS.set(map);
+}
+
+/// Each totem slot's creature (fire, earth, water, air), 0 for none.
+pub static TOTEM_GUIDS: Mutex<[u64; 4]> = Mutex::new([0; 4]);
 /// `PLAYER_CRIT_PERCENTAGE` and the ranged one after it.
 pub static CRIT: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
 
@@ -44,6 +53,20 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     g.set(
         "__classicapi_crit",
         lua.create_function(|_, ()| Ok(CRIT.lock().map(|c| *c).unwrap_or((0.0, 0.0))))?,
+    )?;
+    g.set(
+        "__classicapi_totem_guid",
+        lua.create_function(|_, slot: usize| {
+            let g = TOTEM_GUIDS.lock().ok().and_then(|t| t.get(slot.wrapping_sub(1)).copied()).unwrap_or(0);
+            Ok((g != 0).then(|| format!("0x{g:016X}")))
+        })?,
+    )?;
+    // __classicapi_faction(id) -> name, description; nothing for an id not in Faction.dbc.
+    g.set(
+        "__classicapi_faction",
+        lua.create_function(|_, id: u32| {
+            Ok(FACTIONS.get().and_then(|m| m.get(&id)).cloned().map_or((None, None), |(n, d)| (Some(n), Some(d))))
+        })?,
     )?;
     g.set("__classicapi_mouse", lua.create_function(|_, ()| Ok(MOUSE.load(Relaxed)))?)?;
     // __classicapi_unit_speed(token) -> current, run, swim (nothing for an unknown unit)
