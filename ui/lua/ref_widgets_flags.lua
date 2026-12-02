@@ -43,12 +43,17 @@ return function(W)
     -- ── Frame ────────────────────────────────────────────────────────────────────────────────
     local m = W.Frame
     pair(m, "CanPropagateMouseClicks", "SetPropagateMouseClicks", false)
-    pair(m, "CanPropagateMouseMotion", "SetPropagateMouseMotion", false)
+    -- Motion propagation is acted on: the core's hover walk passes it to the frames below.
     do
-        local set = m.SetPropagateMouseMotion
+        local state = kept()
         m.SetPropagateMouseMotion = function(self, value)
-            set(self, value)
-            __classicapi_propagate_motion(self, self:CanPropagateMouseMotion() and true or false)
+            state[self] = flag(value, false)
+            __classicapi_propagate_motion(self, state[self])
+        end
+        m.CanPropagateMouseMotion = function(self)
+            local value = state[self]
+            if value == nil then return false end
+            return value
         end
     end
     pair(m, "IsUsingParentLevel", "SetUsingParentLevel", false)

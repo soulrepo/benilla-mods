@@ -1,4 +1,4 @@
-From 69a257c25c1750a725589b3d54c1d46ffe874a9e Mon Sep 17 00:00:00 2001
+From 04f6e4881591ceae0b910e66f4061c6d7ed4e545 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 22:15:07 +0100
 Subject: [PATCH] octo/classicapi: autoStand, autoDismount and autoUnshift pass

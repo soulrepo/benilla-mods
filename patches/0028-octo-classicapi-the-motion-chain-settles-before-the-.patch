@@ -1,0 +1,145 @@
+From 6806b87d108b829e6dcc7a3bea34f24ea8384118 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 20:37:23 +0100
+Subject: [PATCH] octo/classicapi: the motion chain settles before the
+ notifies; a frame staying in the hover set gets neither
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/pointer.rs | 107 +++++++++++++-----------
+ 1 file changed, 56 insertions(+), 51 deletions(-)
+
+diff --git a/crates/benilla-ui/src/script/pointer.rs b/crates/benilla-ui/src/script/pointer.rs
+index 4bea45f0d..d4d485844 100644
+--- a/crates/benilla-ui/src/script/pointer.rs
++++ b/crates/benilla-ui/src/script/pointer.rs
+@@ -297,70 +297,75 @@ impl UiScript {
+         }
+         // The old frame's leave, its class's engine half included ([`super::mouseover::leave`]),
+         // runs before the new frame's enter (`0x766229`, then `0x766239`).
++        // octo/classicapi: the frames the motion propagates to hold the hover too; the chain is
++        // settled first, so a frame that stays in the hover set gets neither notify, and every
++        // notify reads the new set ([`Self::octo_motion_chain`]).
++        let top = new_id.and(new_handle);
++        let chain = self.octo_motion_chain(x, y, top);
++        let (old_chain, old_top) = {
++            let mut model = self.model_mut();
++            let old = std::mem::replace(&mut model.octo_motion_foci, chain.clone());
++            (old, leave.map(|(h, _)| h))
++        };
++        let in_new = |h: FrameHandle| Some(h) == top || chain.contains(&h);
++        // An unchanged top fires no enter anyway, so the old top is the leave's.
++        let in_old = |h: FrameHandle| Some(h) == old_top || old_chain.contains(&h);
+         if let Some((h, script)) = leave {
++            if !in_new(h) {
++                super::mouseover::leave(&self.lua, h, script);
++            }
++        }
++        let ids = |hs: Vec<FrameHandle>| -> Vec<(FrameHandle, Option<u32>)> {
++            let model = self.model_ref();
++            hs.into_iter()
++                .filter(|h| model.arena.frame(*h).is_some())
++                .map(|h| (h, model.frame_to_id.get(&h).copied()))
++                .collect()
++        };
++        for (h, script) in ids(old_chain.iter().copied().filter(|h| !in_new(*h)).collect()) {
+             super::mouseover::leave(&self.lua, h, script);
+         }
+         if let (Some(nid), Some(h)) = (enter_id, new_handle) {
+-            super::mouseover::enter(&self.lua, h, nid);
++            if !in_old(h) {
++                super::mouseover::enter(&self.lua, h, nid);
++            }
++        }
++        for (h, script) in ids(chain.iter().copied().filter(|h| !in_old(*h)).collect()) {
++            if let Some(id) = script {
++                super::mouseover::enter(&self.lua, h, id);
++            }
+         }
+-        self.octo_motion_walk(x, y, new_handle);
+         new_id
+     }
+ 
+     /// octo/classicapi: the later clients' motion propagation. While the hovered frame passes
+     /// motion on (`SetPropagateMouseMotion`), the next frame under the cursor holds the hover too,
+-    /// and so on down; each frame joining that chain gets `OnEnter`, each leaving it `OnLeave`.
+-    fn octo_motion_walk(&self, x: f32, y: f32, top: Option<FrameHandle>) {
+-        let chain = {
+-            let model = self.model_ref();
+-            let mut chain: Vec<FrameHandle> = Vec::new();
+-            let mut at = top;
+-            if !model.octo_propagate_motion.is_empty() {
+-                let sorted = order::pick_order(&model.arena);
+-                while let Some(h) = at {
+-                    if !model.octo_propagate_motion.contains(&h) || chain.len() > 16 {
+-                        break;
+-                    }
+-                    let next = order::hit_test(&sorted, |fh| {
+-                        fh != h
+-                            && Some(fh) != top
+-                            && !chain.contains(&fh)
+-                            && model.arena.is_mouse_enabled(fh)
+-                            && frame_contains(&model, fh, x, y)
+-                    });
+-                    if let Some(n) = next {
+-                        chain.push(n);
+-                    }
+-                    at = next;
+-                }
++    /// and so on down: those frames, below `top`.
++    fn octo_motion_chain(&self, x: f32, y: f32, top: Option<FrameHandle>) -> Vec<FrameHandle> {
++        let model = self.model_ref();
++        let mut chain: Vec<FrameHandle> = Vec::new();
++        if model.octo_propagate_motion.is_empty() {
++            return chain;
++        }
++        let sorted = order::pick_order(&model.arena);
++        let mut at = top;
++        while let Some(h) = at {
++            if !model.octo_propagate_motion.contains(&h) || chain.len() > 16 {
++                break;
+             }
+-            chain
+-        };
+-        let (left, entered) = {
+-            let mut model = self.model_mut();
+-            if model.octo_motion_foci == chain {
+-                return;
++            let next = order::hit_test(&sorted, |fh| {
++                fh != h
++                    && Some(fh) != top
++                    && !chain.contains(&fh)
++                    && model.arena.is_mouse_enabled(fh)
++                    && frame_contains(&model, fh, x, y)
++            });
++            if let Some(n) = next {
++                chain.push(n);
+             }
+-            let old = std::mem::replace(&mut model.octo_motion_foci, chain.clone());
+-            let id = |m: &Model, h: FrameHandle| m.frame_to_id.get(&h).copied();
+-            let left: Vec<(FrameHandle, Option<u32>)> = old
+-                .iter()
+-                .filter(|h| !chain.contains(h) && model.arena.frame(**h).is_some())
+-                .map(|h| (*h, id(&model, *h)))
+-                .collect();
+-            let entered: Vec<(FrameHandle, u32)> = chain
+-                .iter()
+-                .filter(|h| !old.contains(h))
+-                .filter_map(|h| id(&model, *h).map(|i| (*h, i)))
+-                .collect();
+-            (left, entered)
+-        };
+-        for (h, script) in left {
+-            super::mouseover::leave(&self.lua, h, script);
+-        }
+-        for (h, id) in entered {
+-            super::mouseover::enter(&self.lua, h, id);
++            at = next;
+         }
++        chain
+     }
+ 
+     /// `SetMouseFocus` (`0x764dc0`) with the `WorldFrame`, which the freelook entry calls after
+-- 
+2.56.1
+
