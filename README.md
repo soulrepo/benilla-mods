@@ -49,3 +49,5 @@ data). Local edits to the copy, to redo when updating it:
 - `FrameXML/ModelScene/OctoModelScene.{lua,xml}` (new): ModelScene and Actor as intrinsic Frames
   with their engine calls as no-ops, so `DressUpFrame.xml/.lua` load again (pfUI's dress-up skin
   needs `DressUpFrameModelScene`); the mount preview shows an empty scene.
+- `Util/EquipmentSets.lua` (new): `C_EquipmentSet`, kept in the SavedVariablesPerCharacter
+  `ClassicAPI_EquipmentSets` (the DLL writes its own WTF file); listed in the TOC.

@@ -18,6 +18,8 @@ pub static KEYS: AtomicU8 = AtomicU8::new(0);
 /// guid -> (current, run, swim), yards a second.
 pub static SPEEDS: Mutex<Option<HashMap<u64, [f32; 3]>>> = Mutex::new(None);
 pub static CLIPBOARD: Mutex<Option<String>> = Mutex::new(None);
+/// The player's equipped item guids: index 0 is inventory slot 1 (head).
+pub static EQUIPPED: Mutex<[u64; 19]> = Mutex::new([0; 19]);
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();
@@ -53,6 +55,24 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 ]),
                 None => MultiValue::new(),
             })
+        })?,
+    )?;
+    // __classicapi_item_guid(bag, slot) -> "0x…" or nil; bag nil is an equipped slot (1-19).
+    g.set(
+        "__classicapi_item_guid",
+        lua.create_function(|lua, (bag, slot): (Option<i64>, u32)| {
+            let guid = match bag {
+                None => EQUIPPED
+                    .lock()
+                    .ok()
+                    .and_then(|e| e.get((slot as usize).wrapping_sub(1)).copied())
+                    .unwrap_or(0),
+                Some(bag) => {
+                    let model = lua.app_data_ref::<crate::script::Model>().expect("model app_data");
+                    crate::script::held::held_slot(lua, &model, bag, slot).map_or(0, |s| s.guid)
+                }
+            };
+            Ok((guid != 0).then(|| format!("0x{guid:016X}")))
         })?,
     )?;
     g.set(
