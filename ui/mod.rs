@@ -92,6 +92,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("basics2.lua", include_str!("lua/basics2.lua")),
     ("basics3.lua", include_str!("lua/basics3.lua")),
     ("totems.lua", include_str!("lua/totems.lua")),
+    ("quests.lua", include_str!("lua/quests.lua")),
     ("capi_natives.lua", include_str!("lua/capi_natives.lua")),
 ];
 
@@ -128,7 +129,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "UNIT_SPELLCAST_CHANNEL_UPDATE", "UNIT_SPELLCAST_INTERRUPTIBLE",
         "UNIT_SPELLCAST_NOT_INTERRUPTIBLE", "UNIT_SPELLCAST_SENT",
         "PLAYER_SOFT_INTERACT_CHANGED", "PLAYER_SOFT_ENEMY_CHANGED", "PLAYER_SOFT_FRIEND_CHANGED",
-        "CLASSICAPI_TOTEM", "PLAYER_TOTEM_UPDATE", "EQUIPMENT_SETS_CHANGED", "EQUIPMENT_SWAP_PENDING", "EQUIPMENT_SWAP_FINISHED",
+        "CLASSICAPI_TOTEM", "QUEST_QUERY_COMPLETE", "CLASSICAPI_SCHOOL_LOCK", "PLAYER_TOTEM_UPDATE", "EQUIPMENT_SETS_CHANGED", "EQUIPMENT_SWAP_PENDING", "EQUIPMENT_SWAP_FINISHED",
         "DAMAGE_METER_COMBAT_SESSION_UPDATED", "DAMAGE_METER_CURRENT_SESSION_UPDATED", "DAMAGE_METER_RESET",
     ]);
     let g = lua.globals();

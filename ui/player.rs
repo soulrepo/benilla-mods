@@ -32,6 +32,9 @@ pub fn set_factions(map: HashMap<u32, (String, String)>) {
 /// Frames left for `CastAtCursor` to place its reticle at the cursor; 0 for no request.
 pub static CAST_AT_CURSOR: AtomicU8 = AtomicU8::new(0);
 
+/// A `.queststatuses` request owed to the server (`app/quests.rs`).
+pub static QUEST_QUERY: AtomicBool = AtomicBool::new(false);
+
 /// Each totem slot's creature (fire, earth, water, air), 0 for none.
 pub static TOTEM_GUIDS: Mutex<[u64; 4]> = Mutex::new([0; 4]);
 /// `PLAYER_CRIT_PERCENTAGE` and the ranged one after it.
@@ -75,6 +78,13 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "__classicapi_cast_at_cursor",
         lua.create_function(|_, ()| {
             CAST_AT_CURSOR.store(5, Relaxed);
+            Ok(())
+        })?,
+    )?;
+    g.set(
+        "__classicapi_quest_query",
+        lua.create_function(|_, ()| {
+            QUEST_QUERY.store(true, Relaxed);
             Ok(())
         })?,
     )?;
