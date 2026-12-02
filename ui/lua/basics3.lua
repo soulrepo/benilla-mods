@@ -107,3 +107,14 @@ function GetInventoryItemsForSlot(slot, out)
     end
     return out
 end
+
+-- C_Spell.CastAtCursor(spellIDOrName): the cast, its ground reticle placed under the cursor by
+-- the app half when one goes up (the cast runs after this call, so true means it was started).
+C_Spell = C_Spell or {}
+C_Spell.CastAtCursor = function(spell)
+    local known = type(spell) == "number" and GetSpellInfo(spell) or GetSpellInfo(spell)
+    if not known then return false end
+    if type(spell) == "number" then CastSpellByID(spell) else CastSpellByName(spell) end
+    __classicapi_cast_at_cursor()
+    return true
+end

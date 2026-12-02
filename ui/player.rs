@@ -29,6 +29,9 @@ pub fn set_factions(map: HashMap<u32, (String, String)>) {
     let _ = FACTIONS.set(map);
 }
 
+/// Frames left for `CastAtCursor` to place its reticle at the cursor; 0 for no request.
+pub static CAST_AT_CURSOR: AtomicU8 = AtomicU8::new(0);
+
 /// Each totem slot's creature (fire, earth, water, air), 0 for none.
 pub static TOTEM_GUIDS: Mutex<[u64; 4]> = Mutex::new([0; 4]);
 /// `PLAYER_CRIT_PERCENTAGE` and the ranged one after it.
@@ -66,6 +69,13 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "__classicapi_faction",
         lua.create_function(|_, id: u32| {
             Ok(FACTIONS.get().and_then(|m| m.get(&id)).cloned().map_or((None, None), |(n, d)| (Some(n), Some(d))))
+        })?,
+    )?;
+    g.set(
+        "__classicapi_cast_at_cursor",
+        lua.create_function(|_, ()| {
+            CAST_AT_CURSOR.store(5, Relaxed);
+            Ok(())
         })?,
     )?;
     g.set("__classicapi_mouse", lua.create_function(|_, ()| Ok(MOUSE.load(Relaxed)))?)?;
