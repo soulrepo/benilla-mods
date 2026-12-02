@@ -15,6 +15,8 @@ pub static STEALTHED: AtomicBool = AtomicBool::new(false);
 pub static MOUNTED: AtomicBool = AtomicBool::new(false);
 /// Bit 1 left shift, 2 right shift, 4 left ctrl, 8 right ctrl, 16 left alt, 32 right alt.
 pub static KEYS: AtomicU8 = AtomicU8::new(0);
+/// Bit 1 left, 2 right, 4 middle, 8 button 4, 16 button 5.
+pub static MOUSE: AtomicU8 = AtomicU8::new(0);
 /// guid -> (current, run, swim), yards a second.
 pub static SPEEDS: Mutex<Option<HashMap<u64, [f32; 3]>>> = Mutex::new(None);
 pub static CLIPBOARD: Mutex<Option<String>> = Mutex::new(None);
@@ -37,6 +39,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
     g.set("__classicapi_keys", lua.create_function(|_, ()| Ok(KEYS.load(Relaxed)))?)?;
+    g.set("__classicapi_mouse", lua.create_function(|_, ()| Ok(MOUSE.load(Relaxed)))?)?;
     // __classicapi_unit_speed(token) -> current, run, swim (nothing for an unknown unit)
     g.set(
         "__classicapi_unit_speed",

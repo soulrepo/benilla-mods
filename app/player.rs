@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use bevy::prelude::*;
 use benilla_ui::script::octo_mods::classicapi::player::{
-    CLIPBOARD, EQUIPPED, FORM, KEYS, MOUNTED, MOVE_FLAGS, OUTDOORS, SPEEDS, STEALTHED,
+    CLIPBOARD, EQUIPPED, FORM, KEYS, MOUSE, MOUNTED, MOVE_FLAGS, OUTDOORS, SPEEDS, STEALTHED,
 };
 
 pub(crate) fn build(app: &mut App) {
@@ -70,7 +70,22 @@ fn publish(
     }
 }
 
-fn keys(input: Option<Res<ButtonInput<KeyCode>>>) {
+fn keys(input: Option<Res<ButtonInput<KeyCode>>>, mouse: Option<Res<ButtonInput<MouseButton>>>) {
+    if let Some(mouse) = mouse {
+        let mut m = 0u8;
+        for (b, bit) in [
+            (MouseButton::Left, 1),
+            (MouseButton::Right, 2),
+            (MouseButton::Middle, 4),
+            (MouseButton::Back, 8),
+            (MouseButton::Forward, 16),
+        ] {
+            if mouse.pressed(b) {
+                m |= bit;
+            }
+        }
+        MOUSE.store(m, Relaxed);
+    }
     let Some(input) = input else { return };
     let mut bits = 0u8;
     for (key, bit) in [
