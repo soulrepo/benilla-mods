@@ -1,0 +1,82 @@
+From 1d1f34f4e3d186929b526e058fe24d864e9cb704 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 20:53:50 +0100
+Subject: [PATCH] octo/superwow: TrackUnit's units drawn as party dots on the
+ minimap
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/minimap/blips/dots.rs | 35 +++++++++++++++++++-
+ crates/benilla-app/src/minimap/blips/mod.rs  |  1 +
+ 2 files changed, 35 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/minimap/blips/dots.rs b/crates/benilla-app/src/minimap/blips/dots.rs
+index e4eaeb89d..90829fa63 100644
+--- a/crates/benilla-app/src/minimap/blips/dots.rs
++++ b/crates/benilla-app/src/minimap/blips/dots.rs
+@@ -17,7 +17,7 @@ use crate::net::{GuidIndex, NetEntity, ObjectStore};
+ use crate::ui_pass::{UiQuad, UiQuads, UvRect};
+ 
+ use super::{
+-    group_records, BlipBlock, BlipCtx, BlipName, MinimapBlipHover, TrackedCandidates, BLIP_BASIS_PX,
++    group_records, party_member_pos, BlipBlock, BlipCtx, BlipName, MinimapBlipHover, TrackedCandidates, BLIP_BASIS_PX,
+ };
+ 
+ /// The quest dot's quad, 8 px (`0xbc82a8`, frozen by the ctor); the per-cell scale table
+@@ -316,8 +316,41 @@ pub(in crate::minimap) fn emit_party_dots(
+             hover.push(block, BlipName::Unit(guid), false);
+         }
+     }
++    // octo/superwow: `TrackUnit`'s units draw as party dots too, while streamed and in range.
++    let tracked: Vec<u64> = OCTO_TRACKED.read().map(|t| t.iter().copied().collect()).unwrap_or_default();
++    let records = group_records(group, guids, unit_pos, pet);
++    for guid in tracked {
++        if records.iter().flatten().any(|(g, _)| *g == guid) {
++            continue;
++        }
++        let Some((x, y)) = party_member_pos(guid, group, guids, unit_pos) else { continue };
++        let d = ((x - ctx.wx).powi(2) + (y - ctx.wy).powi(2)).sqrt();
++        if d / ctx.radius_yd > super::BLIP_EDGE_RATIO {
++            continue;
++        }
++        let rect = Rect::from_center_size(
++            ctx.center + ctx.offset([x, y, 0.0]),
++            Vec2::splat(ctx.side * (PARTY_DOT_PX / BLIP_BASIS_PX)),
++        );
++        quads.overlays.push(UiQuad {
++            rect,
++            z_key: ctx.z,
++            texture: Some(icons.clone()),
++            uv: UvRect::from_tex_coords(PARTY_DOT_CELL),
++            color: [1.0, 1.0, 1.0, ctx.alpha],
++            ..default()
++        });
++        if ctx.cursor.is_some_and(|c| rect.contains(c)) {
++            hover.push(BlipBlock::Dot(4), BlipName::Unit(guid), false);
++        }
++    }
+ }
+ 
++/// octo/superwow: the guids `TrackUnit` added (`UntrackUnit` removes), shown on the minimap as
++/// party members are.
++pub static OCTO_TRACKED: std::sync::RwLock<std::collections::BTreeSet<u64>> =
++    std::sync::RwLock::new(std::collections::BTreeSet::new());
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/benilla-app/src/minimap/blips/mod.rs b/crates/benilla-app/src/minimap/blips/mod.rs
+index e90292d17..c319c71eb 100644
+--- a/crates/benilla-app/src/minimap/blips/mod.rs
++++ b/crates/benilla-app/src/minimap/blips/mod.rs
+@@ -35,6 +35,7 @@
+ mod dots;
+ 
+ pub(super) use dots::{emit_party_dots, emit_quest_dots, emit_tracking_dots, SelfTracking};
++pub(crate) use dots::OCTO_TRACKED;
+ 
+ use bevy::math::Rect;
+ use bevy::prelude::*;
+-- 
+2.56.1
+

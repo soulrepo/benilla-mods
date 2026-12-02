@@ -17,7 +17,7 @@ pub(crate) fn build(app: &mut App) {
     if let Some(home) = crate::local_state::home() {
         set_imports_dir(home.join("Imports"));
     }
-    app.add_systems(Update, (seat_spell_table, publish_raid_marks));
+    app.add_systems(Update, (seat_spell_table, publish_raid_marks, publish_tracked));
 }
 
 /// Hand `SpellInfo` the whole `Spell.dbc` (name, rank, icon) and each spell's `SpellRange.dbc`
@@ -46,6 +46,16 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
 }
 
 /// Keep the `markN` tokens on the group's raid target board.
+/// `TrackUnit`'s guids into the minimap's tracked set.
+fn publish_tracked() {
+    let Ok(src) = benilla_ui::script::octo_mods::superwow::TRACKED.read() else { return };
+    if let Ok(mut dst) = crate::minimap::blips::OCTO_TRACKED.write() {
+        if *dst != *src {
+            *dst = src.clone();
+        }
+    }
+}
+
 fn publish_raid_marks(group: Option<Res<crate::ui_party::GroupState>>, mut last: Local<[u64; 8]>) {
     let Some(group) = group else { return };
     if group.raid_targets != *last {

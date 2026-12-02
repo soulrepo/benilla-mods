@@ -78,6 +78,10 @@ pub(crate) fn install_glue(lua: &Lua) -> mlua::Result<()> {
 }
 
 /// Publish the raid target board, star to skull, for the `mark1`-`mark8` tokens (core patch 0002).
+/// `TrackUnit`'s guids; the app half hands them to the minimap.
+pub static TRACKED: std::sync::RwLock<std::collections::BTreeSet<u64>> =
+    std::sync::RwLock::new(std::collections::BTreeSet::new());
+
 pub fn set_raid_marks(marks: [u64; 8]) {
     if let Ok(mut m) = crate::script::unit::RAID_MARKS.write() {
         *m = marks;
@@ -344,6 +348,28 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     // CombatLogAdd(text [, addToRawLog]): a line in the combat log file. benilla's combat log
     // file is written from the combat log itself (classicapi), so the line is dropped.
     g.set("CombatLogAdd", lua.create_function(|_, _: mlua::MultiValue| Ok(()))?)?;
+
+    // TrackUnit(unit) / UntrackUnit(unit): the unit shows on the minimap as a party member does.
+    for (name, add) in [("TrackUnit", true), ("UntrackUnit", false)] {
+        g.set(
+            name,
+            lua.create_function(move |lua, token: String| {
+                let guid = {
+                    let model = lua.app_data_ref::<crate::script::Model>().expect("model app_data");
+                    crate::script::unit::guid_of(lua, &model, &token).ok().flatten()
+                };
+                let Some(guid) = guid.filter(|g| *g != 0) else { return Ok(false) };
+                if let Ok(mut t) = TRACKED.write() {
+                    if add {
+                        t.insert(guid);
+                    } else {
+                        t.remove(&guid);
+                    }
+                }
+                Ok(true)
+            })?,
+        )?;
+    }
 
     // SpellInfo(spellId) -> name, rank, texture, minRange, maxRange, for any spell in the
     // client's Spell.dbc, not only the player's book. Nothing for an unknown id. Without a range
