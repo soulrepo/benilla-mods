@@ -13,11 +13,13 @@ pub(crate) fn build(app: &mut App) {
         .net_handler(K::SpellGo, cast_event)
         .net_handler(K::SpellFailedOther, cast_event)
         .net_handler(K::CastResult, cast_event)
-        .net_handler(K::ChannelStart, cast_event);
+        .net_handler(K::ChannelStart, cast_event)
+        .net_handler(K::SpellHealLog, healing_text)
+        .net_handler(K::PeriodicAuraLog, healing_text);
     if let Some(home) = crate::local_state::home() {
         set_imports_dir(home.join("Imports"));
     }
-    app.add_systems(Update, (seat_spell_table, publish_raid_marks, publish_tracked, mirror_cvars, publish_self));
+    app.add_systems(Update, (seat_spell_table, publish_raid_marks, publish_tracked, mirror_cvars, publish_self, loot_sparkle));
 }
 
 /// The live CVars, each applied when its own value changes (the mod writes the reference's
@@ -57,6 +59,11 @@ fn mirror_cvars(
     // reference's solver (2 and 3, SuperAPI's "Smart" and "Compact", have no published algorithm).
     if let Some(m) = changed("NameplateMotion") {
         crate::vplates::OCTO_PLATE_SPREAD.store(m != 0.0, Relaxed);
+    }
+    // `SelectionCircleStyle`: the DLL's own branches (`0x10001c70`, `0x10001d90`) read it as an
+    // integer, so anything past 4 draws as 4 (`crate::target::ring::OCTO_RING_STYLE`).
+    if let Some(v) = changed("SelectionCircleStyle") {
+        crate::target::ring::OCTO_RING_STYLE.store((v as i32).clamp(0, 255) as u8, Relaxed);
     }
     // `BackgroundSound`: keep the audio playing while the window is unfocused, the same knob as
     // `Sound_EnableSoundWhenGameIsInBG`.
@@ -200,4 +207,152 @@ fn publish_self(
     for (slot, id) in WEAPON_TEMP_ENCHANT.iter().zip(ids) {
         slot.store(id, Relaxed);
     }
+}
+
+/// SuperWoW's `HealingText`, as the DLL does it: it detours the heal line (`0x62c770`) and the
+/// periodic heal tick (`0x627240`) and, with the CVar at 1, floats the bare amount over a healed
+/// unit that is not the player, when the healer is the player or one of its pets (`0x5efea0`
+/// class 0 or 1). `SubmitWorldText` (`0x6c7840`), colour `0xFF19FF19`, category 2 on a direct
+/// crit and 0 otherwise; a periodic tick needs the spell's record, as `0x627240` is only reached
+/// with one.
+fn healing_text(
+    In(ev): In<benilla_protocol::SessionEvent>,
+    cvars: Option<Res<crate::cvars::Cvars>>,
+    index: Res<crate::net::GuidIndex>,
+    self_guid: Res<crate::net::SelfGuid>,
+    stores: Query<&mut crate::net::ObjectStore>,
+    spells: Option<Res<crate::ui_action::Spells>>,
+    mut text: MessageWriter<crate::combat_text::CombatTextSpawn>,
+) {
+    use benilla_protocol::messages::PeriodicTick;
+    use benilla_protocol::SessionEvent as E;
+    const GREEN: u32 = 0xFF19_FF19;
+    if cvars.as_deref().and_then(|c| c.get("HealingText")).map(crate::cvars::record_float) != Some(1.0) {
+        return;
+    }
+    let mut float = |healer: u64, target: u64, amount: u32, crit: bool| {
+        if self_guid.0 == Some(target) {
+            return;
+        }
+        let Some(&anchor) = index.0.get(&target) else { return };
+        if crate::combat_log::text::classify_source(healer, &index, &self_guid, &stores).is_none() {
+            return;
+        }
+        text.write(crate::combat_text::CombatTextSpawn {
+            anchor,
+            text: crate::combat_text::TextBody::Literal(amount.to_string()),
+            category: if crit { 2 } else { 0 },
+            color: Some(GREEN),
+        });
+    };
+    match ev {
+        E::SpellHealLog(s) => float(s.healer, s.target, s.amount, s.critical),
+        E::PeriodicAuraLog(s) => {
+            if !spells.as_deref().is_some_and(|sp| sp.catalog.get(s.spell_id).is_some()) {
+                return;
+            }
+            for tick in &s.ticks {
+                if let PeriodicTick::Heal { amount } = *tick {
+                    float(s.caster, s.target, amount, false);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// SuperWoW's `LootSparkle`, as the DLL does it (`0x10001df0`): with the CVar nonzero, a
+/// GameObject of `GAMEOBJECT_TYPE_CHEST` (chests, herbs and veins) wears the corpse's
+/// `"HARDCODED Loot Art"` (hardcoded effect 4) while
+/// - its release is not pending (`0x614f40`, object flag `0x10`),
+/// - `GO_FLAG_NO_INTERACT` (`0x10`) is clear,
+/// - with `GO_FLAG_INTERACT_COND` (`0x04`) set, its dynamic flags are nonzero (the server's
+///   per-viewer activation), and
+/// - the lock resolver (`0x5f83d0`) finds no unmet lock, or matched an opener the player knows
+///   (the profession, even below the skill the node asks).
+///
+/// Re-judged as an object changes and, for the player's own skills and spells, every half second.
+#[allow(clippy::too_many_arguments)]
+fn loot_sparkle(
+    cvars: Option<Res<crate::cvars::Cvars>>,
+    visuals: Option<Res<crate::creature_anim::spell_visual::SpellVisuals>>,
+    gos: Query<(
+        Entity,
+        &crate::net::ObjectStore,
+        &crate::net::NetEntity,
+        Has<crate::net::ReleasePending>,
+        Option<&crate::go_anim::GoAnim>,
+    )>,
+    changed: Query<
+        (),
+        Or<(
+            Changed<crate::net::ObjectStore>,
+            Added<crate::net::ReleasePending>,
+            Changed<crate::go_anim::GoAnim>,
+        )>,
+    >,
+    me: Query<&crate::net::ObjectStore, With<crate::net::SelfPlayer>>,
+    inputs: crate::target::lock::GoLockInputs,
+    actions: Option<Res<crate::ui_action::PlayerActions>>,
+    time: Res<Time>,
+    mut fx: MessageWriter<crate::creature_anim::spell_visual::SpellKitFx>,
+    mut armed: Local<bevy::ecs::entity::EntityHashSet>,
+    mut next_sweep: Local<f32>,
+) {
+    use crate::target::lock::LockOutcome;
+    const GO_TYPE_CHEST: i32 = 3;
+    let Some(visuals) = visuals else { return };
+    let on = cvars.as_deref().and_then(|c| c.get("LootSparkle")).map_or(true, |v| crate::cvars::record_float(v) as i32 != 0);
+    let now = time.elapsed_secs();
+    let due = now >= *next_sweep
+        || !changed.is_empty()
+        || cvars.as_ref().is_some_and(|c| c.is_changed())
+        || visuals.is_changed()
+        || inputs.templates.is_changed();
+    if !due {
+        return;
+    }
+    *next_sweep = now + 0.5;
+    let me = me.single().ok();
+    let openers: &[u32] = actions.as_deref().map_or(&[], |a| &a.openers);
+    for (entity, store, net, pending, anim) in &gos {
+        if net.kind != benilla_protocol::EntityKind::GameObject {
+            continue;
+        }
+        let f = &store.0;
+        let show = on
+            && f.gameobject_type_id() == GO_TYPE_CHEST
+            && !pending
+            && f.gameobject_flags() & 0x10 == 0
+            && (f.gameobject_flags() & 0x04 == 0 || f.gameobject_dynamic_flags() != 0)
+            && {
+                let lock = inputs.templates.of(f).map_or(0, |t| t.lock_id);
+                let slots = inputs.locks.as_deref().and_then(|l| l.0.slots(lock)).filter(|_| lock != 0);
+                match slots {
+                    None => true,
+                    Some(slots) => {
+                        let mut matched = None;
+                        let facts = crate::target::lock::go_facts(Some((store, crate::go_anim::go_state(anim, store))));
+                        let outcome = crate::target::lock::resolve_lock(
+                            slots,
+                            openers,
+                            inputs.spells.as_deref(),
+                            inputs.skill_lines.as_ref().map(|s| &s.catalog),
+                            me,
+                            &inputs.objects,
+                            facts,
+                            &mut matched,
+                        );
+                        !matches!(outcome, LockOutcome::Unmet) || matched.is_some()
+                    }
+                }
+            };
+        let flip = if show { armed.insert(entity) } else { armed.remove(&entity) };
+        if flip {
+            if let Some(ev) = crate::creature_anim::spell_visual::octo_loot_sparkle(entity, show, &visuals) {
+                fx.write(ev);
+            }
+        }
+    }
+    armed.retain(|e| gos.contains(*e));
 }

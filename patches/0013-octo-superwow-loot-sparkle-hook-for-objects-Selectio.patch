@@ -1,0 +1,157 @@
+From c2a2288c0953c6f54e68c689914c19c7ea83cc13 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 21:39:53 +0100
+Subject: [PATCH] octo/superwow: loot sparkle hook for objects,
+ SelectionCircleStyle ring styles
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../src/creature_anim/spell_visual.rs         | 16 ++++++
+ crates/benilla-app/src/target/ring.rs         | 51 +++++++++++++++----
+ 2 files changed, 58 insertions(+), 9 deletions(-)
+
+diff --git a/crates/benilla-app/src/creature_anim/spell_visual.rs b/crates/benilla-app/src/creature_anim/spell_visual.rs
+index b50002dba..a2abef7dc 100644
+--- a/crates/benilla-app/src/creature_anim/spell_visual.rs
++++ b/crates/benilla-app/src/creature_anim/spell_visual.rs
+@@ -1671,6 +1671,22 @@ pub(super) fn arm_loot_fx(
+     }
+ }
+ 
++/// The loot sparkle hung on (`on`) or reaped from an object outside the unit and corpse arms, for
++/// a mod that sparkles more (SuperWoW's `LootSparkle`): a bare model with no sequence, as a
++/// corpse's. `None` without the art row.
++pub(crate) fn octo_loot_sparkle(entity: Entity, on: bool, visuals: &SpellVisuals) -> Option<SpellKitFx> {
++    if !on {
++        return Some(SpellKitFx::Reap {
++            entity,
++            spell_id: LOOT_FX_KEY,
++            class: FxClass::Hold,
++            force: true,
++            at: None,
++        });
++    }
++    visuals.0.loot_art_effect().map(|art| sparkle(entity, art, FxStage::OneShot, None))
++}
++
+ /// The loot sparkle's play: a unit's loops its first sequence (`0x600640`).
+ fn sparkle(
+     entity: Entity,
+diff --git a/crates/benilla-app/src/target/ring.rs b/crates/benilla-app/src/target/ring.rs
+index 4b7b83a92..7b37baa6c 100644
+--- a/crates/benilla-app/src/target/ring.rs
++++ b/crates/benilla-app/src/target/ring.rs
+@@ -40,8 +40,20 @@ struct RingKey {
+ #[derive(Resource)]
+ pub(super) struct RingAssets {
+     texture: Handle<Image>,
++    /// SuperWoW's two full-circle textures, loaded the first time their style is asked for.
++    styled: [Option<Handle<Image>>; 2],
+ }
+ 
++/// SuperWoW's `SelectionCircleStyle` (1 to 4), as its DLL draws it: 1 is the reference's ring,
++/// its open side turned from the camera (`0x615070`). 2 and 3 swap the texture for
++/// `Textures\UnitSelectTextur1.blp` and `UnitSelectTextur2.blp` (`0x10001d90`, patched into
++/// `0x614e01`/`0x614e46`) and halve the texture matrix (`0x10001c70`); 2, 3 and 4 turn the ring by
++/// `π − facing` (`0x607eb0`) in place of the camera's bearing, so it points where the unit faces.
++pub(crate) static OCTO_RING_STYLE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
++/// SuperWoW's full-circle textures, styles 2 and 3; not shipped with the game.
++const RING_STYLED_TEXTURES: [&str; 2] =
++    ["mpq://textures/unitselecttextur1.blp", "mpq://textures/unitselecttextur2.blp"];
++
+ /// The reference's selection-circle texture, loaded at `0x6146d0`: a white ring, tinted per vertex.
+ const RING_TEXTURE: &str = "mpq://textures/unitselecttexture.blp";
+ /// Ring radius for a unit with no model: the reference's degenerate-box answer, 1.2 (`0x60aee0`).
+@@ -208,7 +220,7 @@ pub(crate) fn selection_variant(
+ /// Load the ring texture and seed the ring record.
+ pub(super) fn setup_ring(mut commands: Commands, asset_server: Res<AssetServer>) {
+     let texture = asset_server.load::<Image>(RING_TEXTURE);
+-    commands.insert_resource(RingAssets { texture });
++    commands.insert_resource(RingAssets { texture, styled: [None, None] });
+     commands.init_resource::<RingState>();
+ }
+ 
+@@ -278,10 +290,20 @@ pub(super) fn update_ring(
+                 };
+                 let radius = local * (unit.scale.x * mount_scale).max(0.01);
+                 *fade_angle = ring_fade_angle(&camera).unwrap_or(*fade_angle);
++                // SuperWoW's styles 2-4 turn the ring by the unit's own facing (`π − facing`) where
++                // the reference turns it by the camera's bearing to the unit: the bearing of a
++                // camera standing in front of the unit, looking back at it.
++                let style = OCTO_RING_STYLE.load(std::sync::atomic::Ordering::Relaxed);
++                let angle = if style >= 2 {
++                    let f = -(unit.rotation * Vec3::NEG_Z);
++                    -std::f32::consts::FRAC_PI_2 - f.z.atan2(f.x)
++                } else {
++                    *fade_angle
++                };
+                 let key = RingKey {
+                     feet: unit.translation,
+                     radius,
+-                    fade_angle: *fade_angle,
++                    fade_angle: angle,
+                     surfaces: decals.receiver_count(),
+                 };
+                 let projected = if state.shown && key == state.key {
+@@ -289,9 +311,7 @@ pub(super) fn update_ring(
+                 } else {
+                     state.verts.clear();
+                     state.key = key;
+-                    project_ring(&mut state.verts, &decals, unit.translation, radius, {
+-                        *fade_angle
+-                    })
++                    project_ring(&mut state.verts, &decals, unit.translation, radius, angle)
+                 };
+                 let rel = world.get();
+                 let me = world.me();
+@@ -393,13 +413,14 @@ fn project_ring(
+ 
+ /// Draw the cached projection tinted, one additive draw on the ring rung above the blob shadows.
+ pub(super) fn push_ring(
+-    assets: Option<Res<RingAssets>>,
++    assets: Option<ResMut<RingAssets>>,
++    asset_server: Res<AssetServer>,
+     state: Option<Res<RingState>>,
+     shadows: Option<Res<crate::blob_shadow::ShadowSettings>>,
+     cam: Query<Entity, With<WorldCamera>>,
+     mut draw: benilla_world::particles::buffer::WorldEffectDraw,
+ ) {
+-    let (Some(assets), Some(state)) = (assets, state) else {
++    let (Some(mut assets), Some(state)) = (assets, state) else {
+         return;
+     };
+     let Ok(cam) = cam.single() else { return };
+@@ -407,8 +428,20 @@ pub(super) fn push_ring(
+         return;
+     }
+     let tint = state.color.to_linear();
++    // SuperWoW's styles 2 and 3: their own texture at half the texture matrix (about the ring's
++    // centre, the matrix origin). A texture that fails to load leaves the reference's ring.
++    let style = OCTO_RING_STYLE.load(std::sync::atomic::Ordering::Relaxed);
++    let mut uv_scale = 1.0;
++    let mut texture = assets.texture.id();
++    if let Some(i) = matches!(style, 2 | 3).then(|| usize::from(style - 2)) {
++        let styled = assets.styled[i].get_or_insert_with(|| asset_server.load::<Image>(RING_STYLED_TEXTURES[i]));
++        if !asset_server.load_state(styled.id()).is_failed() {
++            texture = styled.id();
++            uv_scale = 0.5;
++        }
++    }
+     let mut batch = draw
+-        .batch(cam, assets.texture.id())
++        .batch(cam, texture)
+         .additive()
+         .anchored(state.key.feet)
+         // The ring goes through the same decal draw as the blob shadow (`0x608f28` → `0x6d7480`),
+@@ -421,7 +454,7 @@ pub(super) fn push_ring(
+         );
+     batch.extend(state.verts.iter().map(|v| EffectVertex {
+         pos: v.pos,
+-        uv: v.uv,
++        uv: v.uv.map(|c| 0.5 + (c - 0.5) * uv_scale),
+         // The selector's colour as each vertex's diffuse, as in the reference; alpha is the fade.
+         color: [tint.red, tint.green, tint.blue, v.color[3]],
+     }));
+-- 
+2.56.1
+

@@ -138,23 +138,24 @@ fn quest_at(model: &Model, index: u32) -> Option<(u32, &crate::script::quest_log
     Some((row.quest_id, model.quest_store.records.get(&row.quest_id)?))
 }
 
-/// The CVars the DLL registers (its string pool, beside `FoV`'s own default `1.57079`), each at
-/// the value of a client that never touched it. `FoV`, the reaches and the bubble kinds are live
-/// (`app/mod.rs`); the rest are kept so addons and SuperAPI's panel can read and write them.
+/// The CVars the DLL registers, with the defaults its registration passes (`0x10004b72`-
+/// `0x10004cf8`), each at the value of a client that never touched it. All but `UncapSounds`
+/// and `InterfaceVolume` are live (`app/mod.rs`): this client has no channel cap to lift and no
+/// separate interface-sound bus, so those two are kept for addons and SuperAPI's panel only.
 const CVARS: &[(&str, &str)] = &[
     ("FoV", "1.57079"),
     ("NameplateRange", "20"),
     ("NameplateMotion", "1"),
-    ("ChatBubbleRange", "20"),
-    ("ChatBubblesRaid", "0"),
-    ("ChatBubblesBattleground", "0"),
-    ("ChatBubblesWhisper", "0"),
+    ("ChatBubbleRange", "60"),
+    ("ChatBubblesRaid", "1"),
+    ("ChatBubblesBattleground", "1"),
+    ("ChatBubblesWhisper", "1"),
     ("ChatBubblesCreatures", "1"),
     ("BackgroundSound", "0"),
     ("UncapSounds", "0"),
     ("InterfaceVolume", "1.0"),
     ("LootSparkle", "1"),
-    ("HealingText", "0"),
+    ("HealingText", "1"),
     ("SelectionCircleStyle", "1"),
 ];
 
