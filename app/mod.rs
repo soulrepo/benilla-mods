@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
-use benilla_ui::script::octo_mods::unitxp::{set_board, Board, UnitGeo};
+use benilla_ui::script::octo_mods::unitxp::{with_board_mut, UnitGeo};
 
 /// Units farther than this from the player are left off the board.
 const BOARD_RANGE: f32 = 100.0;
@@ -68,70 +68,77 @@ fn publish(
     let cam_fwd = cam.map(|c| c.forward().as_vec3());
     let eye = me_tf.translation + Vec3::Y * CHEST;
 
-    let mut board = Board {
-        me: me_guid.0,
-        units: HashMap::new(),
-        camera: benilla_assets::coords::bevy_to_wow(cam_pos),
-    };
-    for (guid, tf, store) in &units {
-        if !store.is_unit() {
-            continue;
+    let cam_wow = benilla_assets::coords::bevy_to_wow(cam_pos);
+    let board_range_sq = BOARD_RANGE * BOARD_RANGE;
+    let sight_range_sq = SIGHT_RANGE * SIGHT_RANGE;
+
+    with_board_mut(|board| {
+        board.me = me_guid.0;
+        board.camera = cam_wow;
+        board.units.clear();
+        for (guid, tf, store) in &units {
+            if !store.is_unit() {
+                continue;
+            }
+            let d2 = tf.translation.distance_squared(me_tf.translation);
+            if d2 > board_range_sq {
+                continue;
+            }
+            let f = tf.forward();
+            // A Bevy forward `f` is the WoW heading atan2(-f.x, -f.z).
+            let facing = (-f.x).atan2(-f.z).rem_euclid(std::f32::consts::TAU);
+            let in_sight = if guid.0 == me_guid.0 {
+                Some(true)
+            } else if d2 <= sight_range_sq {
+                // Stagger expiry per guid so nearby units don't all raycast on the same frame.
+                let phase = ((guid.0 & 15) as f32) * (SIGHT_EVERY / 16.0);
+                let fresh = sight
+                    .get(&guid.0)
+                    .filter(|(at, _)| now - at < SIGHT_EVERY + phase)
+                    .map(|s| s.1);
+                Some(fresh.unwrap_or_else(|| {
+                    let chest = tf.translation + Vec3::Y * CHEST;
+                    let span = chest - eye;
+                    let clear = match Dir3::new(span) {
+                        Ok(dir) => !collide
+                            .ray_body_blocked(eye, dir, (span.length() - 0.5).max(0.0)),
+                        Err(_) => true,
+                    };
+                    sight.insert(guid.0, (now, clear));
+                    clear
+                }))
+            } else {
+                None
+            };
+            let view_angle = cam_fwd
+                .and_then(|fwd| {
+                    let to = (tf.translation - cam_pos).normalize_or_zero();
+                    (to != Vec3::ZERO).then(|| fwd.dot(to).clamp(-1.0, 1.0).acos())
+                })
+                .unwrap_or(0.0);
+            board.units.insert(
+                guid.0,
+                UnitGeo {
+                    pos: benilla_assets::coords::bevy_to_wow(tf.translation),
+                    facing,
+                    combat_reach: store.0.unit_combat_reach(),
+                    bounding_radius: store.0.unit_bounding_radius(),
+                    is_player: benilla_protocol::guid::is_player(guid.0),
+                    in_sight,
+                    view_angle,
+                    target: store.0.unit_target().unwrap_or(0),
+                    in_combat: store.0.unit_flags() & 0x0008_0000 != 0,
+                    moving: last_pos
+                        .insert(guid.0, tf.translation)
+                        .is_some_and(|p| p.distance_squared(tf.translation) > 1e-4),
+                },
+            );
         }
-        let d = tf.translation.distance(me_tf.translation);
-        if d > BOARD_RANGE {
-            continue;
+        if sight.len() > 512 {
+            sight.retain(|g, _| board.units.contains_key(g));
         }
-        let f = tf.forward();
-        // A Bevy forward `f` is the WoW heading atan2(-f.x, -f.z).
-        let facing = (-f.x).atan2(-f.z).rem_euclid(std::f32::consts::TAU);
-        let in_sight = if guid.0 == me_guid.0 {
-            Some(true)
-        } else if d <= SIGHT_RANGE {
-            let fresh = sight.get(&guid.0).filter(|(at, _)| now - at < SIGHT_EVERY).map(|s| s.1);
-            Some(fresh.unwrap_or_else(|| {
-                let chest = tf.translation + Vec3::Y * CHEST;
-                let span = chest - eye;
-                let clear = match Dir3::new(span) {
-                    Ok(dir) => collide
-                        .ray_body(eye, dir, (span.length() - 0.5).max(0.0))
-                        .is_none(),
-                    Err(_) => true,
-                };
-                sight.insert(guid.0, (now, clear));
-                clear
-            }))
-        } else {
-            None
-        };
-        let view_angle = cam_fwd
-            .and_then(|fwd| {
-                let to = (tf.translation - cam_pos).normalize_or_zero();
-                (to != Vec3::ZERO).then(|| fwd.dot(to).clamp(-1.0, 1.0).acos())
-            })
-            .unwrap_or(0.0);
-        board.units.insert(
-            guid.0,
-            UnitGeo {
-                pos: benilla_assets::coords::bevy_to_wow(tf.translation),
-                facing,
-                combat_reach: store.0.unit_combat_reach(),
-                bounding_radius: store.0.unit_bounding_radius(),
-                is_player: benilla_protocol::guid::is_player(guid.0),
-                in_sight,
-                view_angle,
-                target: store.0.unit_target().unwrap_or(0),
-                in_combat: store.0.unit_flags() & 0x0008_0000 != 0,
-                moving: last_pos
-                    .insert(guid.0, tf.translation)
-                    .is_some_and(|p| p.distance_squared(tf.translation) > 1e-4),
-            },
-        );
-    }
-    if sight.len() > 512 {
-        sight.retain(|g, _| board.units.contains_key(g));
-    }
-    if last_pos.len() > 512 {
-        last_pos.retain(|g, _| board.units.contains_key(g));
-    }
-    set_board(board);
+        if last_pos.len() > 512 {
+            last_pos.retain(|g, _| board.units.contains_key(g));
+        }
+    });
 }

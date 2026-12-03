@@ -55,6 +55,13 @@ pub fn set_board(board: Board) {
     }
 }
 
+/// Update the board in place so the app reuses its `HashMap` capacity across frames.
+pub fn with_board_mut(f: impl FnOnce(&mut Board)) {
+    if let Ok(mut b) = BOARD.write() {
+        f(b.get_or_insert_with(Board::default));
+    }
+}
+
 fn read<T>(f: impl FnOnce(&Board) -> T) -> Option<T> {
     BOARD.read().ok()?.as_ref().map(f)
 }
