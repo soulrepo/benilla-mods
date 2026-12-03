@@ -1,4 +1,4 @@
-From f7f4f0888f7659978bbbcffb7525b44eb80a8a18 Mon Sep 17 00:00:00 2001
+From b9aff773122cd8328e4f589612ac57a0ab84ad22 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 10:48:15 +0100
 Subject: [PATCH] octo/classicapi: strings share a metatable, as in 5.1

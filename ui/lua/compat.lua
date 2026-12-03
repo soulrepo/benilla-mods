@@ -129,8 +129,7 @@ local function patch_scripts(methods)
     end
 end
 
--- Frame:RegisterUnitEvent(event, unit...): registers the event. Approximate: the unit filter is
--- not applied, so the handler also hears other units (handlers mostly check arg1 anyway).
+-- Frame:RegisterUnitEvent(event, unit...): the event for those units only (core tick.rs filter).
 do
     local KINDS = { "Frame", "Button", "CheckButton", "EditBox", "ScrollFrame", "Slider",
         "StatusBar", "MessageFrame", "ScrollingMessageFrame", "Model", "PlayerModel",
@@ -139,8 +138,28 @@ do
         local ok, f = pcall(CreateFrame, kind)
         local methods = ok and f and getmetatable(f) and getmetatable(f).__index
         if type(methods) == "table" then
-            if not methods.RegisterUnitEvent then
-                methods.RegisterUnitEvent = function(self, event) return self:RegisterEvent(event) end
+            if not methods.__classicapi_unit_events then
+                methods.__classicapi_unit_events = true
+                -- RegisterUnitEvent(event, unit...): the event, heard for those units only (arg1);
+                -- Unregister* drop the filter with the registration.
+                methods.RegisterUnitEvent = function(self, event, ...)
+                    local r = self:RegisterEvent(event)
+                    __classicapi_unit_event(self, event, unpack(arg))
+                    return r
+                end
+                local unregister, unregisterAll = methods.UnregisterEvent, methods.UnregisterAllEvents
+                if unregister then
+                    methods.UnregisterEvent = function(self, event)
+                        __classicapi_unit_event_clear(self, event)
+                        return unregister(self, event)
+                    end
+                end
+                if unregisterAll then
+                    methods.UnregisterAllEvents = function(self)
+                        __classicapi_unit_event_clear(self)
+                        return unregisterAll(self)
+                    end
+                end
             end
             patch_scripts(methods)
             -- Register/UnregisterGUIDEvent(event, guid...): the event, unfiltered (see above);

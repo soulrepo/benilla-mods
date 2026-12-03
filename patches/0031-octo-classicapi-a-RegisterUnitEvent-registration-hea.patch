@@ -1,0 +1,47 @@
+From 41a9ed1626453d70f9b5bd172790f7e9d5b9a157 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 16:30:37 +0100
+Subject: [PATCH] octo/classicapi: a RegisterUnitEvent registration hears only
+ its units
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/tick.rs | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/crates/benilla-ui/src/script/tick.rs b/crates/benilla-ui/src/script/tick.rs
+index ce99c021d..f9aff07ba 100644
+--- a/crates/benilla-ui/src/script/tick.rs
++++ b/crates/benilla-ui/src/script/tick.rs
+@@ -339,6 +339,18 @@ pub(crate) fn fire_event_into(lua: &Lua, event: &str, args: Vec<ScriptValue>) {
+         });
+         let id = model.frame_id(h);
+         drop(model);
++        // A frame's `RegisterUnitEvent` hears the event only for the units it named (octo:
++        // ClassicAPI), `arg1` compared caselessly.
++        let filtered_out = OCTO_UNIT_EVENTS.read().ok().is_some_and(|m| {
++            m.as_ref().and_then(|m| m.get(&id)).and_then(|m| m.get(event)).is_some_and(|units| {
++                matches!(args.first(), Some(ScriptValue::Str(u))
++                    if !units.iter().any(|w| w.eq_ignore_ascii_case(u)))
++            })
++        });
++        if filtered_out {
++            at = next;
++            continue;
++        }
+         if let Err(e) = event::fire_event_handler(lua, id, &args) {
+             model_mut().record_lua_error(&e);
+         }
+@@ -703,3 +715,9 @@ mod tests {
+         assert_eq!(heard::take(&s), ["CURSOR_UPDATE"]);
+     }
+ }
++
++/// Frames that registered an event for some units only (ClassicAPI's `RegisterUnitEvent`): frame
++/// id to event to its units.
++pub static OCTO_UNIT_EVENTS: std::sync::RwLock<
++    Option<std::collections::HashMap<u32, std::collections::HashMap<String, Vec<String>>>>,
++> = std::sync::RwLock::new(None);
+-- 
+2.56.1
+

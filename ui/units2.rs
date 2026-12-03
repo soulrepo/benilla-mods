@@ -29,6 +29,56 @@ fn plate_for(lua: &Lua, guid: Option<u64>) -> mlua::Result<Option<Table>> {
 }
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
+    // __classicapi_unit_event(frame, event, units...): RegisterUnitEvent's filter (no units
+    // clears it); __classicapi_unit_event_clear(frame[, event]): Unregister*'s.
+    lua.globals().set(
+        "__classicapi_unit_event",
+        lua.create_function(|lua, args: mlua::MultiValue| {
+            let mut it = args.into_iter();
+            let Some(mlua::Value::Table(frame)) = it.next() else { return Ok(()) };
+            let Some(mlua::Value::String(event)) = it.next() else { return Ok(()) };
+            let units: Vec<String> = it
+                .filter_map(|v| match v {
+                    mlua::Value::String(s) => Some(s.to_string_lossy().to_string()),
+                    _ => None,
+                })
+                .collect();
+            let h = crate::script::object::frame_handle_of(lua, &frame)?;
+            let id = lua.app_data_mut::<crate::script::Model>().expect("model").frame_id(h);
+            if let Ok(mut m) = crate::script::tick::OCTO_UNIT_EVENTS.write() {
+                let m = m.get_or_insert_with(Default::default);
+                let rows = m.entry(id).or_default();
+                if units.is_empty() {
+                    rows.remove(&event.to_string_lossy().to_string());
+                } else {
+                    rows.insert(event.to_string_lossy().to_string(), units);
+                }
+            }
+            Ok(())
+        })?,
+    )?;
+    lua.globals().set(
+        "__classicapi_unit_event_clear",
+        lua.create_function(|lua, (frame, event): (mlua::Table, Option<String>)| {
+            let h = crate::script::object::frame_handle_of(lua, &frame)?;
+            let id = lua.app_data_mut::<crate::script::Model>().expect("model").frame_id(h);
+            if let Ok(mut m) = crate::script::tick::OCTO_UNIT_EVENTS.write() {
+                if let Some(m) = m.as_mut() {
+                    match event {
+                        Some(e) => {
+                            if let Some(rows) = m.get_mut(&id) {
+                                rows.remove(&e);
+                            }
+                        }
+                        None => {
+                            m.remove(&id);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })?,
+    )?;
     let g = lua.globals();
     g.set(
         "UnitSubName",
