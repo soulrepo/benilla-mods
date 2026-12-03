@@ -56,8 +56,17 @@ do
         t:Hide()
         icons[i] = t
     end
+    local prevUsed = 0
     holder:SetScript("OnUpdate", function()
         local list = __classicapi_soft_icons()
+        if not list or not list[1] then
+            if prevUsed > 0 then
+                for i = 1, prevUsed do icons[i]:Hide() end
+                prevUsed = 0
+            end
+            return
+        end
+        if not UIParent then return end
         local low = GetCVar("SoftTargetLowPriorityIcons") == "1"
         local size = tonumber(GetCVar("SoftTargetNameplateSize") or "") or 19
         if size <= 0 then size = 19 end
@@ -78,6 +87,7 @@ do
                 t:Show()
             end
         end
-        for i = used + 1, 3 do icons[i]:Hide() end
+        for i = used + 1, prevUsed do icons[i]:Hide() end
+        prevUsed = used
     end)
 end

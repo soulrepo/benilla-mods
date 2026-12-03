@@ -28,22 +28,26 @@ pub static SOFT_ICONS: std::sync::Mutex<Vec<SoftIcon>> = std::sync::Mutex::new(V
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();
-    // __classicapi_soft_icons() -> { { side, x, y, stem }, ... }
+    // __classicapi_soft_icons() -> { { side, x, y, stem }, ... } or nil when empty
     g.set(
         "__classicapi_soft_icons",
         lua.create_function(|lua, ()| {
-            let out = lua.create_table()?;
-            if let Ok(icons) = SOFT_ICONS.lock() {
-                for (i, icon) in icons.iter().enumerate() {
-                    let t = lua.create_table()?;
-                    t.set("side", icon.side)?;
-                    t.set("x", icon.x)?;
-                    t.set("y", icon.y)?;
-                    t.set("stem", icon.stem.as_str())?;
-                    out.raw_set(i + 1, t)?;
-                }
+            let Ok(icons) = SOFT_ICONS.lock() else {
+                return Ok(None);
+            };
+            if icons.is_empty() {
+                return Ok(None);
             }
-            Ok(out)
+            let out = lua.create_table()?;
+            for (i, icon) in icons.iter().enumerate() {
+                let t = lua.create_table()?;
+                t.set("side", icon.side)?;
+                t.set("x", icon.x)?;
+                t.set("y", icon.y)?;
+                t.set("stem", icon.stem.as_str())?;
+                out.raw_set(i + 1, t)?;
+            }
+            Ok(Some(out))
         })?,
     )?;
     // __classicapi_soft_interact() -> "0x…" or nil
