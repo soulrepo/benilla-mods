@@ -1,4 +1,4 @@
-From 8b0044cd40d1fd1cc51249ee5fa906100148bd84 Mon Sep 17 00:00:00 2001
+From fb59968a5944d14afedeb31d5313121d82afd7f2 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 16:49:46 +0100
 Subject: [PATCH] octo/nampower: hooks on TryCast's return and on

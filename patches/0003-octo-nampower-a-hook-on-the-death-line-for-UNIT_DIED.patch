@@ -1,4 +1,4 @@
-From 8d9f9c1aae9768606f86e5fd88949f985165fb1f Mon Sep 17 00:00:00 2001
+From 0ec94499b918cf98ce69a222f20b18f3d1c5c4ca Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 11:13:27 +0100
 Subject: [PATCH] octo/nampower: a hook on the death line for UNIT_DIED
