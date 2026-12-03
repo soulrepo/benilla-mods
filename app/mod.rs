@@ -352,11 +352,15 @@ fn icon_tables(
 
 /// `GetUnitData`'s descriptors: each unit's, written when it changes, dropped when it goes.
 fn publish_units(
-    units: Query<(Entity, &crate::net::Guid, Ref<crate::net::ObjectStore>)>,
+    units: Query<(Entity, &crate::net::Guid, &crate::net::ObjectStore), Changed<crate::net::ObjectStore>>,
     mut removed: RemovedComponents<crate::net::ObjectStore>,
     mut by_entity: Local<HashMap<Entity, u64>>,
 ) {
     use benilla_ui::script::octo_mods::nampower::unitdata::UNITS;
+    let removed_any = !removed.is_empty();
+    if !removed_any && units.is_empty() {
+        return;
+    }
     let Ok(mut map) = UNITS.write() else { return };
     let map = map.get_or_insert_with(HashMap::new);
     for e in removed.read() {
@@ -365,21 +369,21 @@ fn publish_units(
         }
     }
     for (entity, guid, store) in &units {
-        if !store.is_unit() || !(store.is_changed() || !map.contains_key(&guid.0)) {
+        if !store.is_unit() {
             continue;
         }
-        let mut words = vec![0u32; 0xBC];
+        let words = map.entry(guid.0).or_insert_with(|| vec![0u32; 0xBC]);
+        words.fill(0);
         for (i, v) in store.0.raw_fields() {
             if let Some(w) = words.get_mut(usize::from(i)) {
                 *w = v;
             }
         }
-        map.insert(guid.0, words);
         by_entity.insert(entity, guid.0);
     }
 }
 
-/// `GetItemStats`' records: every template the client holds, re-published when one lands.
+/// `GetItemStats`' records: every template the client holds, inserted incrementally when new ones land.
 fn publish_items(items: Res<crate::items::Items>, mut seen: Local<Option<u64>>) {
     use benilla_ui::script::octo_mods::nampower::data::{Field, ITEMS};
     let count = items.change_count();
@@ -387,12 +391,16 @@ fn publish_items(items: Res<crate::items::Items>, mut seen: Local<Option<u64>>) 
         return;
     }
     *seen = Some(count);
-    let mut out = HashMap::new();
+    let Ok(mut w) = ITEMS.write() else { return };
+    let out = w.get_or_insert_with(HashMap::new);
     for entry in items.cached_template_ids() {
+        if out.contains_key(&entry) {
+            continue;
+        }
         let Some(t) = items.template(entry, 0, crate::query_cache::Ask::Read) else { continue };
         let i = |v: i64| Field::Int(v);
         let arr = |v: Vec<f64>| Field::Arr(v);
-        let mut m: HashMap<&'static str, Field> = HashMap::new();
+        let mut m: HashMap<&'static str, Field> = HashMap::with_capacity(50);
         m.insert("displayName", Field::Str(t.name.clone()));
         m.insert("description", Field::Str(t.description.clone()));
         m.insert("class", i(t.class.into()));
@@ -470,15 +478,12 @@ fn publish_items(items: Res<crate::items::Items>, mut seen: Local<Option<u64>>) 
         m.insert("duration", i(0));
         out.insert(entry, m);
     }
-    if let Ok(mut w) = ITEMS.write() {
-        *w = Some(out);
-    }
 }
 
 /// `GetSpellModifiers`' tables and `GetSpellPower`'s fields, when they change.
 fn publish_mods(
     mods: Option<Res<crate::spell::SpellModifiers>>,
-    me: Query<&crate::net::ObjectStore, With<crate::net::SelfPlayer>>,
+    me: Query<&crate::net::ObjectStore, (With<crate::net::SelfPlayer>, Changed<crate::net::ObjectStore>)>,
 ) {
     use benilla_ui::script::octo_mods::nampower::data::{MODS, SPELL_POWER};
     if let Some(mods) = mods.filter(|m| m.is_changed()) {
@@ -657,6 +662,9 @@ fn publish_history(
 ) {
     use benilla_ui::script::octo_mods::nampower::cooldown::{Node, HISTORY};
     let (Some(cooldowns), Some(clock)) = (cooldowns, clock) else { return };
+    if !cooldowns.is_changed() {
+        return;
+    }
     let at = |t: std::time::Instant| match t.checked_duration_since(clock.anchor) {
         Some(ahead) => clock.ui_now + ahead.as_secs_f64(),
         None => clock.ui_now - clock.anchor.duration_since(t).as_secs_f64(),
@@ -694,32 +702,65 @@ fn publish_inventory(
     let bank_open = bank.as_deref().is_some_and(|b| b.is_open());
     let any_removed = removed.read().count() > 0;
     let bank_changed = bank.as_ref().is_some_and(|b| b.is_changed());
-    if !any_removed && !bank_changed && !objects.iter().any(|(_, s)| s.is_changed()) {
+    let relevant_changed = objects.iter().any(|(_, s)| {
+        s.is_changed()
+            && (s.0.is_item() || s.0.object_type_mask().is_some_and(|m| m & 0x10 != 0))
+    });
+    if !any_removed && !bank_changed && !relevant_changed {
         return;
     }
-    let by_guid: HashMap<u64, &benilla_protocol::ObjectFields> =
-        objects.iter().map(|(g, s)| (g.0, &s.into_inner().0)).collect();
+    let by_guid: HashMap<u64, &benilla_protocol::ObjectFields> = objects
+        .iter()
+        .filter(|(_, s)| s.0.is_item() || s.0.object_type_mask().is_some_and(|m| m & 0x10 != 0))
+        .map(|(g, s)| (g.0, &s.into_inner().0))
+        .collect();
     let inst = |guid: u64| -> Option<Inst> {
         if guid == 0 {
             return None;
         }
         let f = by_guid.get(&guid).filter(|f| f.is_item())?;
-        let raw: HashMap<u16, u32> = f.raw_fields().collect();
-        let w = |i: u16| raw.get(&i).copied().unwrap_or(0);
-        let charges = (0..5u16).map(|k| (w(16 + k) as i32).wrapping_abs()).max().unwrap_or(0);
+        let (
+            mut stack_count,
+            mut duration,
+            mut flags,
+            mut permanent_enchant_id,
+            mut temp_enchant_id,
+            mut temp_enchant_time_left_ms,
+            mut temp_enchant_charges,
+            mut random_properties_id,
+            mut durability,
+            mut max_durability,
+            mut charges,
+        ) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0i32);
+        for (idx, val) in f.raw_fields() {
+            match idx {
+                14 => stack_count = val,
+                15 => duration = val,
+                16..=20 => charges = charges.max((val as i32).wrapping_abs()),
+                21 => flags = val,
+                22 => permanent_enchant_id = val,
+                25 => temp_enchant_id = val,
+                26 => temp_enchant_time_left_ms = val,
+                27 => temp_enchant_charges = val,
+                44 => random_properties_id = val,
+                46 => durability = val,
+                47 => max_durability = val,
+                _ => {}
+            }
+        }
         Some(Inst {
             item_id: f.object_entry().unwrap_or(0),
-            stack_count: w(14),
-            duration: w(15),
+            stack_count,
+            duration,
             spell_charges: charges,
-            flags: w(21),
-            random_properties_id: w(44),
-            permanent_enchant_id: w(22),
-            temp_enchant_id: w(25),
-            temp_enchant_time_left_ms: w(26),
-            temp_enchant_charges: w(27),
-            durability: w(46),
-            max_durability: w(47),
+            flags,
+            random_properties_id,
+            permanent_enchant_id,
+            temp_enchant_id,
+            temp_enchant_time_left_ms,
+            temp_enchant_charges,
+            durability,
+            max_durability,
         })
     };
     let mut inv = Inventory { bank_open, ..Default::default() };
