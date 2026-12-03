@@ -1,0 +1,154 @@
+From 3b3f3d334e45ab1b276c9a0198b02ab924ec6ec8 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 16:14:12 +0100
+Subject: [PATCH] octo/nampower: every unit's signal and combat feedback reach
+ a mod's hook
+
+nampower fires its GUID events for units no token names, and
+UNIT_COMBAT_GUID carries the hit flags ShowCombatFeedback was handed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/combat_log/feedback.rs  |  4 ++++
+ crates/benilla-app/src/script_calls.rs         |  1 +
+ crates/benilla-app/src/ui_chat/tests.rs        |  2 ++
+ crates/benilla-app/src/ui_unit.rs              | 15 ++++++++++++++-
+ crates/benilla-app/src/ui_unit/field_events.rs |  7 ++++++-
+ 5 files changed, 27 insertions(+), 2 deletions(-)
+
+diff --git a/crates/benilla-app/src/combat_log/feedback.rs b/crates/benilla-app/src/combat_log/feedback.rs
+index 54a3a2d3f..3068af035 100644
+--- a/crates/benilla-app/src/combat_log/feedback.rs
++++ b/crates/benilla-app/src/combat_log/feedback.rs
+@@ -43,6 +43,7 @@ pub(super) fn wound(log: &ChatLog, guid: u64, amount: u32, flags: u32, school: u
+         flags: wound_descriptor(amount, flags),
+         amount,
+         school,
++        hit_info: flags,
+     });
+ }
+ 
+@@ -54,6 +55,7 @@ pub(super) fn heal(log: &ChatLog, guid: u64, amount: u32, crit: bool) {
+         flags: wound_descriptor(amount, if crit { 0x80 } else { 0 }),
+         amount,
+         school: 0,
++        hit_info: if crit { 0x80 } else { 0 },
+     });
+ }
+ 
+@@ -92,6 +94,7 @@ pub(crate) fn swing(
+         flags: wound_descriptor(damage, hit_info),
+         amount: damage,
+         school,
++        hit_info,
+     });
+ }
+ 
+@@ -123,6 +126,7 @@ pub(super) fn miss(log: &ChatLog, guid: u64, code: u8) {
+             flags: "",
+             amount: 0,
+             school: 0,
++            hit_info: 0,
+         });
+     }
+ }
+diff --git a/crates/benilla-app/src/script_calls.rs b/crates/benilla-app/src/script_calls.rs
+index ef529afd1..56a843164 100644
+--- a/crates/benilla-app/src/script_calls.rs
++++ b/crates/benilla-app/src/script_calls.rs
+@@ -5284,6 +5284,7 @@ mod tests {
+             flags: "",
+             amount: 0,
+             school: 0,
++            hit_info: 0,
+         };
+         {
+             let log = f.app.world().resource::<crate::ui_chat::ChatLog>();
+diff --git a/crates/benilla-app/src/ui_chat/tests.rs b/crates/benilla-app/src/ui_chat/tests.rs
+index b04884076..b174cd39a 100644
+--- a/crates/benilla-app/src/ui_chat/tests.rs
++++ b/crates/benilla-app/src/ui_chat/tests.rs
+@@ -3971,6 +3971,7 @@ fn unit_combat_fires_at_its_place_in_the_drain() {
+         flags: "",
+         amount: 0,
+         school: 0,
++        hit_info: 0,
+     };
+     {
+         let log = feed.world.resource_mut::<super::ChatLog>();
+@@ -4025,6 +4026,7 @@ fn unit_combat_fires_for_every_token_naming_the_unit() {
+         flags: "",
+         amount: 12,
+         school: 0,
++        hit_info: 0,
+     };
+     feed.world
+         .resource_mut::<super::ChatLog>()
+diff --git a/crates/benilla-app/src/ui_unit.rs b/crates/benilla-app/src/ui_unit.rs
+index b07878c05..c77cfc2f1 100644
+--- a/crates/benilla-app/src/ui_unit.rs
++++ b/crates/benilla-app/src/ui_unit.rs
+@@ -54,6 +54,9 @@ pub(crate) struct UnitCombatFeedback {
+     pub(crate) amount: u32,
+     /// `arg5`, the school (0 physical); stock draws a `type > 0` number spell-yellow.
+     pub(crate) school: u32,
++    /// The hit flags `0x494600` was handed, which its descriptor is picked from (octo: nampower's
++    /// `UNIT_COMBAT_GUID` passes them on).
++    pub(crate) hit_info: u32,
+ }
+ 
+ /// Adds the unit events' lanes and the unit seats no packet makes; the `Unit*` bindings live in
+@@ -290,7 +293,11 @@ pub(crate) fn combat_text_args(
+ /// row, `"npc"`, `"mouseover"`, so stock `PetFrame.lua:50-53` hears its pet's hits. The chat drain
+ /// calls it at the event's place in its queue.
+ pub(crate) fn fire_unit_combat(script: &mut UiScript, ev: &UnitCombatFeedback) {
+-    for token in script.unit_tokens_of(ev.guid) {
++    let tokens = script.unit_tokens_of(ev.guid);
++    if let Some(hook) = OCTO_UNIT_COMBAT.read().ok().and_then(|h| *h) {
++        hook(script, ev, &tokens);
++    }
++    for token in tokens {
+         script.fire_event(
+             "UNIT_COMBAT",
+             vec![
+@@ -1454,6 +1461,7 @@ mod tests {
+                 flags: "CRITICAL",
+                 amount: 40,
+                 school: 0,
++                hit_info: 0x80,
+             }]
+         );
+     }
+@@ -3196,3 +3204,8 @@ mod tests {
+         assert_eq!(left(&mut app), 2, "the next world's departure fires again");
+     }
+ }
++
++/// A mod's own work on a `UNIT_COMBAT` feedback (nampower's `UNIT_COMBAT_GUID`), with the tokens
++/// naming the unit.
++pub(crate) type OctoUnitCombat = fn(&mut UiScript, &UnitCombatFeedback, &[String]);
++pub(crate) static OCTO_UNIT_COMBAT: std::sync::RwLock<Option<OctoUnitCombat>> = std::sync::RwLock::new(None);
+diff --git a/crates/benilla-app/src/ui_unit/field_events.rs b/crates/benilla-app/src/ui_unit/field_events.rs
+index 7cabb4307..9398d8b23 100644
+--- a/crates/benilla-app/src/ui_unit/field_events.rs
++++ b/crates/benilla-app/src/ui_unit/field_events.rs
+@@ -615,10 +615,15 @@ pub(crate) fn fire(
+     notice: FieldNotice,
+ ) {
+     match notice {
+-        // A unit with no token flags carries no bridge (`0x60c4a0`).
++        // A unit with no token flags carries no bridge (`0x60c4a0`); a mod's signal hook still
++        // hears it (octo: nampower's GUID events fire for every unit, the probe's 148 of 168).
+         FieldNotice::Unit { guid, id } => {
+             if script.unit_has_field_watchers(guid) {
+                 signal_unit(script, guid, id);
++            } else if let (Some(event), Some(hook)) =
++                (unit_event(id), OCTO_UNIT_SIGNAL.read().ok().and_then(|h| *h))
++            {
++                hook(script, guid, id, event, &[]);
+             }
+         }
+         FieldNotice::Signal { guid, id } => signal_unit(script, guid, id),
+-- 
+2.56.1
+

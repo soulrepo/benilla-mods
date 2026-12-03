@@ -29,6 +29,9 @@ pub(crate) fn build(app: &mut App) {
     if let Ok(mut h) = crate::ui_unit::field_events::OCTO_UNIT_SIGNAL.write() {
         *h = Some(unit_signal);
     }
+    if let Ok(mut h) = crate::ui_unit::OCTO_UNIT_COMBAT.write() {
+        *h = Some(unit_combat);
+    }
 }
 
 /// `NP_EnableUnitEventsGuid` and `NP_EnableUnitEventsGuidFiltering` (both 1 unless set).
@@ -564,35 +567,83 @@ fn aura_cast_events(
     spells: Option<Res<crate::ui_action::Spells>>,
     mut vm: crate::script_calls::VmWith<()>,
 ) {
+    use benilla_ui::script::octo_mods::nampower::spell::raw_cols;
     let benilla_protocol::SessionEvent::SpellGo { caster, spell_id, hits, .. } = ev else {
         return;
     };
-    let Some(spells) = spells else { return };
-    let Some(d) = spells.catalog.get(spell_id) else { return };
+    let effects = raw_cols(spell_id, 61, 3);
+    if effects.len() != 3 {
+        return;
+    }
+    // doesSpellApplyAura: an aura-applying effect (6, 35, 119, 128, 129, 132).
+    let applies = |e: u32| matches!(e, 6 | 35 | 119 | 128 | 129 | 132);
+    if !effects.iter().any(|e| applies(*e)) {
+        return;
+    }
+    let (ta, tb) = (raw_cols(spell_id, 82, 3), raw_cols(spell_id, 85, 3));
+    let (aura, amp, misc) = (raw_cols(spell_id, 91, 3), raw_cols(spell_id, 94, 3), raw_cols(spell_id, 106, 3));
     let me = me.0.unwrap_or(0);
-    let duration = spells.durations.get(d.duration_index).map_or(0, |r| r.base_ms.max(0));
-    let targets: Vec<u64> = if hits.is_empty() { vec![caster] } else { hits };
+    let own = caster == me;
+    // GetSpellDuration(spell, ignoreModifiers = not the player's cast).
+    let base = spells
+        .as_deref()
+        .and_then(|s| s.catalog.get(spell_id).map(|d| s.durations.get(d.duration_index).map_or(0, |r| r.base_ms.max(0))))
+        .unwrap_or(0);
+    let duration = if own {
+        benilla_ui::script::octo_mods::nampower::data::apply_mod(spell_id, 1, f64::from(base)) as i64
+    } else {
+        i64::from(base)
+    }
+    .max(0);
+    let cap_status = |guid: u64| -> i64 {
+        let units = benilla_ui::script::octo_mods::nampower::unitdata::UNITS.read();
+        let Some(words) = units.ok().and_then(|u| u.as_ref().and_then(|m| m.get(&guid).cloned())) else { return 0 };
+        let slots = &words[0x2F..0x2F + 48];
+        let buffs = slots[..32].iter().filter(|s| **s != 0).count();
+        let debuffs = slots[32..].iter().filter(|s| **s != 0).count();
+        i64::from(buffs >= 32) | (i64::from(debuffs >= 16) << 1)
+    };
     let mut out = Vec::new();
-    for (i, &effect) in d.effects.iter().enumerate() {
-        if effect != 6 && effect != 35 {
+    let mut push = |i: usize, target: u64, as_caster: bool| {
+        let name = if target == me { "AURA_CAST_ON_SELF" } else { "AURA_CAST_ON_OTHER" };
+        let tstr = if as_caster || target != 0 { guid_str(target) } else { benilla_ui::script::ScriptValue::Nil };
+        out.push((
+            name,
+            vec![
+                int(spell_id),
+                guid_str(caster),
+                tstr,
+                int(effects[i]),
+                int(aura[i]),
+                int(amp[i]),
+                int(misc[i] as i32),
+                int(duration),
+                int(if target != 0 { cap_status(target) } else { 0 }),
+            ],
+        ));
+    };
+    const AOE: [u32; 6] = [15, 16, 24, 28, 36, 54];
+    for i in 0..3 {
+        if !applies(effects[i]) {
             continue;
         }
-        for &t in &targets {
-            let name = if t == me { "AURA_CAST_ON_SELF" } else { "AURA_CAST_ON_OTHER" };
-            out.push((
-                name,
-                vec![
-                    int(spell_id),
-                    guid_str(caster),
-                    guid_str(t),
-                    int(effect),
-                    int(d.effect_apply_aura[i]),
-                    int(d.effect_amplitude[i]),
-                    int(d.effect_misc_value[i]),
-                    int(duration),
-                    int(0),
-                ],
-            ));
+        let (a, b) = (ta[i], tb[i]);
+        if a == 1 {
+            push(i, caster, true);
+            continue;
+        }
+        if hits.is_empty() || a == 0 {
+            push(i, 0, false);
+        } else if (2..=6).contains(&a) || (11..=14).contains(&a) || a == 21 || a == 25 || a == 27 {
+            push(i, hits[0], false);
+        } else if AOE.contains(&a) || AOE.contains(&b) {
+            for &t in hits.iter().filter(|t| **t != caster) {
+                push(i, t, false);
+            }
+        } else {
+            for &t in &hits {
+                push(i, t, false);
+            }
         }
     }
     if out.is_empty() {
@@ -816,4 +867,33 @@ fn publish_inventory(
     if let Ok(mut w) = INVENTORY.write() {
         *w = Some(state.clone());
     }
+}
+
+/// nampower's `UNIT_COMBAT_GUID` (`CGGameUI_ShowCombatFeedbackHook`): every combat feedback, by guid,
+/// with the hit flags the client was handed.
+fn unit_combat(script: &mut benilla_ui::script::UiScript, ev: &crate::ui_unit::UnitCombatFeedback, tokens: &[String]) {
+    use benilla_ui::script::ScriptValue as V;
+    if ev.guid == 0 {
+        return;
+    }
+    let has = |t: &str| tokens.iter().any(|x| x.eq_ignore_ascii_case(t));
+    let index = |prefix: &str| {
+        tokens
+            .iter()
+            .find_map(|t| t.to_ascii_lowercase().strip_prefix(prefix)?.parse::<i64>().ok())
+            .unwrap_or(0)
+    };
+    script.fire_event(
+        "UNIT_COMBAT_GUID",
+        vec![
+            V::Str(format!("0x{:016X}", ev.guid)),
+            V::Str(ev.action.to_string()),
+            V::Int(i64::from(ev.amount)),
+            V::Int(i64::from(ev.school)),
+            V::Int(i64::from(ev.hit_info)),
+            V::Int(i64::from(has("pet"))),
+            V::Int(index("party")),
+            V::Int(index("raid")),
+        ],
+    );
 }

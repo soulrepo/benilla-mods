@@ -158,7 +158,14 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             if super::spell::raw_col(id, 0).is_none() {
                 return Err(mlua::Error::runtime("Invalid spell id"));
             }
-            Ok(modifiers(id, op as usize).map_or((0, 0, 0), |(f, p)| (f, p, 1)))
+            // Spell_C_GetSpellModifierValues hands back the percent as a multiplier of 100; nampower
+            // takes 100 off it when there is a flat part too, or for type 9.
+            let (flat, pct) = modifiers(id, op as usize).unwrap_or((0, 0));
+            let mut pct = 100 + pct;
+            if (flat != 0 || op == 9) && pct >= 100 {
+                pct -= 100;
+            }
+            Ok((flat, pct, i64::from(flat != 0 || pct != 100)))
         })?,
     )?;
     // __nampower_mod_apply(spellId, op, value): the modifier applier (flat, then percent).
@@ -207,6 +214,14 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
     Ok(())
+}
+
+/// The modifier applier, flat then percent, for the app half (AURA_CAST durations).
+pub fn apply_mod(id: u32, op: usize, value: f64) -> f64 {
+    match modifiers(id, op) {
+        Some((f, p)) => ((value + f64::from(f)) * f64::from((p + 100).max(0)) / 100.0).trunc(),
+        None => value,
+    }
 }
 
 /// `GetSpellModifiers 0x6e6b30` over the published tables: the family gates, then the flat and
