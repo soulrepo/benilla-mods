@@ -1,0 +1,76 @@
+From 3f1f52529f9174996b4ba26495f07a995085f568 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 20:49:45 +0100
+Subject: [PATCH] octo/superwow: a guid token names its guid while the object
+ is gone too
+
+SuperWoW's GetGUIDFromName hands any 0x guid on, so UnitName of a unit that
+left view reads the name cache (UNKNOWNOBJECT) instead of nil; ShaguScan's
+bars concatenated that nil for the half second before their rescan.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/unit/bindings.rs | 15 ++++++++++++++-
+ crates/benilla-ui/src/script/unit/resolve.rs  | 13 +++++--------
+ 2 files changed, 19 insertions(+), 9 deletions(-)
+
+diff --git a/crates/benilla-ui/src/script/unit/bindings.rs b/crates/benilla-ui/src/script/unit/bindings.rs
+index a6245faec..9746aff50 100644
+--- a/crates/benilla-ui/src/script/unit/bindings.rs
++++ b/crates/benilla-ui/src/script/unit/bindings.rs
+@@ -171,7 +171,20 @@ pub(in crate::script) fn install(lua: &Lua) -> mlua::Result<()> {
+                 .as_deref()
+                 .and_then(|t| read_identity(lua, t, |u, id| (id.name(), u.has_object, u.guid)));
+             let name = match name {
+-                None => Value::Nil,
++                // benilla-octo (SuperWoW): a guid token whose object is not held reads the name
++                // cache by guid, as a unit out of view does, rather than naming nobody.
++                None => match token
++                    .as_deref()
++                    .and_then(super::resolve::guid_prefix)
++                    .filter(|(g, rest)| *g != 0 && rest.is_empty())
++                    .map(|(g, _)| g)
++                {
++                    Some(g) => {
++                        crate::script::calls::ask(lua, crate::script::RecordAsk::PlayerName(g))?;
++                        Value::String(unknownobject(lua)?)
++                    }
++                    None => Value::Nil,
++                },
+                 Some((Some(n), _, _)) => Value::String(lua.create_string(&n)?),
+                 Some((None, held, guid)) => {
+                     // A unit with no object reads the name cache by guid with a callback
+diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
+index 31a88a0f7..4028e91a9 100644
+--- a/crates/benilla-ui/src/script/unit/resolve.rs
++++ b/crates/benilla-ui/src/script/unit/resolve.rs
+@@ -119,13 +119,10 @@ pub fn resolve_unit_in(
+             }
+             guid
+         }
+-        // benilla-octo (SuperWoW): a guid token names that unit while it is held.
+-        UnitBase::Guid(guid) => {
+-            if guid != objects.active_player() {
+-                objects.target_of(guid)?;
+-            }
+-            guid
+-        }
++        // benilla-octo (SuperWoW): a guid token names that guid whether or not its object is held,
++        // as SuperWoW's GetGUIDFromName hands any `0x` guid on: an unheld one reads as any unit
++        // out of view does (UnitExists nil, UnitName the name cache or UNKNOWNOBJECT).
++        UnitBase::Guid(guid) => guid,
+     };
+     follow(objects, guid, hops)
+ }
+@@ -661,7 +658,7 @@ fn base_of(token: &[u8]) -> Option<(Base, usize)> {
+ }
+ 
+ /// benilla-octo (SuperWoW): a token's leading `0x<hex>` guid and the bytes after it.
+-fn guid_prefix(token: &str) -> Option<(u64, &[u8])> {
++pub(super) fn guid_prefix(token: &str) -> Option<(u64, &[u8])> {
+     let b = token.as_bytes();
+     if b.len() < 3 || b[0] != b'0' || !matches!(b[1], b'x' | b'X') {
+         return None;
+-- 
+2.56.1
+

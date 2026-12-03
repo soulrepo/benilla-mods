@@ -1,4 +1,4 @@
-From 6264a9062cb43b9c285531ac5f05279d5ad034d1 Mon Sep 17 00:00:00 2001
+From bfa1152b5d8eecd5def77a6a60b1e82630bf16ea Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 09:13:58 +0100
 Subject: [PATCH] octo/superwow: the FoV CVar's camera field in place of the
