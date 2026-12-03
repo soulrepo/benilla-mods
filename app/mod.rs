@@ -691,124 +691,129 @@ fn publish_history(
 }
 
 /// The item primitives (`ui/inventory.rs`): the player's inventory slots, its bags', the bank's
-/// open state and every player's visible items, rebuilt when any object changes.
+/// open state and every player's visible items. The player's half is rebuilt when the player or
+/// an item object changes, a player's visible items when that player changes: in a city most
+/// objects that change each frame are units, which touch neither.
 fn publish_inventory(
     objects: Query<(&crate::net::Guid, Ref<crate::net::ObjectStore>)>,
     me: Res<crate::net::SelfGuid>,
     bank: Option<Res<crate::ui_bank::BankOpen>>,
     mut removed: RemovedComponents<crate::net::ObjectStore>,
+    mut state: Local<benilla_ui::script::octo_mods::nampower::inventory::Inventory>,
 ) {
-    use benilla_ui::script::octo_mods::nampower::inventory::{Inst, Inventory, INVENTORY};
+    use benilla_ui::script::octo_mods::nampower::inventory::{Inst, INVENTORY};
     let bank_open = bank.as_deref().is_some_and(|b| b.is_open());
     let any_removed = removed.read().count() > 0;
-    let bank_changed = bank.as_ref().is_some_and(|b| b.is_changed());
-    let relevant_changed = objects.iter().any(|(_, s)| {
-        s.is_changed()
-            && (s.0.is_item() || s.0.object_type_mask().is_some_and(|m| m & 0x10 != 0))
-    });
-    if !any_removed && !bank_changed && !relevant_changed {
+    let bank_changed = bank.as_ref().is_some_and(|b| b.is_changed()) || state.bank_open != bank_open;
+    let me = me.0.unwrap_or(0);
+    let mut items_changed = any_removed || bank_changed || state.player != me;
+    let mut players_changed: Vec<u64> = Vec::new();
+    for (guid, s) in &objects {
+        if !s.is_changed() {
+            continue;
+        }
+        let f = &s.0;
+        if guid.0 == me || f.is_item() {
+            items_changed = true;
+        }
+        if f.object_type_mask().is_some_and(|m| m & 0x10 != 0) {
+            players_changed.push(guid.0);
+        }
+    }
+    if !items_changed && players_changed.is_empty() {
         return;
     }
-    let by_guid: HashMap<u64, &benilla_protocol::ObjectFields> = objects
-        .iter()
-        .filter(|(_, s)| s.0.is_item() || s.0.object_type_mask().is_some_and(|m| m & 0x10 != 0))
-        .map(|(g, s)| (g.0, &s.into_inner().0))
-        .collect();
-    let inst = |guid: u64| -> Option<Inst> {
-        if guid == 0 {
-            return None;
-        }
-        let f = by_guid.get(&guid).filter(|f| f.is_item())?;
-        let (
-            mut stack_count,
-            mut duration,
-            mut flags,
-            mut permanent_enchant_id,
-            mut temp_enchant_id,
-            mut temp_enchant_time_left_ms,
-            mut temp_enchant_charges,
-            mut random_properties_id,
-            mut durability,
-            mut max_durability,
-            mut charges,
-        ) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0i32);
-        for (idx, val) in f.raw_fields() {
-            match idx {
-                14 => stack_count = val,
-                15 => duration = val,
-                16..=20 => charges = charges.max((val as i32).wrapping_abs()),
-                21 => flags = val,
-                22 => permanent_enchant_id = val,
-                25 => temp_enchant_id = val,
-                26 => temp_enchant_time_left_ms = val,
-                27 => temp_enchant_charges = val,
-                44 => random_properties_id = val,
-                46 => durability = val,
-                47 => max_durability = val,
-                _ => {}
-            }
-        }
-        Some(Inst {
-            item_id: f.object_entry().unwrap_or(0),
-            stack_count,
-            duration,
-            spell_charges: charges,
-            flags,
-            random_properties_id,
-            permanent_enchant_id,
-            temp_enchant_id,
-            temp_enchant_time_left_ms,
-            temp_enchant_charges,
-            durability,
-            max_durability,
-        })
+    let visible_of = |f: &benilla_protocol::ObjectFields| -> Vec<Option<(u32, u32, u32, u32)>> {
+        (0..19u8)
+            .map(|i| {
+                f.player_visible_item_entry(i).map(|e| {
+                    (
+                        e,
+                        f.player_visible_item_enchant(i, 0).unwrap_or(0),
+                        f.player_visible_item_enchant(i, 1).unwrap_or(0),
+                        f.player_visible_item_properties(i),
+                    )
+                })
+            })
+            .collect()
     };
-    let mut inv = Inventory { bank_open, ..Default::default() };
-    if let Some(player) = me.0.and_then(|g| by_guid.get(&g).map(|f| (g, *f))) {
-        let (guid, p) = player;
-        inv.player = guid;
-        inv.ammo_id = p.player_ammo_id().unwrap_or(0);
-        let mut slots = vec![None; 113];
-        let mut put = |abs: usize, g: Option<u64>| {
-            if let Some(slot) = slots.get_mut(abs) {
-                *slot = g.and_then(&inst);
+    if any_removed {
+        // A player gone: drop its visible items (rebuilt from the live players).
+        let live: std::collections::HashSet<u64> = objects.iter().map(|(g, _)| g.0).collect();
+        state.visible.retain(|g, _| live.contains(g));
+    }
+    if items_changed {
+        let by_guid: HashMap<u64, &benilla_protocol::ObjectFields> = objects
+            .iter()
+            .filter(|(g, s)| g.0 == me || s.0.is_item())
+            .map(|(g, s)| (g.0, &s.into_inner().0))
+            .collect();
+        let inst = |guid: u64| -> Option<Inst> {
+            if guid == 0 {
+                return None;
             }
+            let f = by_guid.get(&guid).filter(|f| f.is_item())?;
+            let mut i = Inst { item_id: f.object_entry().unwrap_or(0), ..Default::default() };
+            for (idx, val) in f.raw_fields() {
+                match idx {
+                    14 => i.stack_count = val,
+                    15 => i.duration = val,
+                    16..=20 => i.spell_charges = i.spell_charges.max((val as i32).wrapping_abs()),
+                    21 => i.flags = val,
+                    22 => i.permanent_enchant_id = val,
+                    25 => i.temp_enchant_id = val,
+                    26 => i.temp_enchant_time_left_ms = val,
+                    27 => i.temp_enchant_charges = val,
+                    44 => i.random_properties_id = val,
+                    46 => i.durability = val,
+                    47 => i.max_durability = val,
+                    _ => {}
+                }
+            }
+            Some(i)
         };
-        for i in 0..23u8 { put(usize::from(i), p.player_inv_slot(i)); }
-        for i in 0..16u8 { put(23 + usize::from(i), p.player_pack_slot(i)); }
-        for i in 0..24u8 { put(39 + usize::from(i), p.player_bank_slot(i)); }
-        for i in 0..6u8 { put(63 + usize::from(i), p.player_bank_bag_slot(i)); }
-        for i in 0..12u8 { put(69 + usize::from(i), p.player_buyback_slot(i)); }
-        for i in 0..32u8 { put(81 + usize::from(i), p.player_keyring_slot(i)); }
-        inv.slots = slots;
-        let bag_guids = (0..4u8)
-            .map(|i| (i32::from(i) + 1, p.player_inv_slot(19 + i)))
-            .chain((0..6u8).map(|i| (i32::from(i) + 5, p.player_bank_bag_slot(i))));
-        for (bag, g) in bag_guids {
-            let Some(c) = g.filter(|g| *g != 0).and_then(|g| by_guid.get(&g)) else { continue };
-            let Some(n) = c.container_num_slots() else { continue };
-            let items = (0..n.min(36) as u8).map(|k| c.container_slot(k).and_then(&inst)).collect();
-            inv.bags.insert(bag, items);
+        state.bank_open = bank_open;
+        state.player = 0;
+        state.slots.clear();
+        state.bags.clear();
+        state.ammo_id = 0;
+        if let Some(p) = by_guid.get(&me).copied().filter(|_| me != 0) {
+            state.player = me;
+            state.ammo_id = p.player_ammo_id().unwrap_or(0);
+            let mut slots = vec![None; 113];
+            let mut put = |abs: usize, g: Option<u64>| {
+                if let Some(slot) = slots.get_mut(abs) {
+                    *slot = g.and_then(&inst);
+                }
+            };
+            for i in 0..23u8 { put(usize::from(i), p.player_inv_slot(i)); }
+            for i in 0..16u8 { put(23 + usize::from(i), p.player_pack_slot(i)); }
+            for i in 0..24u8 { put(39 + usize::from(i), p.player_bank_slot(i)); }
+            for i in 0..6u8 { put(63 + usize::from(i), p.player_bank_bag_slot(i)); }
+            for i in 0..12u8 { put(69 + usize::from(i), p.player_buyback_slot(i)); }
+            for i in 0..32u8 { put(81 + usize::from(i), p.player_keyring_slot(i)); }
+            state.slots = slots;
+            let bag_guids = (0..4u8)
+                .map(|i| (i32::from(i) + 1, p.player_inv_slot(19 + i)))
+                .chain((0..6u8).map(|i| (i32::from(i) + 5, p.player_bank_bag_slot(i))));
+            for (bag, g) in bag_guids {
+                let Some(c) = g.filter(|g| *g != 0).and_then(|g| by_guid.get(&g)) else { continue };
+                let Some(n) = c.container_num_slots() else { continue };
+                let items = (0..n.min(36) as u8).map(|k| c.container_slot(k).and_then(&inst)).collect();
+                state.bags.insert(bag, items);
+            }
         }
     }
-    for (guid, f) in &by_guid {
-        if f.object_type_mask().is_some_and(|m| m & 0x10 != 0) {
-            let slots = (0..19u8)
-                .map(|i| {
-                    f.player_visible_item_entry(i).map(|e| {
-                        (
-                            e,
-                            f.player_visible_item_enchant(i, 0).unwrap_or(0),
-                            f.player_visible_item_enchant(i, 1).unwrap_or(0),
-                            f.player_visible_item_properties(i),
-                        )
-                    })
-                })
-                .collect();
-            inv.visible.insert(*guid, slots);
+    if !players_changed.is_empty() {
+        let wanted: std::collections::HashSet<u64> = players_changed.into_iter().collect();
+        for (g, s) in &objects {
+            if wanted.contains(&g.0) {
+                let v = visible_of(&s.0);
+                state.visible.insert(g.0, v);
+            }
         }
     }
     if let Ok(mut w) = INVENTORY.write() {
-        *w = Some(inv);
+        *w = Some(state.clone());
     }
 }
