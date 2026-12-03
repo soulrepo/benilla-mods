@@ -14,7 +14,28 @@ pub(crate) fn build(app: &mut App) {
         .net_handler(K::SpellGo, spell_events)
         .net_handler(K::SpellFailedOther, spell_events)
         .net_handler(K::SpellDelayed, spell_events)
-        .net_handler(K::SpellGo, aura_cast_events);
+        .net_handler(K::SpellGo, aura_cast_events)
+        .net_handler(K::QuestDetail, quest_dialog)
+        .net_handler(K::QuestProgress, quest_dialog)
+        .net_handler(K::QuestOffer, quest_dialog)
+        .net_handler(K::QuestComplete, quest_dialog)
+        .net_handler(K::QuestGreeting, quest_dialog);
+    if let Some(home) = crate::local_state::home() {
+        benilla_ui::script::octo_mods::nampower::files::set_custom_dir(home.join("CustomData"));
+    }
+}
+
+/// `GetQuestDialogQuestId`: the quest of the detail, progress or reward panel; the greeting and
+/// the turn-in's completion leave no quest dialog.
+fn quest_dialog(In(ev): In<benilla_protocol::SessionEvent>) {
+    use benilla_protocol::SessionEvent as E;
+    let id = match &ev {
+        E::QuestDetail(d) => d.quest_id,
+        E::QuestProgress(p) => p.quest_id,
+        E::QuestOffer(o) => o.quest_id,
+        _ => 0,
+    };
+    benilla_ui::script::octo_mods::nampower::files::QUEST_DIALOG_ID.store(id, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The scripts' player state and their aura cancels (`ui/scripts.rs`).

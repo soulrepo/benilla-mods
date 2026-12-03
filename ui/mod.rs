@@ -6,6 +6,7 @@
 //! a version turns those on before the events and spell queue they need exist here.
 
 pub mod data;
+pub mod files;
 pub mod scripts;
 pub mod spell;
 pub mod unitdata;
@@ -28,6 +29,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "AURA_CAST_ON_SELF", "AURA_CAST_ON_OTHER",
     ]);
     spell::install(lua)?;
+    files::install(lua)?;
     scripts::install(lua)?;
     data::install(lua)?;
     unitdata::install(lua)?;
