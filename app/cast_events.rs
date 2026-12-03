@@ -18,6 +18,7 @@ pub(crate) fn build(app: &mut App) {
     if let Ok(mut h) = crate::spell::OCTO_CAST_ATTEMPT.write() {
         *h = Some(|spell, ok, guid, item| {
             super::queue::note_attempt(guid);
+            super::queue::on_swing_attempt(spell, ok);
             push(Queued::Cast { spell, ok, guid, item })
         });
     }
@@ -104,6 +105,7 @@ fn fire_queued(mut vm: crate::script_calls::VmWith<()>, clock: Option<Res<crate:
                         continue;
                     }
                     super::queue::reset_cast();
+                    super::queue::on_swing_failed(spell);
                     let cd = benilla_ui::script::octo_mods::nampower::cooldown::remaining_ms(spell, now_ms);
                     super::queue::on_failure(spell, reason, cd);
                     script.fire_event(

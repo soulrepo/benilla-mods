@@ -8,8 +8,10 @@
 //! inside NP_CooldownQueueWindowMs is queued for its end, and the latency buffer rises 5 ms on a
 //! rejection (at most every 5 s, by NP_MaxBufferIncreaseMs at most) and falls 5 ms every 10 s.
 //!
-//! Not ported: the targeting-spell queue (a ground spell is cast as the client casts it), the
-//! on-swing queue (NP_QueueOnSwingSpells, off by default).
+//! An on-swing spell refused while one is pending is queued (NP_QueueOnSwingSpells, off by default)
+//! and cast again when the pending one swings.
+//!
+//! Not ported: the targeting-spell queue (a ground spell is cast as the client casts it).
 
 use std::sync::Mutex;
 use std::time::Instant;
@@ -43,6 +45,8 @@ pub(crate) struct Settings {
     pub retry_rejected: bool,
     pub spam_protection: bool,
     pub prevent_mount_capped: bool,
+    pub queue_on_swing: bool,
+    pub on_swing_buffer_ms: u64,
 }
 
 pub(crate) static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
@@ -59,6 +63,8 @@ pub(crate) static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     retry_rejected: true,
     spam_protection: true,
     prevent_mount_capped: true,
+    queue_on_swing: false,
+    on_swing_buffer_ms: 500,
 });
 
 #[derive(Default)]
@@ -92,6 +98,13 @@ struct CastData {
     /// Cast ids the server failed.
     failed: Vec<u64>,
     errors: Vec<&'static str>,
+    /// The on-swing spell: pending (accepted, not yet swung), queued (refused, to cast again once
+    /// the pending one swings), its spell, and when the last one swung or was refused.
+    on_swing_pending: bool,
+    on_swing_queued: Option<u32>,
+    on_swing_spell: u32,
+    on_swing_start: u64,
+    on_swing_recast: Option<u32>,
 }
 
 static DATA: Mutex<Option<CastData>> = Mutex::new(None);
@@ -148,6 +161,8 @@ fn cast_type(spell: u32) -> i64 {
     }
 }
 
+const ON_SWING_QUEUED: i64 = 0;
+const ON_SWING_QUEUE_POPPED: i64 = 1;
 const NORMAL_QUEUED: i64 = 2;
 const NORMAL_QUEUE_POPPED: i64 = 3;
 const NON_GCD_QUEUED: i64 = 4;
@@ -399,6 +414,62 @@ pub(crate) fn clear_queued() {
     });
 }
 
+/// An on-swing spell's attempt returned (Spell_C_CastSpellHook's on-swing arm): accepted, it is
+/// pending until it swings; refused with NP_QueueOnSwingSpells on, it is queued once the buffer
+/// since the last swing has passed.
+pub(crate) fn on_swing_attempt(spell: u32, ok: bool) {
+    if col(spell, 6) & 0x4 == 0 {
+        return;
+    }
+    let s = *SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
+    with(|d| {
+        let t = now();
+        if ok {
+            d.on_swing_pending = true;
+            d.on_swing_spell = spell;
+            return;
+        }
+        let no_queue = benilla_ui::script::octo_mods::nampower::scripts::NO_QUEUE.load(std::sync::atomic::Ordering::Relaxed);
+        if s.queue_on_swing && !no_queue && !d.casting_queued {
+            if t.saturating_sub(d.on_swing_start) > s.on_swing_buffer_ms {
+                d.events.push((ON_SWING_QUEUED, spell));
+                d.on_swing_queued = Some(spell);
+            }
+        } else {
+            d.on_swing_start = t;
+        }
+    });
+}
+
+/// Our spell go (SpellGoHook): an on-swing spell swung; the queued one is cast again.
+pub(crate) fn own_spell_go(spell: u32) {
+    if col(spell, 6) & 0x4 == 0 {
+        return;
+    }
+    with(|d| {
+        if d.channeling {
+            return;
+        }
+        d.on_swing_start = now();
+        d.on_swing_pending = false;
+        if let Some(queued) = d.on_swing_queued.take() {
+            d.events.push((ON_SWING_QUEUE_POPPED, queued));
+            d.on_swing_recast = Some(queued);
+        }
+    });
+}
+
+/// ResetOnSwingFlags, on a failure of the pending on-swing spell.
+pub(crate) fn on_swing_failed(spell: u32) {
+    with(|d| {
+        if spell == d.on_swing_spell {
+            d.on_swing_pending = false;
+            d.on_swing_queued = None;
+            d.on_swing_spell = 0;
+        }
+    });
+}
+
 /// The attempt's target guid (TryCast's, else the selection), for the cast history.
 pub(crate) fn note_attempt(guid: u64) {
     with(|d| d.last_guid = guid);
@@ -483,6 +554,9 @@ fn process_queues(
             return None;
         }
         let t = now();
+        if let Some(spell) = d.on_swing_recast.take() {
+            return Some(spell);
+        }
         if let Some((spell, end)) = d.cooldown_non_gcd {
             if end <= t {
                 d.cooldown_non_gcd = None;

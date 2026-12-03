@@ -162,7 +162,11 @@ fn spell_events(
                 int(0),
             ],
         ),
-        E::SpellGo { caster, spell_id, cast_flags, hits, misses, target, go_target, .. } => (
+        E::SpellGo { caster, spell_id, cast_flags, hits, misses, target, go_target, .. } => {
+            if caster == me {
+                queue::own_spell_go(spell_id);
+            }
+            (
             format!("SPELL_GO_{}", side(caster)),
             vec![
                 int(0),
@@ -173,7 +177,8 @@ fn spell_events(
                 int(hits.len() as i64),
                 int(misses.len() as i64),
             ],
-        ),
+        )
+        }
         E::SpellFailedOther { caster, spell_id } => {
             ("SPELL_FAILED_OTHER".into(), vec![guid_str(caster), int(spell_id)])
         }
@@ -698,7 +703,8 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
         for name in ["NP_QueueCastTimeSpells", "NP_QueueInstantSpells", "NP_QueueChannelingSpells",
             "NP_SpellQueueWindowMs", "NP_ChannelQueueWindowMs", "NP_NonGcdBufferTimeMs", "NP_MinBufferTimeMs",
             "NP_MaxBufferIncreaseMs", "NP_QueueSpellsOnCooldown", "NP_CooldownQueueWindowMs", "NP_RetryServerRejectedSpells",
-            "NP_SpamProtectionEnabled", "NP_PreventMountingWhenBuffCapped"] {
+            "NP_SpamProtectionEnabled", "NP_PreventMountingWhenBuffCapped", "NP_QueueOnSwingSpells",
+            "NP_OnSwingBufferCooldownMs"] {
             any |= changed(name).is_some();
         }
         if any {
@@ -719,6 +725,8 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
                     retry_rejected: on("NP_RetryServerRejectedSpells"),
                     spam_protection: on("NP_SpamProtectionEnabled"),
                     prevent_mount_capped: on("NP_PreventMountingWhenBuffCapped"),
+                    queue_on_swing: cvars.flag("NP_QueueOnSwingSpells").unwrap_or(false),
+                    on_swing_buffer_ms: ms("NP_OnSwingBufferCooldownMs", 500),
                 };
             }
         }
