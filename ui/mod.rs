@@ -89,6 +89,13 @@ pub fn set_raid_marks(marks: [u64; 8]) {
 }
 
 /// Every spell the client data holds, set once by this mod's app half when the DBCs load.
+/// The player's run and swim rates (f32 bits), published by the app each frame its speeds change.
+pub static SELF_SPEEDS: [std::sync::atomic::AtomicU32; 2] =
+    [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
+/// The main and off hand's temporary enchantment ids (item field 25), 0 for none.
+pub static WEAPON_TEMP_ENCHANT: [std::sync::atomic::AtomicU32; 2] =
+    [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
+
 static SPELLS: OnceLock<HashMap<u32, SpellRow>> = OnceLock::new();
 
 /// Seat the spell table (`app/mod.rs`); a second call is ignored.
@@ -241,7 +248,18 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     // SetAutoloot([0|1]): SuperWoW's switch for 1.12's hard-coded shift-to-loot, over the
     // autoLootDefault CVar benilla's loot already reads. No argument asks: 1 or 0.
     lua.load(
-        r#"function SetAutoloot(on)
+        r#"-- UnitNameplate(unit): that unit's nameplate frame (ClassicAPI's lookup), nil with none.
+        function UnitNameplate(unit)
+            if type(unit) ~= "string" then error('Usage: UnitNameplate("unit")', 2) end
+            if C_NamePlate and C_NamePlate.GetNamePlateForUnit then
+                return C_NamePlate.GetNamePlateForUnit(unit)
+            end
+        end
+        -- CursorPosition(): the world position of the mouseover unit, as UnitPosition answers it.
+        function CursorPosition()
+            return UnitPosition("mouseover")
+        end
+        function SetAutoloot(on)
             if on == nil then
                 return (GetCVar("autoLootDefault") == "1") and 1 or 0
             end
@@ -312,6 +330,91 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 ]),
                 None => MultiValue::new(),
             })
+        })?,
+    )?;
+
+    // CanLootUnit("unit"): 1 when that unit is a corpse whose UNIT_DYNFLAG_LOOTABLE is up for us
+    // (the server raises it only for a looter), else nil. The usage line spells the name as the
+    // DLL's own string does.
+    g.set(
+        "CanLootUnit",
+        lua.create_function(|lua, token: Value| {
+            let token = crate::script::binding_abi::string_arg(lua, token, "Usage: CanlootUnit(\"unit\")")?;
+            let loot = crate::script::unit::read_object(lua, &token, |u, _| u.dead && u.dynamic_flags & 0x1 != 0)
+                .unwrap_or(false);
+            Ok(crate::script::binding_abi::flag(loot))
+        })?,
+    )?;
+
+    // GetSpeed() -> runSpeed, swimSpeed: the player's speed rates, yards a second (7 unbuffed).
+    g.set(
+        "GetSpeed",
+        lua.create_function(|_, ()| {
+            use std::sync::atomic::Ordering::Relaxed;
+            let r = |i: usize| f64::from(f32::from_bits(SELF_SPEEDS[i].load(Relaxed)));
+            Ok((r(0), r(1)))
+        })?,
+    )?;
+    // GetWeaponEnchantID() -> mainHand, offHand: the temporary enchantment ids, nil for none.
+    g.set(
+        "GetWeaponEnchantID",
+        lua.create_function(|_, ()| {
+            use std::sync::atomic::Ordering::Relaxed;
+            let id = |i: usize| match WEAPON_TEMP_ENCHANT[i].load(Relaxed) {
+                0 => Value::Nil,
+                e => Value::Integer(i64::from(e)),
+            };
+            Ok(MultiValue::from_vec(vec![id(0), id(1)]))
+        })?,
+    )?;
+
+    // GetMapBoundaries(continentIndex, zoneIndex) -> the WorldMapArea loc rect (left, right, top,
+    // bottom) of that map, zone 0 the continent; GetMapPositionWorldLoc(continent, zone, mapX,
+    // mapY) -> the world x, y of a point on it (mapX runs along world Y, mapY along world X).
+    fn loc_rect(lua: &Lua, c: Value, z: Value, usage: &'static str) -> mlua::Result<Option<(f32, f32, f32, f32)>> {
+        let idx = |v: Value| -> mlua::Result<Option<i64>> {
+            match v {
+                Value::Nil => Ok(None),
+                Value::Integer(i) => Ok(Some(i)),
+                Value::Number(n) => Ok(Some(n as i64)),
+                Value::String(s) => s.to_str().ok().and_then(|t| t.trim().parse::<f64>().ok()).map(|n| Some(n as i64)).ok_or_else(|| mlua::Error::runtime(usage)),
+                _ => Err(mlua::Error::runtime(usage)),
+            }
+        };
+        let (c, z) = (idx(c)?, idx(z)?.unwrap_or(0));
+        let model = lua.app_data_ref::<Model>().expect("model app_data");
+        let Some(c) = c.filter(|c| *c >= 1) else { return Ok(None) };
+        let Some(cont) = model.worldmap.continents.get(c as usize - 1) else { return Ok(None) };
+        Ok(if z <= 0 { Some(cont.loc_rect) } else { cont.zones.get(z as usize - 1).map(|zv| zv.loc_rect) })
+    }
+    g.set(
+        "GetMapBoundaries",
+        lua.create_function(|lua, (c, z): (Value, Value)| {
+            Ok(match loc_rect(lua, c, z, "Usage: GetMapBoundaries(continentIndex, zoneIndex)")? {
+                Some((l, r, t, b)) => MultiValue::from_vec(
+                    [l, r, t, b].iter().map(|v| Value::Number(f64::from(*v))).collect(),
+                ),
+                None => MultiValue::new(),
+            })
+        })?,
+    )?;
+    g.set(
+        "GetMapPositionWorldLoc",
+        lua.create_function(|lua, (c, z, mx, my): (Value, Value, Value, Value)| {
+            const USAGE: &str = "Usage: GetMapPositionWorldLoc(continentIndex, zoneIndex, mapX, mapY)";
+            let num = |v: &Value| match v {
+                Value::Integer(i) => Some(*i as f64),
+                Value::Number(n) => Some(*n),
+                Value::String(s) => s.to_str().ok()?.trim().parse::<f64>().ok(),
+                _ => None,
+            };
+            let (Some(u), Some(v)) = (num(&mx), num(&my)) else {
+                return Err(mlua::Error::runtime(USAGE));
+            };
+            let Some((l, r, t, b)) = loc_rect(lua, c, z, USAGE)? else { return Ok(MultiValue::new()) };
+            let wy = f64::from(l) - (f64::from(l) - f64::from(r)) * u;
+            let wx = f64::from(t) - (f64::from(t) - f64::from(b)) * v;
+            Ok(MultiValue::from_vec(vec![Value::Number(wx), Value::Number(wy)]))
         })?,
     )?;
 

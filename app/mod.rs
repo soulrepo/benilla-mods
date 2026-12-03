@@ -17,7 +17,7 @@ pub(crate) fn build(app: &mut App) {
     if let Some(home) = crate::local_state::home() {
         set_imports_dir(home.join("Imports"));
     }
-    app.add_systems(Update, (seat_spell_table, publish_raid_marks, publish_tracked, mirror_cvars));
+    app.add_systems(Update, (seat_spell_table, publish_raid_marks, publish_tracked, mirror_cvars, publish_self));
 }
 
 /// The live CVars, each applied when its own value changes (the mod writes the reference's
@@ -153,4 +153,35 @@ fn cast_event(
             script.fire_event("UNIT_CASTEVENT", args);
         }
     });
+}
+
+/// The player's run and swim rates for `GetSpeed`, and the two weapons' temporary enchantment
+/// ids (item field 25) for `GetWeaponEnchantID`, refreshed when the player or an item changes.
+fn publish_self(
+    me: Query<(Ref<crate::net::ObjectStore>, Ref<crate::net::UnitSpeeds>), With<crate::net::SelfPlayer>>,
+    changed_items: Query<(), Changed<crate::net::ObjectStore>>,
+    objects: Query<(&crate::net::Guid, &crate::net::ObjectStore)>,
+) {
+    use benilla_ui::script::octo_mods::superwow::{SELF_SPEEDS, WEAPON_TEMP_ENCHANT};
+    use std::sync::atomic::Ordering::Relaxed;
+    let Ok((store, speeds)) = me.single() else { return };
+    if speeds.is_changed() {
+        SELF_SPEEDS[0].store(speeds.0.run.to_bits(), Relaxed);
+        SELF_SPEEDS[1].store(speeds.0.swim.to_bits(), Relaxed);
+    }
+    if changed_items.is_empty() {
+        return;
+    }
+    let hands = [store.0.player_inv_slot(15).unwrap_or(0), store.0.player_inv_slot(16).unwrap_or(0)];
+    let mut ids = [0u32; 2];
+    if hands != [0, 0] {
+        for (guid, s) in &objects {
+            if let Some(h) = hands.iter().position(|g| *g != 0 && *g == guid.0) {
+                ids[h] = s.0.raw_fields().find(|(i, _)| *i == 25).map_or(0, |(_, v)| v);
+            }
+        }
+    }
+    for (slot, id) in WEAPON_TEMP_ENCHANT.iter().zip(ids) {
+        slot.store(id, Relaxed);
+    }
 }
