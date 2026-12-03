@@ -9,7 +9,7 @@ use benilla_ui::script::octo_mods::nampower::spell::{set_spells, SpellRec};
 pub(crate) fn build(app: &mut App) {
     use crate::net::handlers::NetHandlerApp as _;
     use benilla_protocol::SessionEventKind as K;
-    app.add_systems(Update, (seat_spell_table, aura_events, player_state, publish_items, publish_mods, publish_units));
+    app.add_systems(Update, (seat_spell_table, aura_events, player_state, publish_items, publish_mods, publish_units, mirror_cvars));
     app.net_handler(K::SpellStart, spell_events)
         .net_handler(K::SpellGo, spell_events)
         .net_handler(K::SpellFailedOther, spell_events)
@@ -487,4 +487,46 @@ fn aura_cast_events(
             }
         }
     });
+}
+
+/// nampower's live settings (its `updateFromCvar`), each applied when its own value changes, onto
+/// the reference constants it writes, which SuperWoW writes too (last write wins):
+/// - `NP_NameplateDistance`: the nameplate reach in yards (`crate::vplates::OCTO_PLATE_RANGE`);
+///   0, its default here, leaves the game's own.
+/// - `NP_ChatBubbleDistance`: the chat-bubble reach (`crate::chat_bubble::OCTO_BUBBLE_RANGE`).
+/// - `NP_ChatBubblesWhisper` / `Raid` / `Battleground`: those kinds bubble
+///   (`crate::chat_bubble::OCTO_BUBBLES[1]`).
+fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap<&'static str, String>>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Some(cvars) = cvars else { return };
+    if !cvars.is_changed() {
+        return;
+    }
+    let mut changed = |name: &'static str| -> Option<f32> {
+        let v = cvars.get(name)?;
+        if seen.get(name).is_some_and(|s| s == v) {
+            return None;
+        }
+        seen.insert(name, v.to_string());
+        Some(crate::cvars::record_float(v))
+    };
+    if let Some(d) = changed("NP_NameplateDistance").filter(|d| *d > 0.0) {
+        crate::vplates::OCTO_PLATE_RANGE.store(d.to_bits(), Relaxed);
+    }
+    if let Some(d) = changed("NP_ChatBubbleDistance").filter(|d| *d > 0.0) {
+        crate::chat_bubble::OCTO_BUBBLE_RANGE.store(d.trunc().to_bits(), Relaxed);
+    }
+    let mut kinds = false;
+    for name in ["NP_ChatBubblesWhisper", "NP_ChatBubblesRaid", "NP_ChatBubblesBattleground"] {
+        kinds |= changed(name).is_some();
+    }
+    if kinds {
+        use crate::chat_bubble as b;
+        let on = |name| cvars.flag(name).unwrap_or(false);
+        let mut bits = 0;
+        if on("NP_ChatBubblesWhisper") { bits |= b::OCTO_BUBBLE_WHISPER; }
+        if on("NP_ChatBubblesRaid") { bits |= b::OCTO_BUBBLE_RAID; }
+        if on("NP_ChatBubblesBattleground") { bits |= b::OCTO_BUBBLE_BATTLEGROUND; }
+        b::OCTO_BUBBLES[1].store(bits, Relaxed);
+    }
 }
