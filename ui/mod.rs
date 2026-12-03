@@ -469,6 +469,30 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                     eprintln!("classicapi: {name} installer: {e}");
                 }
             }
+            // grom's Cooldown type: its installer fills `W.types.cooldown`, which namespaces.lua's
+            // CreateFrame("Cooldown") builds on (__classicapi_widget_types).
+            Ok(Value::Function(installer)) if *name == "ref_widgets_cooldown.lua" => {
+                let w: mlua::Table = lua
+                    .load(
+                        r#"local f = CreateFrame("Frame"); f:Hide()
+                        local mt = getmetatable(f); local m = mt and mt.__index
+                        __classicapi_widget_types = __classicapi_widget_types or {}
+                        return { Frame = m, types = __classicapi_widget_types,
+                            fire = function(self, script, ...)
+                                local h = self.GetScript and self:GetScript(script)
+                                if not h then return end
+                                local old = this; this = self
+                                local ok, e = pcall(h, self, unpack(arg))
+                                this = old
+                                if not ok then geterrorhandler()(e) end
+                            end }"#,
+                    )
+                    .set_name("@ClassicAPI\\cooldown-tables")
+                    .call(())?;
+                if let Err(e) = installer.call::<()>(w) {
+                    eprintln!("classicapi: {name} installer: {e}");
+                }
+            }
             Ok(_) => {}
             Err(e) => eprintln!("classicapi: {name} failed to load: {e}"),
         }

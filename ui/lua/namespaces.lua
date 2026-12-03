@@ -91,6 +91,19 @@ do
         if kind == "Cooldown" then
             -- A later client's Cooldown: 1.12's cooldown Model, with the Cooldown methods.
             local name, parent, template = arg[1], arg[2], arg[3]
+            local T = __classicapi_widget_types and __classicapi_widget_types.cooldown
+            if T then
+                -- grom's Cooldown (ref_widgets_cooldown.lua): a Frame with its countdown numbers.
+                local f = stock("Frame", name, parent)
+                T.setup(f)
+                if type(template) == "string" then
+                    for t in string.gfind(template, "[^,%s]+") do
+                        local apply = T.templates[string.lower(t)]
+                        if apply then apply(f) end
+                    end
+                end
+                return f
+            end
             local ok, f = pcall(stock, "Model", name, parent, "CooldownFrameTemplate")
             if not ok then f = stock("Model", name, parent) end
             -- 1.12's CooldownFrame_SetTimer body for the model, inline: the global may be
