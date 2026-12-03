@@ -69,7 +69,7 @@ fn log_events(
     let me = me.0.unwrap_or(0);
     let side = |guid: u64, a: &'static str, b: &'static str| if guid == me { a } else { b };
     let mut out: Vec<(&'static str, Vec<V>)> = Vec::new();
-    let mut heal = |out: &mut Vec<(&'static str, Vec<V>)>, target: u64, caster: u64, spell: u32, amount: u32, crit: bool, periodic: bool| {
+    let heal = |out: &mut Vec<(&'static str, Vec<V>)>, target: u64, caster: u64, spell: u32, amount: u32, crit: bool, periodic: bool| {
         let args = vec![g(target), g(caster), n(spell), n(amount), n(crit), n(periodic)];
         out.push((side(caster, "SPELL_HEAL_BY_SELF", "SPELL_HEAL_BY_OTHER"), args.clone()));
         if target == me {

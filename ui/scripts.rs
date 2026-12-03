@@ -11,8 +11,31 @@ pub static MOVE_FLAGS: AtomicU32 = AtomicU32::new(0);
 /// Spell ids whose aura on the player to cancel (`CMSG_CANCEL_AURA`), drained by the app half.
 pub static CANCELS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
+/// The spell queue's flags and state (`app/queue.rs`): a QueueSpellByName forces the window, a
+/// *NoQueue cast skips the queue; the app writes whether a press is in the window and whether
+/// nothing is in the way (QueueScript).
+pub static FORCE_QUEUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static NO_QUEUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static QUEUE_IN_WINDOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static QUEUE_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();
+    g.set(
+        "__nampower_queue_flags",
+        lua.create_function(|_, (force, no_queue): (bool, bool)| {
+            FORCE_QUEUE.store(force, std::sync::atomic::Ordering::Relaxed);
+            NO_QUEUE.store(no_queue, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        })?,
+    )?;
+    g.set(
+        "__nampower_queue_state",
+        lua.create_function(|_, ()| {
+            use std::sync::atomic::Ordering::Relaxed;
+            Ok((QUEUE_IN_WINDOW.load(Relaxed), QUEUE_READY.load(Relaxed)))
+        })?,
+    )?;
     g.set("__nampower_move_flags", lua.create_function(|_, ()| Ok(MOVE_FLAGS.load(Relaxed)))?)?;
     g.set(
         "__nampower_cancel_aura",

@@ -7,11 +7,13 @@ use bevy::prelude::*;
 use benilla_ui::script::octo_mods::nampower::spell::{set_spells, SpellRec};
 
 mod cast_events;
+mod queue;
 mod events;
 
 pub(crate) fn build(app: &mut App) {
     events::build(app);
     cast_events::build(app);
+    queue::build(app);
     use crate::net::handlers::NetHandlerApp as _;
     use benilla_protocol::SessionEventKind as K;
     app.add_systems(Update, (seat_spell_table, aura_events, player_state, publish_items, publish_mods, publish_units, mirror_cvars, publish_history, publish_inventory));
@@ -174,6 +176,10 @@ fn spell_events(
         ),
         E::SpellFailedOther { caster, spell_id } => {
             ("SPELL_FAILED_OTHER".into(), vec![guid_str(caster), int(spell_id)])
+        }
+        E::SpellDelayed { caster, delay_ms } if caster == me => {
+            queue::delayed(delay_ms);
+            (format!("SPELL_DELAYED_{}", side(caster)), vec![guid_str(caster), int(delay_ms)])
         }
         E::SpellDelayed { caster, delay_ms } => (
             format!("SPELL_DELAYED_{}", side(caster)),
@@ -686,6 +692,28 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
     }
     if let Some(d) = changed("NP_ChatBubbleDistance").filter(|d| *d > 0.0) {
         crate::chat_bubble::OCTO_BUBBLE_RANGE.store(d.trunc().to_bits(), Relaxed);
+    }
+    {
+        let mut any = false;
+        for name in ["NP_QueueCastTimeSpells", "NP_QueueInstantSpells", "NP_QueueChannelingSpells",
+            "NP_SpellQueueWindowMs", "NP_ChannelQueueWindowMs", "NP_NonGcdBufferTimeMs", "NP_MinBufferTimeMs"] {
+            any |= changed(name).is_some();
+        }
+        if any {
+            let on = |name| cvars.flag(name).unwrap_or(true);
+            let ms = |name, d: u64| cvars.get(name).and_then(|v| v.trim().parse::<f64>().ok()).map_or(d, |v| v.max(0.0) as u64);
+            if let Ok(mut st) = queue::SETTINGS.lock() {
+                *st = queue::Settings {
+                    queue_cast_time: on("NP_QueueCastTimeSpells"),
+                    queue_instant: on("NP_QueueInstantSpells"),
+                    queue_channeling: on("NP_QueueChannelingSpells"),
+                    spell_window_ms: ms("NP_SpellQueueWindowMs", 500),
+                    channel_window_ms: ms("NP_ChannelQueueWindowMs", 1500),
+                    non_gcd_buffer_ms: ms("NP_NonGcdBufferTimeMs", 100),
+                    buffer_ms: ms("NP_MinBufferTimeMs", 55),
+                };
+            }
+        }
     }
     if changed("NP_EnableUnitEventsGuid").is_some() | changed("NP_EnableUnitEventsGuidFiltering").is_some() {
         let on = |name| cvars.flag(name).unwrap_or(true);

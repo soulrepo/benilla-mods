@@ -130,91 +130,52 @@ function SetLocalRaidTargetIndex(unit, index)
 end
 
 -- ── Spell casting and queuing ────────────────────────────────────────────────────────────
--- benilla has no network-timed spell queue: a queued spell or script runs as soon as nothing is
--- being cast or channeled and the global cooldown is over. One GCD spell and five others, as
--- nampower allows; scripts by priority (1 before everything, 2 before GCD spells, 3 last).
-
-local casting, channeling = false, false
-local queue = { first = {}, nongcd = {}, mid = {}, gcd = nil, last = {} }
-
-local function on_gcd()
-    -- The GCD shows on any spell in the book; the first one is enough.
-    local start, duration = GetSpellCooldown(1, "spell")
-    return start and start > 0 and duration and duration > 0 and duration <= 1.5
-        and (start + duration - GetTime()) > 0
-end
-
-local function busy()
-    return casting or channeling or on_gcd()
-end
-
-local function run(item)
-    if item.script then
-        local f = loadstring(item.script)
-        if f then pcall(f) end
-    else
-        CastSpellByName(item.spell, item.unit)
-    end
-end
-
-local function pump()
-    if busy() then return end
-    local item = table.remove(queue.first, 1) or table.remove(queue.nongcd, 1)
-        or table.remove(queue.mid, 1)
-    if not item and queue.gcd then item = queue.gcd; queue.gcd = nil end
-    item = item or table.remove(queue.last, 1)
-    if item then run(item) end
-end
-
-local driver = CreateFrame("Frame")
-for _, ev in ipairs({ "SPELLCAST_START", "SPELLCAST_STOP", "SPELLCAST_FAILED", "SPELLCAST_INTERRUPTED",
-        "SPELLCAST_CHANNEL_START", "SPELLCAST_CHANNEL_STOP" }) do
-    driver:RegisterEvent(ev)
-end
-driver:SetScript("OnEvent", function()
-    if event == "SPELLCAST_START" then casting = true
-    elseif event == "SPELLCAST_CHANNEL_START" then channeling = true
-    elseif event == "SPELLCAST_CHANNEL_STOP" then channeling = false
-    else casting = false end
-end)
-driver:SetScript("OnUpdate", pump)
-
-local function is_gcd_spell(name)
-    -- A spell with no cooldown of its own triggers the GCD; nampower's split is by category.
-    local id = GetSpellIdForName and GetSpellIdForName(name)
-    if not id or id == 0 then return true end
-    local rec = GetSpellRecField and GetSpellRecField(id, "categoryRecoveryTime")
-    return rec == nil or rec == 0 or rec == 1500
-end
+-- The queue itself is the app half's (app/queue.rs, nampower's cast hook): every cast inside the
+-- window is held and cast when the cast or the GCD ends. QueueSpellByName forces the window, the
+-- *NoQueue casts skip the queue.
 
 function QueueSpellByName(name)
-    if type(name) ~= "string" then error("Usage: QueueSpellByName(spellName)", 2) end
-    if not busy() then CastSpellByName(name) return end
-    local item = { spell = name }
-    if is_gcd_spell(name) then
-        queue.gcd = item
-    elseif table.getn(queue.nongcd) < 5 then
-        table.insert(queue.nongcd, item)
+    __nampower_queue_flags(true, false)
+    local ok, err = pcall(CastSpellByName, name)
+    __nampower_queue_flags(false, false)
+    if not ok then error(err, 2) end
+end
+
+-- QueueScript(script[, priority]): run now outside the window, else once the cast and the GCD
+-- are over.
+local queuedScript
+local scriptDriver = CreateFrame("Frame")
+scriptDriver:Hide()
+scriptDriver:SetScript("OnUpdate", function()
+    local _, ready = __nampower_queue_state()
+    if ready and queuedScript then
+        local s = queuedScript
+        queuedScript = nil
+        this:Hide()
+        RunScript(s)
+    end
+end)
+function QueueScript(script, priority)
+    local inWindow = __nampower_queue_state()
+    if not inWindow then return RunScript(script) end
+    if type(script) ~= "string" and type(script) ~= "number" then
+        error('Usage: QueueScript("script", (optional)priority)', 2)
+    end
+    if tostring(script) ~= "" then
+        queuedScript = tostring(script)
+        scriptDriver:Show()
     end
 end
 
-function QueueScript(script, priority)
-    if type(script) ~= "string" then error("Usage: QueueScript(script, [priority])", 2) end
-    local item = { script = script }
-    if not busy() then run(item) return end
-    priority = num(priority) or 1
-    if priority == 1 then table.insert(queue.first, item)
-    elseif priority == 2 then table.insert(queue.mid, item)
-    else table.insert(queue.last, item) end
-end
-
--- Nothing here queues, so the no-queue casts are the plain casts.
 function CastSpellByNameNoQueue(name, unit)
-    return CastSpellByName(name, unit)
+    __nampower_queue_flags(false, true)
+    local ok, err = pcall(CastSpellByName, name, unit)
+    __nampower_queue_flags(false, false)
+    if not ok then error(err, 2) end
 end
 
 -- CastSpellNoQueue(spell, book[, unit]): a book slot, a spell name, or "spellId:N".
-function CastSpellNoQueue(spell, book, unit)
+local function cast_spell_no_queue(spell, book, unit)
     local pet = book == "pet" or book == 1 or book == BOOKTYPE_PET
     local bookType = pet and "pet" or "spell"
     if type(spell) == "string" then
@@ -234,6 +195,13 @@ function CastSpellNoQueue(spell, book, unit)
         return CastSpellByName((rank and rank ~= "") and (name .. "(" .. rank .. ")") or name, unit)
     end
     return CastSpell(slot, bookType)
+end
+
+function CastSpellNoQueue(spell, book, unit)
+    __nampower_queue_flags(false, true)
+    local ok, err = pcall(cast_spell_no_queue, spell, book, unit)
+    __nampower_queue_flags(false, false)
+    if not ok then error(err, 2) end
 end
 
 -- Channels are never queued here, so there is no next tick to stop on.

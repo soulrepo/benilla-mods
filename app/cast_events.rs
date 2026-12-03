@@ -93,6 +93,7 @@ fn fire_queued(mut vm: crate::script_calls::VmWith<()>) {
                     if reason == 23 || spell == 75 || (reason == 18 && (51933..=51936).contains(&spell)) {
                         continue;
                     }
+                    super::queue::reset_cast();
                     script.fire_event(
                         "SPELL_FAILED_SELF",
                         vec![V::Int(i64::from(spell)), V::Int(i64::from(reason)), V::Int(i64::from(server))],
@@ -114,6 +115,7 @@ fn channel_events(
             let farsight = col(spell_id, 7) & 0x2000 != 0 || matches!(spell_id, 19832 | 23014 | 13180);
             let channeling = duration_ms > 0 && col(spell_id, 0) != 0 && !farsight;
             CHANNEL_SPELL.store(if channeling { spell_id } else { 0 }, Relaxed);
+            super::queue::channel_start(if channeling { duration_ms } else { 0 });
             (
                 "SPELL_CHANNEL_START",
                 vec![V::Int(i64::from(spell_id)), g(player_guid_field(me, 0x10)), V::Int(i64::from(duration_ms))],
@@ -121,6 +123,7 @@ fn channel_events(
         }
         E::ChannelUpdate { remaining_ms } => {
             let spell = CHANNEL_SPELL.load(Relaxed);
+            super::queue::channel_update(remaining_ms);
             if remaining_ms == 0 {
                 CHANNEL_SPELL.store(0, Relaxed);
             }

@@ -57,6 +57,11 @@ pub fn set_spells(rows: HashMap<u32, SpellRec>) {
     let _ = SPELLS.set(Table { rows, by_name_rank });
 }
 
+/// A spell's base duration in ms (SpellDuration.dbc), 0 for none or an unknown spell.
+pub fn duration_ms(id: u32) -> i32 {
+    rec(id).map_or(0, |r| r.duration_ms)
+}
+
 /// A spell row, for the scripts' Rust helpers.
 pub(super) fn rec(id: u32) -> Option<&'static SpellRec> {
     SPELLS.get()?.rows.get(&id)

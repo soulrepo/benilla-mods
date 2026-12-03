@@ -1,0 +1,87 @@
+From e29d0998a6abf5e701531d86a240724bb9f43ed7 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 17:03:23 +0100
+Subject: [PATCH] octo/nampower: a gate ahead of each cast attempt and a hook
+ on its send
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/spell/cast_send.rs | 34 +++++++++++++++++++++++
+ crates/benilla-app/src/spell/mod.rs       |  2 +-
+ 2 files changed, 35 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/spell/cast_send.rs b/crates/benilla-app/src/spell/cast_send.rs
+index 2bd8a0271..7a5a27931 100644
+--- a/crates/benilla-app/src/spell/cast_send.rs
++++ b/crates/benilla-app/src/spell/cast_send.rs
+@@ -740,6 +740,10 @@ impl CastLadder<'_, '_> {
+                 None
+             }
+             CastStage::Sent { spell_id, attempt } => {
++                // A mod's hook on the send (octo: nampower's BeginCast, from SendCast).
++                if let Some(hook) = OCTO_CAST_SENT.read().ok().and_then(|h| *h) {
++                    hook(spell_id);
++                }
+                 let def = self.spells.as_ref().and_then(|s| s.catalog.get(spell_id));
+                 // The GCD arms at the send (`0x6e2de0` from `0x6e58fb`), after the packet; a
+                 // failed cast result clears it (`0x6e1630`).
+@@ -1260,6 +1264,30 @@ impl CastLadder<'_, '_> {
+             debug!("cast {spell_id} refused by the protected-action gate, silently");
+             return;
+         }
++        // A mod's gate ahead of the attempt (octo: nampower's Spell_C_CastSpell hook, which
++        // queues or holds a press inside a cast or the GCD): the player's own spell or item use,
++        // with its cast time as GetCastTime reads it.
++        if matches!(commit, CastCommit::Spell | CastCommit::Item { .. }) {
++            if let Some(gate) = OCTO_CAST_GATE.read().ok().and_then(|h| *h) {
++                let cast_ms = self.spells.as_deref().and_then(|s| {
++                    let d = s.catalog.get(spell_id)?;
++                    let skills = super::PlayerSkills {
++                        lines: self.skill_lines.as_deref().map(|l| &l.catalog),
++                        spells: Some(&s.catalog),
++                        items: Some(&self.items),
++                    };
++                    let level = crate::spell::SpellLevel::Player { me: ctx.rel.self_store, skills };
++                    Some(s.cast_time_ms(d, ctx.rel.self_store.map(|m| &m.0), level, &self.spell_mods))
++                });
++                let item = match commit {
++                    CastCommit::Item { entry, .. } => entry,
++                    _ => 0,
++                };
++                if !gate(spell_id, item, cast_ms.unwrap_or(0)) {
++                    return;
++                }
++            }
++        }
+         let mut sent = None;
+         let mut core = CastCore {
+             pending: &mut self.pending,
+@@ -1325,6 +1353,12 @@ impl CastLadder<'_, '_> {
+     }
+ }
+ 
++/// A mod's gate ahead of a player's cast attempt: spell, item, cast time; false holds the press.
++pub(crate) static OCTO_CAST_GATE: std::sync::RwLock<Option<fn(u32, u32, u32) -> bool>> =
++    std::sync::RwLock::new(None);
++/// A mod's hook on a cast's send, with its spell.
++pub(crate) static OCTO_CAST_SENT: std::sync::RwLock<Option<fn(u32)>> = std::sync::RwLock::new(None);
++
+ /// A mod's hook on each cast attempt's return: spell, whether it proceeded, target guid, item.
+ pub(crate) static OCTO_CAST_ATTEMPT: std::sync::RwLock<Option<fn(u32, bool, u64, u32)>> =
+     std::sync::RwLock::new(None);
+diff --git a/crates/benilla-app/src/spell/mod.rs b/crates/benilla-app/src/spell/mod.rs
+index 1bf7e6b6e..76ea5dd8a 100644
+--- a/crates/benilla-app/src/spell/mod.rs
++++ b/crates/benilla-app/src/spell/mod.rs
+@@ -31,7 +31,7 @@ pub(crate) mod validator;
+ // The one cast path: every caster takes [`CastLadder`] and commits through [`CastCommit`];
+ // `send_spell_cast` is private to `cast_send`, so no second send path can exist.
+ pub(crate) use cast_send::{
+-    CastCommit, CastLadder, CastPark, CastStage, HeldCast, HeldForPick, ScriptCastPermit, OCTO_CAST_ATTEMPT,
++    CastCommit, CastLadder, CastPark, CastStage, HeldCast, HeldForPick, ScriptCastPermit, OCTO_CAST_ATTEMPT, OCTO_CAST_GATE, OCTO_CAST_SENT,
+     TargetedBind, UnitAttackOwed, UnitPress,
+ };
+ pub(crate) use cast_target::AutoSelfCast;
+-- 
+2.56.1
+
