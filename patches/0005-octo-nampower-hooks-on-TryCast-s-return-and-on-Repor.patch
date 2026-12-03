@@ -1,0 +1,116 @@
+From 8b0044cd40d1fd1cc51249ee5fa906100148bd84 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 16:49:46 +0100
+Subject: [PATCH] octo/nampower: hooks on TryCast's return and on
+ ReportCastFailure
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/spell/cast_send.rs | 21 +++++++++++++++++++++
+ crates/benilla-app/src/spell/mod.rs       |  4 ++--
+ crates/benilla-app/src/spell/report.rs    | 19 ++++++++++++++++++-
+ 3 files changed, 41 insertions(+), 3 deletions(-)
+
+diff --git a/crates/benilla-app/src/spell/cast_send.rs b/crates/benilla-app/src/spell/cast_send.rs
+index 85e33e562..2bd8a0271 100644
+--- a/crates/benilla-app/src/spell/cast_send.rs
++++ b/crates/benilla-app/src/spell/cast_send.rs
+@@ -1302,12 +1302,33 @@ impl CastLadder<'_, '_> {
+             &self.known,
+             &mut sent,
+         );
++        // TryCast's return to a mod's cast hook (octo: nampower's SPELL_CAST_EVENT): whether the
++        // attempt went on to the send or the targeting arm, the guid it was passed (else the
++        // selection), and the item it used.
++        if let Some(hook) = OCTO_CAST_ATTEMPT.read().ok().and_then(|h| *h) {
++            let guid = match ctx.candidate {
++                cast_target::ArmCandidate::Guid(g) => g,
++                cast_target::ArmCandidate::OnSelf => ctx.self_guid.unwrap_or(0),
++                cast_target::ArmCandidate::Unit { guid, .. } => guid.unwrap_or(0),
++                cast_target::ArmCandidate::Selection => 0,
++            };
++            let guid = if guid == 0 { ctx.selection_guid.unwrap_or(0) } else { guid };
++            let item = match commit {
++                CastCommit::Item { entry, .. } => entry,
++                _ => 0,
++            };
++            hook(spell_id, sent.is_some(), guid, item);
++        }
+         if let Some(stage) = sent {
+             self.proceed(stage);
+         }
+     }
+ }
+ 
++/// A mod's hook on each cast attempt's return: spell, whether it proceeded, target guid, item.
++pub(crate) static OCTO_CAST_ATTEMPT: std::sync::RwLock<Option<fn(u32, bool, u64, u32)>> =
++    std::sync::RwLock::new(None);
++
+ /// The `DisplayError` line of a validator rung ([`validator::RefusalLine`]): a spell's name at the
+ /// client's locale (`[rec + locale·4 + 0x1e0]`, `0x609876`, `0x609920`), `"UNKNOWN"`
+ /// (`0x838044`) for a taught spell with no record.
+diff --git a/crates/benilla-app/src/spell/mod.rs b/crates/benilla-app/src/spell/mod.rs
+index 9dd8c1b6a..1bf7e6b6e 100644
+--- a/crates/benilla-app/src/spell/mod.rs
++++ b/crates/benilla-app/src/spell/mod.rs
+@@ -23,7 +23,7 @@ mod mods;
+ pub(crate) mod net;
+ pub(crate) mod range_check;
+ mod range_units;
+-mod report;
++pub(crate) mod report;
+ pub(crate) mod targeting;
+ pub(crate) mod usable;
+ pub(crate) mod validator;
+@@ -31,7 +31,7 @@ pub(crate) mod validator;
+ // The one cast path: every caster takes [`CastLadder`] and commits through [`CastCommit`];
+ // `send_spell_cast` is private to `cast_send`, so no second send path can exist.
+ pub(crate) use cast_send::{
+-    CastCommit, CastLadder, CastPark, CastStage, HeldCast, HeldForPick, ScriptCastPermit,
++    CastCommit, CastLadder, CastPark, CastStage, HeldCast, HeldForPick, ScriptCastPermit, OCTO_CAST_ATTEMPT,
+     TargetedBind, UnitAttackOwed, UnitPress,
+ };
+ pub(crate) use cast_target::AutoSelfCast;
+diff --git a/crates/benilla-app/src/spell/report.rs b/crates/benilla-app/src/spell/report.rs
+index 943323d01..08f7010f9 100644
+--- a/crates/benilla-app/src/spell/report.rs
++++ b/crates/benilla-app/src/spell/report.rs
+@@ -284,13 +284,26 @@ impl CastCore<'_> {
+     /// auto-repeat leg (`0x6e1cd9`-`0x6e1cea`), ahead of the line, reads the key and our unit, so
+     /// each caller runs it first: the ladder's refusals and the failed cast's handler.
+     pub(crate) fn report(&mut self, fail: CastFail, from_server: bool, reaches_tail: bool) {
+-        self.report_line(fail);
++        self.line(fail, from_server);
+         self.report_tail(fail, from_server, reaches_tail);
+     }
+ 
+     /// [`Self::report`]'s line (`0x6e1cca`-`0x6e21fc`): `UI_ERROR_MESSAGE` (`0x6e21dd`) and the
+     /// combat log's line (`0x6e21fc`), which signal ahead of the tail.
+     pub(crate) fn report_line(&mut self, fail: CastFail) {
++        self.line(fail, false);
++    }
++
++    fn line(&mut self, fail: CastFail, from_server: bool) {
++        // A mod's hook on the reporter (octo: nampower's SPELL_FAILED_SELF), after its line.
++        let hook = OCTO_CAST_FAILED.read().ok().and_then(|h| *h);
++        self.line_inner(fail);
++        if let Some(hook) = hook {
++            hook(fail.spell_id, fail.reason, from_server);
++        }
++    }
++
++    fn line_inner(&mut self, fail: CastFail) {
+         // The player cleanup's switch, ahead of the line: `NEED_AMMO` triggers Ammunition
+         // (`0x6e1cc3`-`0x6e1cca`).
+         if fail.reason == REASON_NEED_AMMO {
+@@ -672,3 +685,7 @@ mod tests {
+         assert_eq!(s.tutorials.take_fired(), [0x2d], "published as 0x2c + 1");
+     }
+ }
++
++/// A mod's hook on `ReportCastFailure 0x6e1a00`: spell, reason, whether the server failed it.
++pub(crate) static OCTO_CAST_FAILED: std::sync::RwLock<Option<fn(u32, u8, bool)>> =
++    std::sync::RwLock::new(None);
+-- 
+2.56.1
+

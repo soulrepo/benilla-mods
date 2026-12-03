@@ -6,10 +6,12 @@ use bevy::prelude::*;
 
 use benilla_ui::script::octo_mods::nampower::spell::{set_spells, SpellRec};
 
+mod cast_events;
 mod events;
 
 pub(crate) fn build(app: &mut App) {
     events::build(app);
+    cast_events::build(app);
     use crate::net::handlers::NetHandlerApp as _;
     use benilla_protocol::SessionEventKind as K;
     app.add_systems(Update, (seat_spell_table, aura_events, player_state, publish_items, publish_mods, publish_units, mirror_cvars, publish_history, publish_inventory));
