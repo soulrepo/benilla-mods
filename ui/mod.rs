@@ -5,8 +5,10 @@
 //! debuff tracking at 3.0, DoiteAuras at 4.1.3, SuperCleveRoidMacros per function), and claiming
 //! a version turns those on before the events and spell queue they need exist here.
 
+pub mod cooldown;
 pub mod data;
 pub mod files;
+pub mod inventory;
 pub mod scripts;
 pub mod spell;
 pub mod unitdata;
@@ -27,62 +29,42 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "BUFF_ADDED_SELF", "BUFF_ADDED_OTHER", "BUFF_REMOVED_SELF", "BUFF_REMOVED_OTHER",
         "DEBUFF_ADDED_SELF", "DEBUFF_ADDED_OTHER", "DEBUFF_REMOVED_SELF", "DEBUFF_REMOVED_OTHER",
         "AURA_CAST_ON_SELF", "AURA_CAST_ON_OTHER",
+        "UNIT_PET_GUID", "UNIT_HEALTH_GUID", "UNIT_MANA_GUID", "UNIT_RAGE_GUID", "UNIT_ENERGY_GUID",
+        "UNIT_FLAGS_GUID", "UNIT_AURA_GUID", "UNIT_DYNAMIC_FLAGS_GUID", "UNIT_NAME_UPDATE_GUID",
+        "UNIT_PORTRAIT_UPDATE_GUID", "UNIT_MODEL_CHANGED_GUID", "UNIT_INVENTORY_CHANGED_GUID",
+        "PLAYER_GUILD_UPDATE_GUID",
     ]);
     spell::install(lua)?;
     files::install(lua)?;
+    cooldown::install(lua)?;
+    inventory::install(lua)?;
     scripts::install(lua)?;
     data::install(lua)?;
     unitdata::install(lua)?;
 
-    // GetUnitField(unit, field[, copy]): "aura" is the unit's 48 aura slots, 1-based (debuffs
-    // 33-48), as spell ids; "auraApplications" the same slots' stacks minus one, the wire's
-    // encoding; "health"/"maxHealth" the unit's. Slots are stable where UnitBuff's indexes shift.
+    // GetUnitField(unit, field[, copy]): one descriptor field (UNIT_FIELDS.md); nil for a unit with
+    // no object; "Unknown field name" for a name nampower does not have.
     lua.globals().set(
         "GetUnitField",
-        lua.create_function(|lua, (token, field, _copy): (Value, Value, Option<Value>)| {
-            const USAGE: &str = "Usage: GetUnitField(unitToken, fieldName, [copy])";
-            let token = crate::script::binding_abi::string_arg(lua, token, USAGE)?;
-            let field = crate::script::binding_abi::string_arg(lua, field, USAGE)?;
-            match field.as_str() {
-                "health" | "maxHealth" => {
-                    let f: mlua::Function = lua
-                        .globals()
-                        .get(if field == "health" { "UnitHealth" } else { "UnitHealthMax" })?;
-                    return f.call::<Value>(token);
-                }
-                "aura" | "auraApplications" => {}
-                other => {
-                    return match unitdata::field(lua, &token, other)? {
-                        Some(v) => Ok(v),
-                        None => Err(mlua::Error::runtime(format!("GetUnitField: unknown field {other}"))),
-                    };
-                }
-            }
-            let guid = {
-                let model = lua.app_data_ref::<Model>().expect("model app_data");
-                crate::script::unit::guid_of(lua, &model, &token)?
+        lua.create_function(|lua, args: mlua::MultiValue| {
+            const USAGE: &str = "Usage: GetUnitField(unitToken, fieldName, [copy]) - unitToken can be 'player', 'target', 'pet', etc., or a GUID string";
+            let a: Vec<Value> = args.into_iter().collect();
+            let text = |v: Option<&Value>| match v {
+                Some(Value::String(s)) => Some(s.to_string_lossy().to_string()),
+                Some(Value::Integer(i)) => Some(i.to_string()),
+                Some(Value::Number(n)) => Some(n.to_string()),
+                _ => None,
             };
-            let Some(guid) = guid else { return Ok(Value::Nil) };
-            let mut slots: Vec<(u8, u32, u8)> = Vec::new();
-            crate::script::aura::read_auras_of(lua, Some(guid), |list| {
-                if let Some(list) = list {
-                    list.find(&mut |a| {
-                        let s = a.state();
-                        slots.push((s.slot, s.spell_id, s.count));
-                        false
-                    });
+            let (Some(token), Some(field)) = (text(a.first()), text(a.get(1))) else {
+                return Err(mlua::Error::runtime(USAGE));
+            };
+            match unitdata::field(lua, &token, &field)? {
+                Some(Value::Nil) if field == "aura" || field == "auraApplications" => {
+                    aura_slots_fallback(lua, &token, field == "auraApplications")
                 }
-            });
-            let t = lua.create_table()?;
-            let apps = field == "auraApplications";
-            for i in 1..=48u8 {
-                let v = slots
-                    .iter()
-                    .find(|(slot, _, _)| *slot + 1 == i)
-                    .map_or(0, |&(_, id, count)| if apps { u32::from(count.saturating_sub(1)) } else { id });
-                t.raw_set(i64::from(i), i64::from(v))?;
+                Some(v) => Ok(v),
+                None => Err(mlua::Error::runtime("Unknown field name")),
             }
-            Ok(Value::Table(t))
         })?,
     )?;
 
@@ -104,4 +86,33 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.load(*src).set_name(format!("@nampower\\{name}")).exec()?;
     }
     Ok(())
+}
+
+/// A unit whose descriptor was never published (the addon test VM, which seats auras but no
+/// objects): its aura slots off the aura list, as the descriptor would read them.
+fn aura_slots_fallback(lua: &Lua, token: &str, apps: bool) -> mlua::Result<Value> {
+    let guid = {
+        let model = lua.app_data_ref::<Model>().expect("model app_data");
+        crate::script::unit::guid_of(lua, &model, token).ok().flatten()
+    };
+    let Some(guid) = guid else { return Ok(Value::Nil) };
+    let mut slots: Vec<(u8, u32, u8)> = Vec::new();
+    crate::script::aura::read_auras_of(lua, Some(guid), |list| {
+        if let Some(list) = list {
+            list.find(&mut |a| {
+                let s = a.state();
+                slots.push((s.slot, s.spell_id, s.count));
+                false
+            });
+        }
+    });
+    let t = lua.create_table()?;
+    for i in 1..=48u8 {
+        let v = slots
+            .iter()
+            .find(|(slot, _, _)| *slot + 1 == i)
+            .map_or(0, |&(_, id, count)| if apps { u32::from(count.saturating_sub(1)) } else { id });
+        t.raw_set(i64::from(i), i64::from(v))?;
+    }
+    Ok(Value::Table(t))
 }

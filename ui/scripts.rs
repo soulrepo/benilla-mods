@@ -36,8 +36,8 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     // attributesEx, aura1..3, target1..3; nothing for an unknown id.
     g.set(
         "__nampower_spell",
-        lua.create_function(|lua, id: u32| {
-            let Some(r) = super::spell::rec(id) else { return Ok(MultiValue::new()) };
+        lua.create_function(|lua, id: i64| {
+            let Some(r) = super::spell::rec(id as u32) else { return Ok(MultiValue::new()) };
             let mut v = vec![
                 Value::Integer(i64::from(r.duration_ms)),
                 match &r.icon {

@@ -154,7 +154,13 @@ pub(super) fn field(lua: &Lua, token: &str, name: &str) -> mlua::Result<Option<V
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     lua.globals().set(
         "GetUnitData",
-        lua.create_function(|lua, (token, _copy): (String, Option<Value>)| {
+        lua.create_function(|lua, args: mlua::MultiValue| {
+            let token = match args.front() {
+                Some(Value::String(s)) => s.to_string_lossy().to_string(),
+                Some(Value::Integer(i)) => i.to_string(),
+                Some(Value::Number(n)) => n.to_string(),
+                _ => return Err(mlua::Error::runtime("Usage: GetUnitData(unitToken, [copy]) - unitToken can be 'player', 'target', 'pet', etc., or a GUID string")),
+            };
             let Some(words) = words_of(lua, &token)? else { return Ok(None::<Table>) };
             let t = lua.create_table()?;
             for (name, at, kind) in FIELDS {

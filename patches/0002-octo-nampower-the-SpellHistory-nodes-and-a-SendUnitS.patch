@@ -1,0 +1,92 @@
+From 32e1cec04859c76ee8a03661d06d3dc6251e3330 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 11:04:25 +0100
+Subject: [PATCH] octo/nampower: the SpellHistory nodes and a SendUnitSignal
+ hook for mods
+
+nampower's cooldown readers walk the client's SpellHistory list, and its
+GUID events ride the unit signal; both are read-only hooks.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/spell/cooldowns.rs     | 34 +++++++++++++++++++
+ .../benilla-app/src/ui_unit/field_events.rs   | 14 ++++++--
+ 2 files changed, 46 insertions(+), 2 deletions(-)
+
+diff --git a/crates/benilla-app/src/spell/cooldowns.rs b/crates/benilla-app/src/spell/cooldowns.rs
+index 395fd3aea..209e4e988 100644
+--- a/crates/benilla-app/src/spell/cooldowns.rs
++++ b/crates/benilla-app/src/spell/cooldowns.rs
+@@ -196,7 +196,41 @@ struct PendingItem {
+     on_hold: bool,
+ }
+ 
++/// One `SpellHistory` node as nampower's `GetCooldownFromSpellHistory` reads it (octo).
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct OctoHistoryEntry {
++    pub(crate) spell_id: u32,
++    pub(crate) item_id: u32,
++    pub(crate) recovery_start: Instant,
++    pub(crate) recovery_ms: u32,
++    pub(crate) category: u32,
++    pub(crate) category_start: Instant,
++    pub(crate) category_ms: u32,
++    pub(crate) on_hold: bool,
++    pub(crate) gcd_category: u32,
++    pub(crate) gcd_ms: u32,
++}
++
+ impl Cooldowns {
++    /// The list's nodes, newest last, for the mods that read the client's `SpellHistory`.
++    pub(crate) fn octo_history(&self) -> Vec<OctoHistoryEntry> {
++        self.records
++            .iter()
++            .map(|r| OctoHistoryEntry {
++                spell_id: r.spell_id,
++                item_id: r.item_id,
++                recovery_start: r.recovery.start,
++                recovery_ms: r.recovery.duration.as_millis() as u32,
++                category: r.category,
++                category_start: r.category_recovery.start,
++                category_ms: r.category_recovery.duration.as_millis() as u32,
++                on_hold: r.on_hold,
++                gcd_category: r.gcd_category,
++                gcd_ms: r.gcd.as_millis() as u32,
++            })
++            .collect()
++    }
++
+     /// The pet's list.
+     pub(crate) fn pet() -> Self {
+         Self {
+diff --git a/crates/benilla-app/src/ui_unit/field_events.rs b/crates/benilla-app/src/ui_unit/field_events.rs
+index 00307741e..7cabb4307 100644
+--- a/crates/benilla-app/src/ui_unit/field_events.rs
++++ b/crates/benilla-app/src/ui_unit/field_events.rs
+@@ -829,11 +829,21 @@ fn signal_unit(script: &mut UiScript, guid: u64, id: u16) {
+     let Some(event) = unit_event(id) else {
+         return;
+     };
+-    for token in script.unit_tokens_of(guid) {
+-        script.fire_event(event, vec![ScriptValue::Str(token)]);
++    let tokens = script.unit_tokens_of(guid);
++    for token in &tokens {
++        script.fire_event(event, vec![ScriptValue::Str(token.clone())]);
++    }
++    let hook = OCTO_UNIT_SIGNAL.read().ok().and_then(|h| *h);
++    if let Some(hook) = hook {
++        hook(script, guid, id, event, &tokens);
+     }
+ }
+ 
++/// A mod's own `SendUnitSignal` work (nampower's GUID events), run after the token fan-out:
++/// the unit, the event id and name, and the tokens that named it.
++pub(crate) type OctoUnitSignal = fn(&mut UiScript, u64, u16, &str, &[String]);
++pub(crate) static OCTO_UNIT_SIGNAL: std::sync::RwLock<Option<OctoUnitSignal>> = std::sync::RwLock::new(None);
++
+ /// A [`FieldNotice::Player`]: the event its id names, `arg1 = "player"`.
+ fn fire_player(script: &mut UiScript, id: u16) {
+     let Some(event) = player_event(id) else {
+-- 
+2.56.1
+

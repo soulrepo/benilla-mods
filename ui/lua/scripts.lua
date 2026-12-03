@@ -38,10 +38,13 @@ end
 -- GetPlayerAuraDuration(slot) -> spellId, remainingMs, expirationMs (raw slots 0-47).
 function GetPlayerAuraDuration(slot)
     slot = num(slot)
-    if not slot or slot < 0 or slot > 47 then return nil end
+    if not slot then error("Usage: GetPlayerAuraDuration(auraSlot)", 2) end
+    slot = math.floor(slot)
+    if slot < 0 or slot > 47 then return nil end
+    if not UnitExists("player") then return nil end
     local spell = player_aura_slots()[slot + 1] or 0
     local expiry = __nampower_aura_expiry(slot) or 0
-    if spell == 0 or expiry <= 0 then return spell, 0, 0 end
+    if expiry <= 0 then return spell, 0, 0 end
     local left = math.max(0, (expiry - GetTime()) * 1000)
     return spell, math.floor(left), math.floor(expiry * 1000)
 end
@@ -72,7 +75,11 @@ end
 -- Hidden: SPELL_ATTR_HIDDEN_CLIENTSIDE (0x80000000 of Attributes is not it in 1.12: 0x80 is
 -- "do not display"), SPELL_ATTR_EX_NO_AURA_ICON (0x10000000), or a tracking aura (44, 45, 151).
 function IsAuraHidden(spellId)
-    local _, _, _, _, _, attr, attrEx, a1, a2, a3 = __nampower_spell(num(spellId) or 0)
+    local id = num(spellId)
+    if not id then error("Usage: IsAuraHidden(spellId)", 2) end
+    id = math.floor(id)
+    if id == 0 then return 1 end
+    local _, _, _, _, _, attr, attrEx, a1, a2, a3 = __nampower_spell(id)
     if not attr then return nil end
     if B(attr, 0x80) ~= 0 or B(attrEx, 0x10000000) ~= 0 then return 1 end
     for _, a in ipairs({ a1, a2, a3 }) do
@@ -85,20 +92,30 @@ end
 -- GetSpellDuration(spellId[, ignoreModifiers]) -> ms, with the player's duration modifiers
 -- (op 1) unless asked not to.
 function GetSpellDuration(spellId, ignoreModifiers)
-    local id = num(spellId) or 0
-    local d = __nampower_spell(id) or 0
-    if ignoreModifiers and ignoreModifiers ~= 0 then return d end
+    local id = num(spellId)
+    if not id then error("Usage: GetSpellDuration(spellId [, ignoreModifiers])", 2) end
+    id = math.floor(id)
+    local d = __nampower_spell(id)
+    if not d then return nil end
+    if d < 0 then d = 0 end
+    if num(ignoreModifiers) and num(ignoreModifiers) ~= 0 then return d end
     return __nampower_mod_apply(id, 1, d)
 end
 
 function GetSpellIconTexture(iconId)
-    return __nampower_icon_path(num(iconId) or 0)
+    local id = num(iconId)
+    if not id then error("Usage: GetSpellIconTexture(spellIconId)", 2) end
+    id = math.floor(id)
+    if id < 0 then return nil end
+    local path = __nampower_icon_path(id)
+    if not path or path == "" or string.find(path, "QuestionMark") then return nil end
+    return path
 end
 
 -- ── Unit lookup ──────────────────────────────────────────────────────────────────────────
 function GetRaidTargets()
     local t = {}
-    for i = 1, 8 do t[i] = UnitGUID("mark" .. i) end
+    for i = 1, 8 do t[i] = UnitGUID("mark" .. i) or "0x0000000000000000" end
     return t
 end
 
@@ -203,8 +220,8 @@ function CastSpellNoQueue(spell, book, unit)
     if type(spell) == "string" then
         local _, _, id = string.find(spell, "^spellId:(%d+)$")
         if id then
-            local name, rank = GetSpellNameAndRankForId and GetSpellNameAndRankForId(tonumber(id))
-            if not name then return end
+            local ok, name, rank = pcall(GetSpellNameAndRankForId, tonumber(id))
+            if not ok or not name then return end
             spell = (rank and rank ~= "") and (name .. "(" .. rank .. ")") or name
         end
         return CastSpellByName(spell, unit)
@@ -223,28 +240,39 @@ end
 function ChannelStopCastingNextTick() end
 
 -- ── Range and usability ──────────────────────────────────────────────────────────────────
-local SINGLE_TARGET = { [5] = true, [6] = true, [21] = true, [25] = true, [57] = true }
+-- The implicit targets IsSpellInRange measures (spell_scripts.cpp's validTargetTypes).
+local RANGE_TARGETS = { [1] = true, [5] = true, [6] = true, [21] = true, [23] = true, [25] = true,
+    [26] = true, [35] = true, [45] = true, [53] = true, [57] = true, [61] = true, [63] = true }
 
-local function spell_id_of(spell)
-    if type(spell) == "number" then return spell end
-    if type(spell) == "string" then
-        local id = GetSpellIdForName and GetSpellIdForName(spell)
-        if id and id > 0 then return id end
+-- Script_IsSpellInRange/IsSpellUsable's argument: a number is a spell id (0 an error), a string a
+-- spellbook name.
+local function spell_arg(spell, fn)
+    local n = tonumber(spell)
+    if n then
+        n = math.floor(n)
+        if n == 0 then error("Unable to parse spell id", 3) end
+        return n
     end
-    return nil
+    if type(spell) ~= "string" then error("Usage: " .. fn .. "(spellName)", 3) end
+    local id = GetSpellIdForName(spell)
+    if not id or id == 0 then
+        error("Unable to determine spell id from spell name, possibly because it isn't in your spell book.  Try " .. fn .. "(SPELL_ID) instead", 3)
+    end
+    return id
 end
 
--- IsSpellInRange(spell[, target]) -> 1 in range, 0 out of range, -1 not a single-target spell.
--- The distance is UnitXP's (benilla's UnitXP mod); without it, -1.
+-- IsSpellInRange(spell[, target]) -> 1 in range, 0 out of range, -1 when the spell's first
+-- implicit target is not one range applies to. The distance is UnitXP's (benilla's UnitXP mod).
 function IsSpellInRange(spell, target)
-    local id = spell_id_of(spell)
-    if not id then return -1 end
+    local id = spell_arg(spell, "IsSpellInRange")
     local _, _, _, minRange, maxRange, _, _, _, _, _, t1 = __nampower_spell(id)
-    if not t1 or not SINGLE_TARGET[t1] then return -1 end
-    target = target or "target"
+    if not minRange then error("Spell not found", 2) end
+    if not RANGE_TARGETS[t1 or 0] then return -1 end
+    if not UnitExists("player") then error("IsSpellInRange: active player not available", 2) end
+    target = type(target) == "string" and target or "target"
     if not UnitExists(target) then return 0 end
     if UnitIsUnit(target, "player") then return 1 end
-    if not __unitxp_distance then return -1 end
+    if not __unitxp_distance then return 0 end
     local d = __unitxp_distance("player", target, "")
     if not d then return 0 end
     if d > (maxRange or 0) then return 0 end
@@ -255,9 +283,9 @@ end
 -- IsSpellUsable(spell) -> usable, outOfMana: the action-bar verdict of a bar slot holding the
 -- spell (the reactive spells live there); off the bars, its mana cost against the player's mana.
 function IsSpellUsable(spell)
-    local id = spell_id_of(spell)
-    if not id then return 0, 0 end
-    local _, icon = __nampower_spell(id)
+    local id = spell_arg(spell, "IsSpellUsable")
+    local d, icon = __nampower_spell(id)
+    if not d then error("Spell not found", 2) end
     if icon then
         local want = lower(icon)
         for slot = 1, 120 do
@@ -312,103 +340,108 @@ function GetCastInfo()
 end
 
 -- ── Cooldowns ────────────────────────────────────────────────────────────────────────────
-local function cooldown_table(start, duration, enable, itemId, spellId)
-    local now = GetTime()
-    local remaining = (start and start > 0 and duration > 0) and math.max(0, start + duration - now) or 0
-    local gcd = duration and duration > 0 and duration <= 1.5
-    local t = {
-        isOnCooldown = remaining > 0 and 1 or 0,
-        cooldownRemainingMs = math.floor(remaining * 1000),
-        itemId = itemId or 0,
-        itemHasActiveSpell = (itemId and spellId) and 1 or 0,
-        itemActiveSpellId = spellId or 0,
-        individualStartS = (not gcd and start) or 0,
-        individualDurationMs = (not gcd and duration) and math.floor(duration * 1000) or 0,
-        individualRemainingMs = (not gcd) and math.floor(remaining * 1000) or 0,
-        isOnIndividualCooldown = (not gcd and remaining > 0) and 1 or 0,
-        categoryId = 0, categoryStartS = 0, categoryDurationMs = 0, categoryRemainingMs = 0,
-        isOnCategoryCooldown = 0,
-        gcdCategoryId = 133,
-        gcdCategoryStartS = gcd and start or 0,
-        gcdCategoryDurationMs = gcd and math.floor(duration * 1000) or 0,
-        gcdCategoryRemainingMs = gcd and math.floor(remaining * 1000) or 0,
-        isOnGcdCategoryCooldown = (gcd and remaining > 0) and 1 or 0,
-    }
-    return t
-end
+-- ── Items (item_scripts.cpp) ─────────────────────────────────────────────────────────────
+-- The client's absolute slots: equipment 0-18, backpack 23-38, bank 39-62, buyback 69-80,
+-- keyring 81-96; bags 1-4 and bank bags 5-10 are their own containers.
 
-local function book_slot_of(id)
-    local name, rank = GetSpellNameAndRankForId and GetSpellNameAndRankForId(id)
-    if not name then return nil end
-    local i = 1
-    while true do
-        local n, r = GetSpellName(i, "spell")
-        if not n then return nil end
-        if n == name and (r or "") == (rank or "") then return i end
-        i = i + 1
+-- GetUnitGuidFromLuaParam: a number is a guid; a string is a unit token, else a whole "0x" hex
+-- guid. "0x%016X", or nil for none.
+local function guid_param(v)
+    local n = type(v) == "number" and v or (type(v) == "string" and tonumber(v))
+    if n then return string.format("0x%016X", n) end
+    if type(v) ~= "string" or v == "" then return nil end
+    local g = GetUnitGUID(v)
+    if g then return g end
+    if string.find(v, "^0[xX]%x+$") and string.len(v) <= 18 then
+        local hex = string.upper(string.sub(v, 3))
+        return "0x" .. string.rep("0", 16 - string.len(hex)) .. hex
     end
+    return nil
 end
 
-function GetSpellIdCooldown(spellId)
-    local slot = book_slot_of(num(spellId) or 0)
-    if not slot then return cooldown_table(0, 0, 1) end
-    local start, duration, enable = GetSpellCooldown(slot, "spell")
-    return cooldown_table(start, duration, enable)
+local function player_guid()
+    local g = __nampower_inv_state()
+    return g
 end
 
--- Every place an item can be: equipped (nil, 1-19) and bags 0-4.
-local function each_item(f)
-    for slot = 1, 19 do
-        local link = GetInventoryItemLink("player", slot)
-        if link and f(nil, slot, link) then return end
+local function bank_open()
+    local _, open = __nampower_inv_state()
+    return open
+end
+
+-- The item at a bag's Lua slot, or nil; ConvertLuaSlot's bags.
+local function at(bag, luaSlot)
+    if bag == 0 then return __nampower_slot(luaSlot - 1 + 23) end
+    if bag == -1 then return __nampower_slot(luaSlot - 1 + 39) end
+    if bag == -2 then return __nampower_slot(luaSlot - 1 + 81) end
+    return __nampower_bag_slot(bag, luaSlot - 1)
+end
+
+local function display_name(id)
+    local ok, name = pcall(GetItemStatsField, id, "displayName")
+    return ok and name or nil
+end
+
+-- DoesItemMatch: by id, else by the cached record's name, case-insensitively.
+local function item_matches(id, wantId, wantName)
+    if wantId and wantId ~= 0 then return id == wantId end
+    if wantName then
+        local name = display_name(id)
+        return name ~= nil and name ~= "" and lower(name) == lower(wantName)
     end
-    for bag = 0, 4 do
-        for slot = 1, GetContainerNumSlots(bag) or 0 do
-            local link = GetContainerItemLink(bag, slot)
-            if link and f(bag, slot, link) then return end
+    return false
+end
+
+-- FindPlayerItem: equipment, backpack, bags 1-4, then the bank while it is open.
+-- -> bag (-999 for equipment), slot0 / nil
+local function find_item(wantId, wantName)
+    if not player_guid() then return nil end
+    for slot = 0, 18 do
+        local it = __nampower_slot(slot)
+        if it and item_matches(it.itemId, wantId, wantName) then return -999, slot, it end
+    end
+    for slot = 0, 15 do
+        local it = __nampower_slot(23 + slot)
+        if it and item_matches(it.itemId, wantId, wantName) then return 0, slot, it end
+    end
+    for bag = 1, 4 do
+        for slot = 0, (__nampower_bag(bag) or 0) - 1 do
+            local it = __nampower_bag_slot(bag, slot)
+            if it and item_matches(it.itemId, wantId, wantName) then return bag, slot, it end
         end
     end
+    if bank_open() then
+        for slot = 0, 23 do
+            local it = __nampower_slot(39 + slot)
+            if it and item_matches(it.itemId, wantId, wantName) then return -1, slot, it end
+        end
+        for bag = 5, 10 do
+            for slot = 0, (__nampower_bag(bag) or 0) - 1 do
+                local it = __nampower_bag_slot(bag, slot)
+                if it and item_matches(it.itemId, wantId, wantName) then return bag, slot, it end
+            end
+        end
+    end
+    return nil
 end
 
-local function matches(link, want)
-    if type(want) == "number" then return item_id_of(link) == want end
-    return lower(item_name_of(link)) == lower(want)
-end
-
-local function item_cooldown(bag, slot)
-    if bag == nil then return GetInventoryItemCooldown("player", slot) end
-    return GetContainerItemCooldown(bag, slot)
-end
-
-function GetItemIdCooldown(itemId)
-    itemId = num(itemId)
-    local found
-    each_item(function(bag, slot, link)
-        if item_id_of(link) == itemId then found = { bag, slot } return true end
-    end)
-    if not found then return cooldown_table(0, 0, 1, itemId) end
-    local start, duration, enable = item_cooldown(found[1], found[2])
-    return cooldown_table(start, duration, enable, itemId)
-end
-
--- ── Items ────────────────────────────────────────────────────────────────────────────────
--- FindPlayerItemSlot(item) -> bag, slot; equipped items are (nil, 0-18).
+-- FindPlayerItemSlot(itemIdOrName) -> bag, slot (1-based); equipment is (nil, slot 1-19).
 function FindPlayerItemSlot(item)
-    local want = num(item) or item
-    local rb, rs
-    each_item(function(bag, slot, link)
-        if matches(link, want) then
-            rb, rs = bag, bag == nil and slot - 1 or slot
-            return true
-        end
-    end)
-    return rb, rs
+    if not player_guid() then error("Unable to get player unit", 2) end
+    local wantId, wantName
+    if tonumber(item) then wantId = math.floor(tonumber(item))
+    elseif type(item) == "string" then wantName = item
+    else error("Usage: FindPlayerItemSlot(itemName) or FindPlayerItemSlot(itemId)", 2) end
+    local bag, slot = find_item(wantId, wantName)
+    if not bag then return nil, nil end
+    if bag == -999 then return nil, slot + 1 end
+    return bag, slot + 1
 end
 
+-- The bag and Lua slot of a found item, for the use helpers.
 local function use_at(bag, slot, target)
     local onSelf = target == "player" and 1 or nil
     if target and target ~= "player" and UnitExists(target) then
-        -- SuperWoW's guid tokens let the cursor-less item use name a unit through the target.
         if bag == nil then UseInventoryItem(slot) else UseContainerItem(bag, slot, onSelf) end
         if SpellIsTargeting() then SpellTargetUnit(target) end
         return 1
@@ -418,12 +451,14 @@ local function use_at(bag, slot, target)
 end
 
 function UseItemIdOrName(item, target)
-    local want = num(item) or item
-    local done = 0
-    each_item(function(bag, slot, link)
-        if matches(link, want) then done = use_at(bag, slot, target) return true end
-    end)
-    return done
+    local wantId, wantName
+    if tonumber(item) then wantId = math.floor(tonumber(item))
+    elseif type(item) == "string" then wantName = item
+    else error("Usage: UseItemIdOrName(itemIdOrName, [target])", 2) end
+    local bag, slot = find_item(wantId, wantName)
+    if not bag then return 0 end
+    if bag == -999 then return use_at(nil, slot + 1, target) end
+    return use_at(bag, slot + 1, target)
 end
 
 local function trinket_slot(which)
@@ -431,132 +466,205 @@ local function trinket_slot(which)
     if n == 1 or n == 13 then return 13 end
     if n == 2 or n == 14 then return 14 end
     for _, s in ipairs({ 13, 14 }) do
-        local link = GetInventoryItemLink("player", s)
-        if link and matches(link, n or which) then return s end
+        local it = __nampower_slot(s - 1)
+        if it and item_matches(it.itemId, n, not n and which) then return s end
     end
     return nil
 end
 
 function UseTrinket(which, target)
     local s = trinket_slot(which)
-    if not s or not GetInventoryItemLink("player", s) then return -1 end
+    if not s or not __nampower_slot(s - 1) then return -1 end
     return use_at(nil, s, target)
 end
 
-function GetTrinketCooldown(which)
-    local s = trinket_slot(which)
-    if not s or not GetInventoryItemLink("player", s) then return -1 end
-    local start, duration, enable = GetInventoryItemCooldown("player", s)
-    return cooldown_table(start, duration, enable, item_id_of(GetInventoryItemLink("player", s)))
-end
-
-local function item_info(bag, slot, link)
-    local id = item_id_of(link)
-    local count = 1
-    if bag ~= nil then
-        local _, c = GetContainerItemInfo(bag, slot)
-        count = c or 1
-    else
-        count = GetInventoryItemCount("player", slot) or 1
-    end
-    local _, _, enchant = string.find(link or "", "item:%d+:(%d+)")
-    local _, _, suffix = string.find(link or "", "item:%d+:%d+:(%d+)")
-    local dur, maxDur
-    if bag == nil and GetInventoryItemDurability then dur, maxDur = GetInventoryItemDurability(slot) end
-    return {
-        itemId = id, stackCount = count, duration = 0, spellChargesRemaining = 0, flags = 0,
-        randomPropertiesId = tonumber(suffix) or 0, permanentEnchantId = tonumber(enchant) or 0,
-        tempEnchantId = 0, tempEnchantmentTimeLeftMs = 0, tempEnchantmentCharges = 0,
-        durability = dur, maxDurability = maxDur,
-    }
-end
-
+-- GetTrinkets([copy]): every trinket worn (slots 13, 14) and in the backpack and bags 1-4.
 function GetTrinkets(copy)
     local out = {}
-    for i, s in ipairs({ 13, 14 }) do
-        local link = GetInventoryItemLink("player", s)
-        if link then
-            local name, _, _, ilvl, _, _, _, _, tex = GetItemInfo(item_id_of(link))
-            table.insert(out, { itemId = item_id_of(link), trinketName = name or "Unknown",
-                texture = tex or GetInventoryItemTexture("player", s), itemLevel = ilvl or 0,
-                bagIndex = nil, slotIndex = i })
+    if not player_guid() then return out end
+    local function push(bag, luaSlot, it)
+        if not it then return end
+        local ok, inv = pcall(GetItemStatsField, it.itemId, "inventoryType")
+        if not ok or inv ~= 12 then return end
+        local display = GetItemStatsField(it.itemId, "displayInfoID") or 0
+        local tex = display > 0 and GetItemIconTexture(display)
+        table.insert(out, {
+            itemId = it.itemId, bagIndex = bag, slotIndex = luaSlot,
+            trinketName = display_name(it.itemId) or "Unknown",
+            itemLevel = GetItemStatsField(it.itemId, "itemLevel") or 0,
+            texture = tex or "Interface\\Icons\\INV_Misc_QuestionMark",
+        })
+    end
+    for _, slot in ipairs({ 12, 13 }) do push(nil, slot + 1, __nampower_slot(slot)) end
+    for slot = 0, 15 do push(0, slot + 1, __nampower_slot(23 + slot)) end
+    for bag = 1, 4 do
+        for slot = 0, (__nampower_bag(bag) or 0) - 1 do push(bag, slot + 1, __nampower_bag_slot(bag, slot)) end
+    end
+    return out
+end
+
+-- GetEquippedItems([unit|guid]): the player's item objects, or another player's visible items.
+function GetEquippedItems(...)
+    local guid
+    if arg.n >= 1 then
+        guid = guid_param(arg[1])
+        if not guid then
+            error("Usage: GetEquippedItems() or GetEquippedItems(unitStr) or GetEquippedItems(guid)", 2)
         end
+    else
+        guid = player_guid()
     end
-    for bag = 0, 4 do
-        for slot = 1, GetContainerNumSlots(bag) or 0 do
-            local link = GetContainerItemLink(bag, slot)
-            local id = item_id_of(link)
-            if id then
-                local name, _, _, ilvl, _, _, _, _, equip, tex = GetItemInfo(id)
-                local _, _, inv = __classicapi_item_class and __classicapi_item_class(id)
-                if inv == 12 then
-                    table.insert(out, { itemId = id, trinketName = name or "Unknown",
-                        texture = tex or (GetContainerItemInfo(bag, slot)), itemLevel = ilvl or 0,
-                        bagIndex = bag, slotIndex = slot })
-                end
-            end
-        end
-    end
-    return out
-end
-
-function GetEquippedItems(unit)
-    unit = unit or "player"
-    if not UnitExists(unit) then return nil end
     local out = {}
-    for slot = 1, 19 do
-        local link = GetInventoryItemLink(unit, slot)
-        if link then out[slot] = item_info(nil, slot, link) end
+    if guid == player_guid() then
+        for slot = 0, 18 do out[slot + 1] = __nampower_slot(slot) end
+        return out
+    end
+    if __nampower_visible(guid, 0) == false then
+        if not (UnitExists(guid)) then error("Unable to get unit", 2) end
+        error("Cannot inspect unit", 2)
+    end
+    for slot = 0, 18 do out[slot + 1] = __nampower_visible(guid, slot) or nil end
+    return out
+end
+
+function GetEquippedItem(...)
+    if arg.n < 2 then error("Usage: GetEquippedItem(unitStr, slot) or GetEquippedItem(guid, slot)", 2) end
+    local guid = guid_param(arg[1])
+    if not guid then error("Usage: GetEquippedItem(unitStr, slot) or GetEquippedItem(guid, slot)", 2) end
+    local slot = tonumber(arg[2])
+    if not slot then error("Slot must be a number between 1 and 19", 2) end
+    slot = math.floor(slot)
+    if slot < 1 or slot > 19 then error("Slot must be between 1 and 19", 2) end
+    if guid == player_guid() then return __nampower_slot(slot - 1) end
+    local v = __nampower_visible(guid, slot - 1)
+    if v == false then
+        if not (UnitExists(guid)) then error("Unable to get unit", 2) end
+        error("Cannot inspect unit", 2)
+    end
+    return v
+end
+
+function GetBagItem(...)
+    if arg.n < 2 then error("Usage: GetBagItem(bagIndex, slot)", 2) end
+    local bag = tonumber(arg[1])
+    if not bag then error("Bag index must be a number", 2) end
+    bag = math.floor(bag)
+    local luaSlot = tonumber(arg[2])
+    if not luaSlot then error("Slot must be a number", 2) end
+    luaSlot = math.floor(luaSlot)
+    local abs = luaSlot - 1
+    if bag == 0 then
+        if abs + 23 < 23 or abs + 23 > 38 then error("Slot must be between 1 and 16 for bag 1", 2) end
+        return __nampower_slot(abs + 23)
+    elseif bag >= 1 and bag <= 4 then
+        local size = __nampower_bag(bag)
+        if not size then return nil end
+        if abs < 0 or abs >= size then error("Slot exceeds bag size", 2) end
+        return __nampower_bag_slot(bag, abs)
+    elseif bag == -1 then
+        local s = abs + 39
+        if not bank_open() and s >= 39 and s <= 62 then error("Bank is not open", 2) end
+        if (s >= 39 and s <= 62) or (s >= 69 and s <= 80) then return __nampower_slot(s) end
+        error("For bag -1, slot must be 1-24 (bank) or 31-42 (buyback) (Lua 1-indexed)", 2)
+    elseif bag >= 5 and bag <= 10 then
+        if not bank_open() then error("Bank is not open", 2) end
+        local size = __nampower_bag(bag)
+        if not size then return nil end
+        if abs < 0 or abs >= size then error("Slot exceeds bag size", 2) end
+        return __nampower_bag_slot(bag, abs)
+    elseif bag == -2 then
+        local s = abs + 81
+        if s < 81 or s > 96 then error("For bag -2 (keyring), slot must be 1-16 (Lua 1-indexed)", 2) end
+        return __nampower_slot(s)
+    end
+    error("Invalid bag index. Valid values: 0, 1-4, -1, 5-10 (bank), -2 (keyring)", 2)
+end
+
+-- GetSingleBagItems: a bag's table by Lua slot; nothing for a closed bank or a missing bag
+-- object.
+local function single_bag(bag)
+    local t = {}
+    if bag == 0 then
+        for slot = 0, 15 do t[slot + 1] = __nampower_slot(23 + slot) end
+        return t
+    elseif bag == -1 then
+        if not bank_open() then return end
+        for slot = 0, 23 do t[slot + 1] = __nampower_slot(39 + slot) end
+        return t
+    elseif (bag >= 1 and bag <= 4) or (bag >= 5 and bag <= 10) then
+        if bag >= 5 and not bank_open() then return end
+        local size = __nampower_bag(bag)
+        if not size then return t end
+        for slot = 0, size - 1 do t[slot + 1] = __nampower_bag_slot(bag, slot) end
+        return t
+    end
+    error("Invalid bag index. Valid values: 0 (backpack), 1-4, -1 (bank backpack), 5-10 (bank)", 3)
+end
+
+function GetBagItems(...)
+    if arg.n == 1 then
+        local bag = tonumber(arg[1])
+        if not bag then error("Bag index must be a number", 2) end
+        return single_bag(math.floor(bag))
+    end
+    local out = { [0] = single_bag(0) }
+    for bag = 1, 4 do out[bag] = single_bag(bag) end
+    if bank_open() then
+        out[-1] = single_bag(-1)
+        for bag = 5, 10 do out[bag] = single_bag(bag) end
     end
     return out
 end
 
-function GetEquippedItem(unit, slot)
-    unit = unit or "player"
-    local link = UnitExists(unit) and GetInventoryItemLink(unit, num(slot) or 0)
-    if not link then return nil end
-    return item_info(nil, slot, link)
-end
-
-local function bag_items(bag)
-    local out = {}
-    for slot = 1, GetContainerNumSlots(bag) or 0 do
-        local link = GetContainerItemLink(bag, slot)
-        if link then out[slot] = item_info(bag, slot, link) end
-    end
-    return out
-end
-
-function GetBagItems(bag)
-    if bag then return bag_items(num(bag)) end
-    local out = {}
-    for b = -2, 10 do
-        if (GetContainerNumSlots(b) or 0) > 0 then out[b] = bag_items(b) end
-    end
-    return out
-end
-
-function GetBagItem(bag, slot)
-    local link = GetContainerItemLink(num(bag), num(slot))
-    if not link then return nil end
-    return item_info(num(bag), num(slot), link)
-end
-
--- GetAmmo() -> ammo item id, total count in bags 0-4; nil with none equipped.
+-- GetAmmo() -> ammo item id, its count in the backpack and bags 1-4; nil with none selected.
 function GetAmmo()
-    local link = GetInventoryItemLink("player", 0)
-    local id = item_id_of(link)
-    if not id then return nil end
+    local guid, _, ammo = __nampower_inv_state()
+    if not guid or not ammo or ammo == 0 then return nil end
     local total = 0
-    for bag = 0, 4 do
-        for slot = 1, GetContainerNumSlots(bag) or 0 do
-            if item_id_of(GetContainerItemLink(bag, slot)) == id then
-                local _, c = GetContainerItemInfo(bag, slot)
-                total = total + (c or 1)
-            end
+    for slot = 0, 15 do
+        local it = __nampower_slot(23 + slot)
+        if it and it.itemId == ammo then total = total + it.stackCount end
+    end
+    for bag = 1, 4 do
+        for slot = 0, (__nampower_bag(bag) or 0) - 1 do
+            local it = __nampower_bag_slot(bag, slot)
+            if it and it.itemId == ammo then total = total + it.stackCount end
         end
     end
-    return id, total
+    return ammo, total
+end
+
+-- GetTrinketCooldown(slot|itemIdOrName): cooldown_scripts.cpp's. 1/13 and 2/14 are the trinket
+-- slots; another number or a name is matched against the two trinkets, then found by name.
+function GetTrinketCooldown(which)
+    local n = tonumber(which)
+    if not n and type(which) ~= "string" then
+        error("Usage: GetTrinketCooldown(slot|itemIdOrName)", 2)
+    end
+    if not player_guid() then return -1 end
+    local slot, searchId, searchName
+    if n then
+        n = math.floor(n)
+        if n == 1 or n == 13 then slot = 12
+        elseif n == 2 or n == 14 then slot = 13
+        else searchId = n end
+    else
+        searchName = which
+    end
+    local it
+    if slot then
+        it = __nampower_slot(slot)
+    else
+        for _, s in ipairs({ 12, 13 }) do
+            local c = __nampower_slot(s)
+            if c and item_matches(c.itemId, searchId, searchName) then it = c break end
+        end
+    end
+    if not it and searchName then
+        local _, _, found = find_item(nil, searchName)
+        if found then searchId = found.itemId end
+    end
+    return __nampower_item_cooldown(it and it.itemId or searchId or 0)
 end
 
 -- ── Utility ──────────────────────────────────────────────────────────────────────────────
@@ -592,6 +700,10 @@ do
             if line and line:GetText() == ITEM_SOULBOUND then return true end
         end
         return false
+    end
+    local function matches(link, want)
+        if type(want) == "number" then return item_id_of(link) == want end
+        return lower(item_name_of(link)) == lower(want)
     end
     local QUAL = { greens = 2, blues = 3, purples = 4 }
     local job

@@ -9,7 +9,7 @@ use benilla_ui::script::octo_mods::nampower::spell::{set_spells, SpellRec};
 pub(crate) fn build(app: &mut App) {
     use crate::net::handlers::NetHandlerApp as _;
     use benilla_protocol::SessionEventKind as K;
-    app.add_systems(Update, (seat_spell_table, aura_events, player_state, publish_items, publish_mods, publish_units, mirror_cvars));
+    app.add_systems(Update, (seat_spell_table, aura_events, player_state, publish_items, publish_mods, publish_units, mirror_cvars, publish_history, publish_inventory));
     app.net_handler(K::SpellStart, spell_events)
         .net_handler(K::SpellGo, spell_events)
         .net_handler(K::SpellFailedOther, spell_events)
@@ -23,6 +23,70 @@ pub(crate) fn build(app: &mut App) {
     if let Some(home) = crate::local_state::home() {
         benilla_ui::script::octo_mods::nampower::files::set_custom_dir(home.join("CustomData"));
     }
+    if let Ok(mut h) = crate::ui_unit::field_events::OCTO_UNIT_SIGNAL.write() {
+        *h = Some(unit_signal);
+    }
+}
+
+/// `NP_EnableUnitEventsGuid` and `NP_EnableUnitEventsGuidFiltering` (both 1 unless set).
+static UNIT_GUID_EVENTS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0b11);
+
+/// nampower's `TriggerUnitEvents` (`unit.cpp`) after the client's token fan-out: the event with
+/// the unit's guid as its argument (high-frequency ids filtered while filtering is on), then the
+/// curated `*_GUID` event with the unit's token flags.
+fn unit_signal(script: &mut benilla_ui::script::UiScript, guid: u64, id: u16, event: &str, tokens: &[String]) {
+    use benilla_ui::script::ScriptValue as V;
+    if guid == 0 {
+        return;
+    }
+    let guid_str = format!("0x{guid:016X}");
+    let flags = UNIT_GUID_EVENTS.load(std::sync::atomic::Ordering::Relaxed);
+    if flags & 1 != 0 {
+        let filtered = flags & 2 != 0 && (id < 182 || matches!(id, 183 | 184 | 186 | 345));
+        if !filtered {
+            script.fire_event(event, vec![V::Str(guid_str.clone())]);
+        }
+    }
+    let guid_event = match event {
+        "UNIT_PET" => "UNIT_PET_GUID",
+        "UNIT_HEALTH" => "UNIT_HEALTH_GUID",
+        "UNIT_MANA" => "UNIT_MANA_GUID",
+        "UNIT_RAGE" => "UNIT_RAGE_GUID",
+        "UNIT_ENERGY" => "UNIT_ENERGY_GUID",
+        "UNIT_FLAGS" => "UNIT_FLAGS_GUID",
+        "UNIT_AURA" => "UNIT_AURA_GUID",
+        "UNIT_DYNAMIC_FLAGS" => "UNIT_DYNAMIC_FLAGS_GUID",
+        "UNIT_NAME_UPDATE" => "UNIT_NAME_UPDATE_GUID",
+        "UNIT_PORTRAIT_UPDATE" => "UNIT_PORTRAIT_UPDATE_GUID",
+        "UNIT_MODEL_CHANGED" => "UNIT_MODEL_CHANGED_GUID",
+        "UNIT_INVENTORY_CHANGED" => "UNIT_INVENTORY_CHANGED_GUID",
+        "PLAYER_GUILD_UPDATE" => "PLAYER_GUILD_UPDATE_GUID",
+        _ => return,
+    };
+    let has = |t: &str| tokens.iter().any(|x| x.eq_ignore_ascii_case(t));
+    let index = |prefix: &str| {
+        tokens
+            .iter()
+            .find_map(|t| {
+                let rest = t.to_ascii_lowercase();
+                let n = rest.strip_prefix(prefix)?;
+                n.parse::<i64>().ok()
+            })
+            .unwrap_or(0)
+    };
+    let b = |v: bool| V::Int(i64::from(v));
+    script.fire_event(
+        guid_event,
+        vec![
+            V::Str(guid_str),
+            b(has("player")),
+            b(has("target")),
+            b(has("mouseover")),
+            b(has("pet")),
+            V::Int(index("party")),
+            V::Int(index("raid")),
+        ],
+    );
 }
 
 /// `GetQuestDialogQuestId`: the quest of the detail, progress or reward panel; the greeting and
@@ -226,7 +290,7 @@ fn seat_dbc_tables(assets: Option<&benilla_assets::WorldAssets>) {
                 if let (Some(id), Some(at)) = (r.first(), r.get(5)) {
                     let name = cstr(strs, *at);
                     if !name.is_empty() {
-                        icons.insert(*id, format!("Interface\\Icons\\{name}"));
+                        icons.insert(*id, name);
                     }
                 }
             }
@@ -258,12 +322,17 @@ fn icon_tables(
     let Some(assets) = assets else { return (ids, paths) };
     let mut chain = assets.chain.lock_recover();
     if let Ok(bytes) = chain.read_file("DBFilesClient\\Spell.dbc") {
-        if let Some((rows, _)) = wdbc(&bytes) {
+        if let Some((rows, strs)) = wdbc(&bytes) {
+            let mut raw = HashMap::with_capacity(rows.len());
             for r in rows {
                 if let (Some(id), Some(icon)) = (r.first(), r.get(117)) {
                     ids.insert(*id, *icon);
                 }
+                if let Some(id) = r.first().copied() {
+                    raw.insert(id, r.into_boxed_slice());
+                }
             }
+            benilla_ui::script::octo_mods::nampower::spell::set_spell_raw(raw, strs.to_vec());
         }
     }
     if let Ok(bytes) = chain.read_file("DBFilesClient\\SpellIcon.dbc") {
@@ -345,22 +414,39 @@ fn publish_items(items: Res<crate::items::Items>, mut seen: Local<Option<u64>>) 
         m.insert("maxCount", i(t.max_count.into()));
         m.insert("stackable", i(t.stackable.into()));
         m.insert("containerSlots", i(t.container_slots.into()));
-        m.insert("bonusStat", arr(t.stats.iter().map(|s| f64::from(s.0)).collect()));
-        m.insert("bonusAmount", arr(t.stats.iter().map(|s| f64::from(s.1)).collect()));
-        m.insert("minDamage", arr(t.damages.iter().map(|d| f64::from(d.min)).collect()));
-        m.insert("maxDamage", arr(t.damages.iter().map(|d| f64::from(d.max)).collect()));
-        m.insert("damageType", arr(t.damages.iter().map(|d| f64::from(d.school)).collect()));
+        // The fixed-width blocks as the client caches them: ten stats, five damages, seven
+        // resistances, five spells (an empty spell block is 0,0,0,-1,0,-1 on the wire).
+        let mut stat = [(0u32, 0i32); 10];
+        for (k, s) in t.stats.iter().take(10).enumerate() {
+            stat[k] = *s;
+        }
+        m.insert("bonusStat", arr(stat.iter().map(|s| f64::from(s.0)).collect()));
+        m.insert("bonusAmount", arr(stat.iter().map(|s| f64::from(s.1)).collect()));
+        let mut dmg = [(0f32, 0f32, 0u32); 5];
+        for (k, d) in t.damages.iter().take(5).enumerate() {
+            dmg[k] = (d.min, d.max, d.school);
+        }
+        m.insert("minDamage", arr(dmg.iter().map(|d| f64::from(d.0)).collect()));
+        m.insert("maxDamage", arr(dmg.iter().map(|d| f64::from(d.1)).collect()));
+        m.insert("damageType", arr(dmg.iter().map(|d| f64::from(d.2)).collect()));
         let mut res = vec![f64::from(t.armor)];
         res.extend(t.resistances.iter().map(|r| f64::from(*r)));
         m.insert("resistances", arr(res));
         m.insert("delay", i(t.delay_ms.into()));
         m.insert("ammoType", i(t.ammo_type.into()));
-        m.insert("rangedModRange", Field::Num(f64::from(t.ranged_mod_range)));
-        m.insert("spellID", arr(t.spells.iter().map(|s| f64::from(s.spell_id)).collect()));
-        m.insert("spellTrigger", arr(t.spells.iter().map(|s| f64::from(s.trigger)).collect()));
-        m.insert("spellCharges", arr(t.spells.iter().map(|s| f64::from(s.charges)).collect()));
-        m.insert("spellCooldown", arr(t.spells.iter().map(|s| f64::from(s.cooldown_ms)).collect()));
-        m.insert("spellCategory", arr(t.spells.iter().map(|s| f64::from(s.category)).collect()));
+        m.insert("rangedModRange", i(t.ranged_mod_range as i64));
+        let mut sp = [(0u32, 0u32, 0i32, -1i32, 0u32, -1i32); 5];
+        for e in &t.spells {
+            if let Some(slot) = sp.get_mut(usize::from(e.index)) {
+                *slot = (e.spell_id, e.trigger, e.charges, e.cooldown_ms, e.category, e.category_cooldown_ms);
+            }
+        }
+        m.insert("spellID", arr(sp.iter().map(|s| f64::from(s.0)).collect()));
+        m.insert("spellTrigger", arr(sp.iter().map(|s| f64::from(s.1)).collect()));
+        m.insert("spellCharges", arr(sp.iter().map(|s| f64::from(s.2)).collect()));
+        m.insert("spellCooldown", arr(sp.iter().map(|s| f64::from(s.3)).collect()));
+        m.insert("spellCategory", arr(sp.iter().map(|s| f64::from(s.4)).collect()));
+        m.insert("spellCategoryCooldown", arr(sp.iter().map(|s| f64::from(s.5)).collect()));
         m.insert("bonding", i(t.bonding.into()));
         m.insert("pageText", i(t.page_text.into()));
         m.insert("languageID", i(t.language_id.into()));
@@ -375,7 +461,10 @@ fn publish_items(items: Res<crate::items::Items>, mut seen: Local<Option<u64>>) 
         m.insert("maxDurability", i(t.max_durability.into()));
         m.insert("area", i(t.area.into()));
         m.insert("map", i(t.map.into()));
-        m.insert("bagFamily", i(t.bag_family.into()));
+        // The installed DLL's ItemStats_C reads its item id where bagFamily sits, and its
+        // duration as 0; this answers as it does.
+        m.insert("bagFamily", i(entry.into()));
+        m.insert("duration", i(0));
         out.insert(entry, m);
     }
     if let Ok(mut w) = ITEMS.write() {
@@ -537,6 +626,11 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
     if let Some(d) = changed("NP_ChatBubbleDistance").filter(|d| *d > 0.0) {
         crate::chat_bubble::OCTO_BUBBLE_RANGE.store(d.trunc().to_bits(), Relaxed);
     }
+    if changed("NP_EnableUnitEventsGuid").is_some() | changed("NP_EnableUnitEventsGuidFiltering").is_some() {
+        let on = |name| cvars.flag(name).unwrap_or(true);
+        let bits = u8::from(on("NP_EnableUnitEventsGuid")) | (u8::from(on("NP_EnableUnitEventsGuidFiltering")) << 1);
+        UNIT_GUID_EVENTS.store(bits, Relaxed);
+    }
     let mut kinds = false;
     for name in ["NP_ChatBubblesWhisper", "NP_ChatBubblesRaid", "NP_ChatBubblesBattleground"] {
         kinds |= changed(name).is_some();
@@ -549,5 +643,128 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
         if on("NP_ChatBubblesRaid") { bits |= b::OCTO_BUBBLE_RAID; }
         if on("NP_ChatBubblesBattleground") { bits |= b::OCTO_BUBBLE_BATTLEGROUND; }
         b::OCTO_BUBBLES[1].store(bits, Relaxed);
+    }
+}
+
+/// The cooldown readers' `SpellHistory` (`ui/cooldown.rs`): the player's list, each start on the
+/// `GetTime` clock, whenever it or the frame changes.
+fn publish_history(
+    cooldowns: Option<Res<crate::spell::Cooldowns>>,
+    clock: Option<Res<crate::ui_script::UiClock>>,
+) {
+    use benilla_ui::script::octo_mods::nampower::cooldown::{Node, HISTORY};
+    let (Some(cooldowns), Some(clock)) = (cooldowns, clock) else { return };
+    let at = |t: std::time::Instant| match t.checked_duration_since(clock.anchor) {
+        Some(ahead) => clock.ui_now + ahead.as_secs_f64(),
+        None => clock.ui_now - clock.anchor.duration_since(t).as_secs_f64(),
+    };
+    let nodes: Vec<Node> = cooldowns
+        .octo_history()
+        .into_iter()
+        .map(|e| Node {
+            spell_id: e.spell_id,
+            item_id: e.item_id,
+            recovery_start: at(e.recovery_start),
+            recovery_ms: e.recovery_ms,
+            category: e.category,
+            category_start: at(e.category_start),
+            category_ms: e.category_ms,
+            on_hold: e.on_hold,
+            gcd_category: e.gcd_category,
+            gcd_ms: e.gcd_ms,
+        })
+        .collect();
+    if let Ok(mut h) = HISTORY.lock() {
+        *h = nodes;
+    }
+}
+
+/// The item primitives (`ui/inventory.rs`): the player's inventory slots, its bags', the bank's
+/// open state and every player's visible items, rebuilt when any object changes.
+fn publish_inventory(
+    objects: Query<(&crate::net::Guid, Ref<crate::net::ObjectStore>)>,
+    me: Res<crate::net::SelfGuid>,
+    bank: Option<Res<crate::ui_bank::BankOpen>>,
+    mut removed: RemovedComponents<crate::net::ObjectStore>,
+) {
+    use benilla_ui::script::octo_mods::nampower::inventory::{Inst, Inventory, INVENTORY};
+    let bank_open = bank.as_deref().is_some_and(|b| b.is_open());
+    let any_removed = removed.read().count() > 0;
+    let bank_changed = bank.as_ref().is_some_and(|b| b.is_changed());
+    if !any_removed && !bank_changed && !objects.iter().any(|(_, s)| s.is_changed()) {
+        return;
+    }
+    let by_guid: HashMap<u64, &benilla_protocol::ObjectFields> =
+        objects.iter().map(|(g, s)| (g.0, &s.into_inner().0)).collect();
+    let inst = |guid: u64| -> Option<Inst> {
+        if guid == 0 {
+            return None;
+        }
+        let f = by_guid.get(&guid).filter(|f| f.is_item())?;
+        let raw: HashMap<u16, u32> = f.raw_fields().collect();
+        let w = |i: u16| raw.get(&i).copied().unwrap_or(0);
+        let charges = (0..5u16).map(|k| (w(16 + k) as i32).wrapping_abs()).max().unwrap_or(0);
+        Some(Inst {
+            item_id: f.object_entry().unwrap_or(0),
+            stack_count: w(14),
+            duration: w(15),
+            spell_charges: charges,
+            flags: w(21),
+            random_properties_id: w(44),
+            permanent_enchant_id: w(22),
+            temp_enchant_id: w(25),
+            temp_enchant_time_left_ms: w(26),
+            temp_enchant_charges: w(27),
+            durability: w(46),
+            max_durability: w(47),
+        })
+    };
+    let mut inv = Inventory { bank_open, ..Default::default() };
+    if let Some(player) = me.0.and_then(|g| by_guid.get(&g).map(|f| (g, *f))) {
+        let (guid, p) = player;
+        inv.player = guid;
+        inv.ammo_id = p.player_ammo_id().unwrap_or(0);
+        let mut slots = vec![None; 113];
+        let mut put = |abs: usize, g: Option<u64>| {
+            if let Some(slot) = slots.get_mut(abs) {
+                *slot = g.and_then(&inst);
+            }
+        };
+        for i in 0..23u8 { put(usize::from(i), p.player_inv_slot(i)); }
+        for i in 0..16u8 { put(23 + usize::from(i), p.player_pack_slot(i)); }
+        for i in 0..24u8 { put(39 + usize::from(i), p.player_bank_slot(i)); }
+        for i in 0..6u8 { put(63 + usize::from(i), p.player_bank_bag_slot(i)); }
+        for i in 0..12u8 { put(69 + usize::from(i), p.player_buyback_slot(i)); }
+        for i in 0..32u8 { put(81 + usize::from(i), p.player_keyring_slot(i)); }
+        inv.slots = slots;
+        let bag_guids = (0..4u8)
+            .map(|i| (i32::from(i) + 1, p.player_inv_slot(19 + i)))
+            .chain((0..6u8).map(|i| (i32::from(i) + 5, p.player_bank_bag_slot(i))));
+        for (bag, g) in bag_guids {
+            let Some(c) = g.filter(|g| *g != 0).and_then(|g| by_guid.get(&g)) else { continue };
+            let Some(n) = c.container_num_slots() else { continue };
+            let items = (0..n.min(36) as u8).map(|k| c.container_slot(k).and_then(&inst)).collect();
+            inv.bags.insert(bag, items);
+        }
+    }
+    for (guid, f) in &by_guid {
+        if f.object_type_mask().is_some_and(|m| m & 0x10 != 0) {
+            let slots = (0..19u8)
+                .map(|i| {
+                    f.player_visible_item_entry(i).map(|e| {
+                        (
+                            e,
+                            f.player_visible_item_enchant(i, 0).unwrap_or(0),
+                            f.player_visible_item_enchant(i, 1).unwrap_or(0),
+                            f.player_visible_item_properties(i),
+                        )
+                    })
+                })
+                .collect();
+            inv.visible.insert(*guid, slots);
+        }
+    }
+    if let Ok(mut w) = INVENTORY.write() {
+        *w = Some(inv);
     }
 }

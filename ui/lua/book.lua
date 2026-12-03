@@ -43,8 +43,14 @@ end
 
 -- GetUnitGUID(unit): nampower's spelling of the unit's guid, "0x" and 16 hex digits.
 function GetUnitGUID(unit)
-    local _, guid = UnitExists(unit)
-    return guid
+    if type(unit) ~= "string" and type(unit) ~= "number" then error("Usage: GetUnitGUID(unitToken)", 2) end
+    unit = tostring(unit)
+    if unit == "" then return nil end
+    local ok, guid = pcall(UnitGUID, unit)
+    if ok and guid and guid ~= "0x0000000000000000" then return guid end
+    local ok2, exists, g2 = pcall(UnitExists, unit)
+    if ok2 and exists and g2 then return g2 end
+    return nil
 end
 
 -- GetNampowerVersion() -> 4, 6, 3: the version this mod ports (mod.toml). Addons gate features

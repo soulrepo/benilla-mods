@@ -58,6 +58,21 @@ fn field_value(lua: &Lua, v: &Field) -> mlua::Result<Value> {
     })
 }
 
+/// `lua_isnumber`: a number, or a string that reads as one.
+fn number(v: Option<&Value>) -> Option<f64> {
+    match v? {
+        Value::Integer(i) => Some(*i as f64),
+        Value::Number(n) => Some(*n),
+        Value::String(s) => s.to_str().ok()?.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+fn as_u32(n: f64) -> u32 {
+    (n as i64) as u32
+}
+
+#[allow(dead_code)]
 fn item_id(lua: &Lua, v: Value) -> Option<u32> {
     crate::script::binding_abi::is_number(lua, v).filter(|n| *n > 0.0).map(|n| n as u32)
 }
@@ -76,9 +91,9 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();
     g.set(
         "GetItemStats",
-        lua.create_function(|lua, (id, _copy): (Value, Option<Value>)| {
-            let Some(id) = item_id(lua, id) else { return Ok(None) };
-            let Some(rec) = with_item(lua, id, |r| r.clone()) else { return Ok(None) };
+        lua.create_function(|lua, args: MultiValue| {
+            let id = number(args.front()).ok_or_else(|| mlua::Error::runtime("Usage: GetItemStats(itemId, [copy])"))?;
+            let Some(rec) = with_item(lua, as_u32(id), |r| r.clone()) else { return Ok(None) };
             let t = lua.create_table()?;
             for (k, v) in &rec {
                 put(lua, &t, k, v)?;
@@ -88,39 +103,62 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
     g.set(
         "GetItemStatsField",
-        lua.create_function(|lua, (id, name, _copy): (Value, String, Option<Value>)| {
-            let Some(id) = item_id(lua, id) else { return Ok(Value::Nil) };
-            match with_item(lua, id, |r| r.get(name.as_str()).cloned()) {
+        lua.create_function(|lua, args: MultiValue| {
+            const USAGE: &str = "Usage: GetItemStatsField(itemId, fieldName, [copy])";
+            let a: Vec<Value> = args.into_iter().collect();
+            let id = number(a.first()).ok_or_else(|| mlua::Error::runtime(USAGE))?;
+            let name = match a.get(1) {
+                Some(Value::String(s)) => s.to_string_lossy().to_string(),
+                Some(Value::Integer(i)) => i.to_string(),
+                Some(Value::Number(n)) => n.to_string(),
+                _ => return Err(mlua::Error::runtime(USAGE)),
+            };
+            match with_item(lua, as_u32(id), |r| r.get(name.as_str()).cloned()) {
                 None => Ok(Value::Nil),
-                Some(None) => Err(mlua::Error::runtime(format!("GetItemStatsField: unknown field {name}"))),
+                Some(None) => Err(mlua::Error::runtime("Unknown field name")),
                 Some(Some(v)) => field_value(lua, &v),
             }
         })?,
     )?;
     g.set(
         "GetItemLevel",
-        lua.create_function(|lua, id: Value| {
-            let Some(id) = item_id(lua, id) else {
-                return Err(mlua::Error::runtime("GetItemLevel: invalid item id"));
-            };
-            Ok(with_item(lua, id, |r| match r.get("itemLevel") {
+        lua.create_function(|lua, args: MultiValue| {
+            let id = number(args.front()).ok_or_else(|| mlua::Error::runtime("Usage: GetItemLevel(itemId)"))?;
+            match with_item(lua, as_u32(id), |r| match r.get("itemLevel") {
                 Some(Field::Int(i)) => *i,
                 _ => 0,
-            }))
+            }) {
+                Some(level) => Ok(level),
+                None => Err(mlua::Error::runtime("Item not found in DBCache")),
+            }
         })?,
     )?;
     g.set(
         "GetItemIconTexture",
-        lua.create_function(|_, id: u32| {
-            let path = DISPLAY_ICONS.get().and_then(|m| m.get(&id)).cloned();
-            Ok(path.filter(|p| !p.to_ascii_lowercase().ends_with("inv_misc_questionmark")))
+        lua.create_function(|_, args: MultiValue| {
+            let id = number(args.front())
+                .ok_or_else(|| mlua::Error::runtime("Usage: GetItemIconTexture(displayInfoId)"))?;
+            let path = DISPLAY_ICONS.get().and_then(|m| m.get(&as_u32(id))).cloned();
+            Ok(path.filter(|p| !p.is_empty() && !p.contains("QuestionMark")))
         })?,
     )?;
     // GetSpellModifiers(spellId, type) -> flat, percent, any
     g.set(
         "GetSpellModifiers",
-        lua.create_function(|_, (id, op): (u32, usize)| {
-            Ok(modifiers(id, op).map_or((0, 0, 0), |(f, p)| (f, p, 1)))
+        lua.create_function(|_, args: MultiValue| {
+            let a: Vec<Value> = args.into_iter().collect();
+            let (Some(id), Some(op)) = (number(a.first()), number(a.get(1))) else {
+                return Err(mlua::Error::runtime("Usage: GetSpellModifiers(spellId, modifierType) - modifierType: 0=DAMAGE, 1=DURATION, 2=THREAT, 3=ATTACK_POWER, 4=CHARGES, 5=RANGE, 6=RADIUS, 7=CRITICAL_CHANCE, 8=ALL_EFFECTS, 9=NOT_LOSE_CASTING_TIME, 10=CASTING_TIME, 11=COOLDOWN, 12=SPEED, 14=COST, 15=CRIT_DAMAGE_BONUS, 16=RESIST_MISS_CHANCE, 17=JUMP_TARGETS, 18=CHANCE_OF_SUCCESS, 19=ACTIVATION_TIME, 20=EFFECT_PAST_FIRST, 21=CASTING_TIME_OLD, 22=DOT, 23=HASTE, 24=SPELL_BONUS_DAMAGE, 27=MULTIPLE_VALUE, 28=RESIST_DISPEL_CHANCE"));
+            };
+            let op = op as i64;
+            if !(0..29).contains(&op) {
+                return Err(mlua::Error::runtime("Invalid modifier type. Must be between 0 and 28."));
+            }
+            let id = as_u32(id);
+            if super::spell::raw_col(id, 0).is_none() {
+                return Err(mlua::Error::runtime("Invalid spell id"));
+            }
+            Ok(modifiers(id, op as usize).map_or((0, 0, 0), |(f, p)| (f, p, 1)))
         })?,
     )?;
     // __nampower_mod_apply(spellId, op, value): the modifier applier (flat, then percent).
@@ -153,14 +191,17 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
     g.set(
         "GetSpellRangeData",
-        lua.create_function(|lua, index: u32| {
-            let Some((min, max, flags, name)) = RANGES.get().and_then(|m| m.get(&index)).cloned() else {
-                return Ok(MultiValue::new());
+        lua.create_function(|lua, args: MultiValue| {
+            let index = number(args.front()).ok_or_else(|| mlua::Error::runtime("Usage: GetSpellRangeData(rangeIndex)"))?;
+            let Some((min, max, flags, name)) =
+                RANGES.get().and_then(|m| m.get(&as_u32(index))).cloned()
+            else {
+                return Ok(MultiValue::from_vec(vec![Value::Nil]));
             };
             Ok(MultiValue::from_vec(vec![
                 Value::Number(f64::from(min)),
                 Value::Number(f64::from(max)),
-                Value::Integer(i64::from(flags & 1)),
+                Value::Integer(i64::from(flags)),
                 Value::String(lua.create_string(&name)?),
             ]))
         })?,
