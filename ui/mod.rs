@@ -92,9 +92,68 @@ pub fn set_raid_marks(marks: [u64; 8]) {
 /// The player's run and swim rates (f32 bits), published by the app each frame its speeds change.
 pub static SELF_SPEEDS: [std::sync::atomic::AtomicU32; 2] =
     [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
-/// The main and off hand's temporary enchantment ids (item field 25), 0 for none.
-pub static WEAPON_TEMP_ENCHANT: [std::sync::atomic::AtomicU32; 2] =
-    [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
+
+/// `UnitPosition`'s read (`0x10007e40`): a held unit the player can assist (`CanAssist 0x6066f0`),
+/// its world x, y, z (`0x5f1f10`).
+pub struct UnitWorldPosition(pub u64);
+impl crate::script::live::LiveQuery for UnitWorldPosition {
+    type Answer = [f32; 3];
+}
+/// `CursorPosition`'s read (`0x10001220`): the world point `PickAtCursor` (`0x481190`) hits under
+/// the cursor, x, y, z.
+pub struct CursorWorldPoint;
+impl crate::script::live::LiveQuery for CursorWorldPoint {
+    type Answer = [f32; 3];
+}
+/// `GetMapPositionWorldLoc`'s ground (`0x69bff0`, flags `0x100`): the terrain's height under a
+/// world x, y, traced from 100000 down to -100000.
+pub struct GroundHeight(pub f32, pub f32);
+/// `GetWeaponEnchantID`'s read (`0x10008910`): a held player's two visible weapon slots'
+/// temporary enchantment ids (`0x5f0d60`, the slot block's `+0x10`); `None` for no such player.
+pub struct WeaponTempEnchants(pub u64);
+impl crate::script::live::LiveQuery for WeaponTempEnchants {
+    type Answer = [u32; 2];
+}
+/// `UnitMana`/`UnitManaMax`'s extra for a druid (`0x10003130`, `0x10003200`): the guid the token
+/// names is the player's, the player a druid, and its mana and maximum mana (`UNIT_FIELD_POWER1`,
+/// `UNIT_FIELD_MAXPOWER1`) whatever its form's power.
+pub struct DruidMana(pub u64);
+impl crate::script::live::LiveQuery for DruidMana {
+    type Answer = [u32; 2];
+}
+/// `UntrackUnit`'s test (`0x10007d30`): the object manager holds the guid (`0x468460`).
+pub struct UnitHeld(pub u64);
+impl crate::script::live::LiveQuery for UnitHeld {
+    type Answer = bool;
+}
+/// `TrackUnit`'s gate (`0x10007c40`): the player and the unit held, and `CanAssist 0x6066f0`.
+pub struct CanAssistUnit(pub u64);
+impl crate::script::live::LiveQuery for CanAssistUnit {
+    type Answer = bool;
+}
+impl crate::script::live::LiveQuery for GroundHeight {
+    type Answer = f32;
+}
+
+/// `Clickthrough`'s and `SetAutoloot`'s switches (`0x100f1300`, `0x100f1301`), off at load and
+/// never saved; the app half hands them to the pick filter and the loot byte.
+pub static CLICKTHROUGH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static AUTOLOOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `CombatLogAdd`'s lines, raw-log flag first, which the app half writes to the log files.
+pub static COMBAT_LOG_ADDS: std::sync::Mutex<Vec<(bool, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// `CastSpellByName`'s target guid and "click" switch for the cast its stock call submits, which
+/// the host takes as it applies the cast.
+pub static CAST_TARGET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static CAST_AT_CURSOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The world point under the cursor (WoW space), as the app half publishes it each frame.
+pub static CURSOR_POINT: std::sync::Mutex<Option<[f32; 3]>> = std::sync::Mutex::new(None);
+
+/// [`CURSOR_POINT`] now.
+pub fn cursor_point() -> Option<[f32; 3]> {
+    CURSOR_POINT.lock().ok().and_then(|p| *p)
+}
 
 static SPELLS: OnceLock<HashMap<u32, SpellRow>> = OnceLock::new();
 
@@ -181,7 +240,8 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         }
     }
 
-    // GetQuestIDForLogIndex(index): the row's quest id, 0 on a header, nil past the end.
+    // GetQuestIDForLogIndex(index) (`0x10008da0`): the row's quest id, nil on a header or past
+    // the end.
     g.set(
         "GetQuestIDForLogIndex",
         lua.create_function(|lua, index: Value| {
@@ -190,6 +250,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(index
                 .and_then(|i| (i as usize).checked_sub(1))
                 .and_then(|i| model.quest_log.entries.get(i))
+                .filter(|row| !row.is_header)
                 .map(|row| row.quest_id))
         })?,
     )?;
@@ -246,8 +307,6 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
-    // SetAutoloot([0|1]): SuperWoW's switch for 1.12's hard-coded shift-to-loot, over the
-    // autoLootDefault CVar benilla's loot already reads. No argument asks: 1 or 0.
     lua.load(
         r#"-- UnitNameplate(unit): that unit's nameplate frame (ClassicAPI's lookup), nil with none.
         function UnitNameplate(unit)
@@ -256,62 +315,230 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 return C_NamePlate.GetNamePlateForUnit(unit)
             end
         end
-        -- CursorPosition(): the world position of the mouseover unit, as UnitPosition answers it.
-        function CursorPosition()
-            return UnitPosition("mouseover")
-        end
-        function SetAutoloot(on)
-            if on == nil then
-                return (GetCVar("autoLootDefault") == "1") and 1 or 0
-            end
-            SetCVar("autoLootDefault", (on and on ~= 0 and on ~= "0") and "1" or "0")
-        end
-        -- CastSpellByName(spell[, unit]): SuperWoW's second argument may name a unit (or a guid)
-        -- to cast on, not just 1.12's onSelf flag. Done the way pre-SuperWoW healing addons did:
-        -- cast with no target in the way, put the spell on the unit, then restore the target.
-        do
-            local stock = CastSpellByName
-            function CastSpellByName(spell, unit)
-                if type(unit) ~= "string" or unit == "" then
-                    return stock(spell, unit)
-                end
-                if not UnitExists(unit) then
-                    return stock(spell)
-                end
-                if UnitIsUnit(unit, "player") then
-                    return stock(spell, 1)
-                end
-                if UnitExists("target") and UnitIsUnit(unit, "target") then
-                    return stock(spell)
-                end
-                local hadTarget = UnitExists("target")
-                if hadTarget then ClearTarget() end
-                stock(spell)
-                if SpellIsTargeting() then
-                    if SpellCanTargetUnit == nil or SpellCanTargetUnit(unit) then
-                        SpellTargetUnit(unit)
-                    else
-                        SpellStopTargeting()
-                    end
-                end
-                if hadTarget then TargetLastTarget() end
-            end
-        end
-
-        -- Clickthrough([0|1]): click through lootless corpses. Stored and answered only for now:
-        -- the world pick does not read it yet.
-        local clickthrough = 0
-        function Clickthrough(on)
-            if on ~= nil then clickthrough = (on ~= 0 and on ~= "0") and 1 or 0 end
-            return clickthrough
-        end"#,
+"#,
     )
-    .set_name("@SuperWoW\\autoloot")
+    .set_name("@SuperWoW\\nameplate")
     .exec()?;
 
-    // UnitPosition(unit) -> x, y, z: a unit's world position. Partial: answered for players
-    // (yourself, party and raid members, players nearby), through the same read the world map
-    // uses, and with z as 0. Nil for anything else, as SuperWoW answers a unit it cannot see.
+    // UnitMana("unit") / UnitManaMax("unit") (`0x10003130`, `0x10003200`): the stock answer,
+    // then for the player when a druid a second return, its mana (or maximum mana) in any form.
+    for (name, max) in [("UnitMana", false), ("UnitManaMax", true)] {
+        let stock: mlua::Function = g.get(name)?;
+        g.set(
+            name,
+            lua.create_function(move |lua, args: MultiValue| {
+                let token = args.front().and_then(|v| crate::script::binding_abi::optional_string(lua, v));
+                let mut out: MultiValue = stock.call(args)?;
+                let guid = token.and_then(|t| {
+                    let model = lua.app_data_ref::<Model>().expect("model app_data");
+                    crate::script::unit::guid_of(lua, &model, &t).ok().flatten()
+                });
+                if let Some(mana) = guid.filter(|g| *g != 0).and_then(|g| crate::script::live::ask(lua, &DruidMana(g))) {
+                    out.push_back(Value::Integer(i64::from(mana[usize::from(max)])));
+                }
+                Ok(out)
+            })?,
+        )?;
+    }
+
+    // GetSpellName(id, bookType) (`0x10003be0`): name, rank and the spell id, or three nils.
+    g.set(
+        "GetSpellName",
+        lua.create_function(|lua, (id, book_type): (Value, Value)| {
+            let (id, book_type) = crate::script::spellbook::spell_slot_args(lua, id, book_type, "GetSpellName")?;
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            let slot = crate::script::spellbook::book_slot(lua, &model, id, &book_type).filter(|s| s.spell_id != 0);
+            Ok(match slot {
+                Some(slot) => MultiValue::from_vec(vec![
+                    Value::String(lua.create_string(&slot.name)?),
+                    Value::String(lua.create_string(slot.rank.as_deref().unwrap_or(""))?),
+                    Value::Integer(i64::from(slot.spell_id)),
+                ]),
+                None => MultiValue::from_vec(vec![Value::Nil, Value::Nil, Value::Nil]),
+            })
+        })?,
+    )?;
+
+    // GetActionText(slot) (`0x100040b0`): three values, the macro's name (nil for any other
+    // kind), the kind ("MACRO", "SPELL" or "ITEM") and the id (the macro's 1-based index, the
+    // spell's or the item's id); an empty slot is three nils.
+    g.set(
+        "GetActionText",
+        lua.create_function(|lua, slot: Value| {
+            let slot = crate::script::binding_abi::number_arg(lua, slot, "Usage: GetActionText(slot)")?;
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            let Some(s) = u32::try_from(slot).ok().and_then(|s| model.actions.get(&s)) else {
+                return Ok(MultiValue::from_vec(vec![Value::Nil, Value::Nil, Value::Nil]));
+            };
+            let kind = |k: &str| lua.create_string(k).map(Value::String);
+            Ok(MultiValue::from_vec(match crate::script::action::macro_slot_id(s.kind, s.action) {
+                Some(id) => vec![
+                    match model.macros.by_id(id) {
+                        Some(m) => Value::String(lua.create_string(&m.name)?),
+                        None => Value::Nil,
+                    },
+                    kind("MACRO")?,
+                    model.macros.index_of_id(id).filter(|_| id != 0).map_or(Value::Nil, |i| Value::Integer(i as i64)),
+                ],
+                None if s.kind & 0x80 != 0 => vec![Value::Nil, kind("ITEM")?, Value::Integer(i64::from(s.action))],
+                None => vec![Value::Nil, kind("SPELL")?, Value::Integer(i64::from(s.action))],
+            }))
+        })?,
+    )?;
+
+    // LootSlot(slot [, force]) (`0x10003e90`): takes the slot's loot as its button's click does
+    // (`0x4c2790(slot, 0)`); with force, 1.12's confirm of a pending bind (`0x4c2790(slot, 1)`).
+    g.set(
+        "LootSlot",
+        lua.create_function(|lua, args: MultiValue| {
+            let mut it = args.into_iter();
+            let slot = crate::script::binding_abi::index_arg32(
+                lua,
+                it.next().unwrap_or(Value::Nil),
+                "Usage: LootSlot(slot [, force])",
+            )?;
+            let force = crate::script::binding_abi::flag_or_default(it.next().as_ref(), 0) != 0;
+            let call = if force {
+                crate::script::loot::LootCall::Confirm(slot)
+            } else {
+                crate::script::loot::LootCall::Take(slot)
+            };
+            crate::script::calls::submit(lua, crate::script::ScriptCall::Loot(call))
+        })?,
+    )?;
+
+    // GetWeaponEnchantInfo(["unit"]) (`0x10003f90`): with a unit, the names of a player's two
+    // temporary weapon enchantments (SpellItemEnchantment), nil for none; nil for a unit that is
+    // not a player. With none, 1.12's own six values.
+    {
+        let stock: mlua::Function = g.get("GetWeaponEnchantInfo")?;
+        g.set(
+            "GetWeaponEnchantInfo",
+            lua.create_function(move |lua, args: MultiValue| {
+                let token = match args.front() {
+                    Some(v @ (Value::String(_) | Value::Integer(_) | Value::Number(_))) => {
+                        crate::script::binding_abi::optional_string(lua, v)
+                    }
+                    _ => None,
+                };
+                let Some(token) = token else { return stock.call::<MultiValue>(args) };
+                let guid = {
+                    let model = lua.app_data_ref::<Model>().expect("model app_data");
+                    crate::script::unit::guid_of(lua, &model, &token).ok().flatten()
+                };
+                let ids = guid.filter(|g| *g != 0).and_then(|g| crate::script::live::ask(lua, &WeaponTempEnchants(g)));
+                let Some(ids) = ids else { return Ok(MultiValue::from_vec(vec![Value::Nil])) };
+                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                let mut out = Vec::with_capacity(2);
+                for id in ids {
+                    out.push(match model.enchant_names.get(&id).filter(|_| id != 0) {
+                        Some(n) => Value::String(lua.create_string(n)?),
+                        None => Value::Nil,
+                    });
+                }
+                Ok(MultiValue::from_vec(out))
+            })?,
+        )?;
+    }
+
+    // GetTradeSkillItemLink(index [, spellLink]) (`0x10003820`): with the flag, the recipe's own
+    // spell as an enchant link, `|cffffffff|Henchant:%d|h[%s]|h|r`; without, 1.12's item link.
+    {
+        let stock: mlua::Function = g.get("GetTradeSkillItemLink")?;
+        g.set(
+            "GetTradeSkillItemLink",
+            lua.create_function(move |lua, args: MultiValue| {
+                if crate::script::binding_abi::flag_or_default(args.get(1), 0) == 0 {
+                    return stock.call::<MultiValue>(args);
+                }
+                let index = crate::script::binding_abi::number_arg(
+                    lua,
+                    args.front().cloned().unwrap_or(Value::Nil),
+                    "Usage: GetTradeSkillItemLink(index[, spellLink])",
+                )?;
+                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                let link = usize::try_from(index)
+                    .ok()
+                    .and_then(|i| crate::script::tradeskill::recipe_at(&model, i))
+                    .filter(|r| r.spell_id != 0)
+                    .map(|r| format!("|cffffffff|Henchant:{}|h[{}]|h|r", r.spell_id, r.name));
+                Ok(match link {
+                    Some(l) => MultiValue::from_vec(vec![Value::String(lua.create_string(&l)?)]),
+                    None => MultiValue::new(),
+                })
+            })?,
+        )?;
+    }
+
+    // CastSpellByName(name [, "unit"]) (`0x10002e90`): a string second argument names the target
+    // the cast takes in the selection's place, untouched: "1" the player, "0" the selection,
+    // "click" the selection with a ground spell then bound at the point under the cursor, any
+    // other a unit token or guid. Anything else is 1.12's onSelf flag.
+    {
+        let stock: mlua::Function = g.get("CastSpellByName")?;
+        g.set(
+            "CastSpellByName",
+            lua.create_function(move |lua, args: MultiValue| {
+                use std::sync::atomic::Ordering::Relaxed;
+                const USAGE: &str = "Usage: CastSpellByName(name [, \"unit\"])";
+                let mut it = args.into_iter();
+                let name = match it.next() {
+                    Some(v @ (Value::String(_) | Value::Integer(_) | Value::Number(_))) => v,
+                    _ => return Err(mlua::Error::runtime(USAGE)),
+                };
+                let unit = it.next();
+                let token = match &unit {
+                    Some(v @ (Value::String(_) | Value::Integer(_) | Value::Number(_))) => {
+                        crate::script::binding_abi::optional_string(lua, v)
+                    }
+                    _ => None,
+                };
+                let Some(token) = token else {
+                    return stock.call::<()>((name, unit));
+                };
+                match token.as_str() {
+                    "1" => return stock.call::<()>((name, 1)),
+                    "0" => return stock.call::<()>(name),
+                    t if t.eq_ignore_ascii_case("click") => {
+                        CAST_AT_CURSOR.store(true, Relaxed);
+                        let r = stock.call::<()>(name);
+                        CAST_AT_CURSOR.store(false, Relaxed);
+                        return r;
+                    }
+                    _ => {}
+                }
+                let guid = {
+                    let model = lua.app_data_ref::<Model>().expect("model app_data");
+                    crate::script::unit::guid_of(lua, &model, &token).ok().flatten().unwrap_or(0)
+                };
+                CAST_TARGET.store(guid, Relaxed);
+                let r = stock.call::<()>(name);
+                CAST_TARGET.store(0, Relaxed);
+                r
+            })?,
+        )?;
+    }
+
+    // Clickthrough([on]) (`0x10008020`) and SetAutoloot([on]) (`0x10008070`): with an argument
+    // (`GetScriptFlagArg 0x6f1c10`, so nil is off), set the switch; either way answer it, 0 or 1.
+    // Clickthrough lets a click pass through a dead creature with nothing to loot or skin;
+    // SetAutoloot takes every loot whole, as Shift does.
+    for (name, switch) in [("Clickthrough", &CLICKTHROUGH), ("SetAutoloot", &AUTOLOOT)] {
+        g.set(
+            name,
+            lua.create_function(move |_, args: MultiValue| {
+                use std::sync::atomic::Ordering::Relaxed;
+                let v = crate::script::binding_abi::flag_or_default(args.iter().next(), -1);
+                if v != -1 {
+                    switch.store(v != 0, Relaxed);
+                }
+                Ok(i32::from(switch.load(Relaxed)))
+            })?,
+        )?;
+    }
+
+    // UnitPosition(unit) -> x, y, z (`0x10007e40`): the world position of a held unit the player
+    // can assist; nil otherwise.
     g.set(
         "UnitPosition",
         lua.create_function(|lua, token: Value| {
@@ -320,28 +547,32 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 let model = lua.app_data_ref::<Model>().expect("model app_data");
                 crate::script::unit::guid_of(lua, &model, &token)?
             };
-            let pos = guid.and_then(|g| {
-                crate::script::live::ask(lua, &crate::script::UnitMapPositionQuery(g)).flatten()
-            });
+            let pos = guid.filter(|g| *g != 0).and_then(|g| crate::script::live::ask(lua, &UnitWorldPosition(g)));
             Ok(match pos {
-                Some(p) => MultiValue::from_vec(vec![
-                    Value::Number(f64::from(p.x)),
-                    Value::Number(f64::from(p.y)),
-                    Value::Number(0.0),
-                ]),
-                None => MultiValue::new(),
+                Some(p) => MultiValue::from_vec(p.iter().map(|v| Value::Number(f64::from(*v))).collect()),
+                None => MultiValue::from_vec(vec![Value::Nil]),
+            })
+        })?,
+    )?;
+    // CursorPosition() -> x, y, z (`0x100082b0`): the world point under the cursor; nil with none.
+    g.set(
+        "CursorPosition",
+        lua.create_function(|lua, ()| {
+            Ok(match crate::script::live::ask(lua, &CursorWorldPoint) {
+                Some(p) => MultiValue::from_vec(p.iter().map(|v| Value::Number(f64::from(*v))).collect()),
+                None => MultiValue::from_vec(vec![Value::Nil]),
             })
         })?,
     )?;
 
-    // CanLootUnit("unit"): 1 when that unit is a corpse whose UNIT_DYNFLAG_LOOTABLE is up for us
-    // (the server raises it only for a looter), else nil. The usage line spells the name as the
-    // DLL's own string does.
+    // CanLootUnit("unit") (`0x10008200`): 1 when the unit's UNIT_DYNFLAG_LOOTABLE is up for us
+    // (the server raises it only for a looter), else nil; the DLL tests the flag alone. The usage
+    // line spells the name as the DLL's own string does.
     g.set(
         "CanLootUnit",
         lua.create_function(|lua, token: Value| {
             let token = crate::script::binding_abi::string_arg(lua, token, "Usage: CanlootUnit(\"unit\")")?;
-            let loot = crate::script::unit::read_object(lua, &token, |u, _| u.dead && u.dynamic_flags & 0x1 != 0)
+            let loot = crate::script::unit::read_object(lua, &token, |u, _| u.dynamic_flags & 0x1 != 0)
                 .unwrap_or(false);
             Ok(crate::script::binding_abi::flag(loot))
         })?,
@@ -352,70 +583,81 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "GetSpeed",
         lua.create_function(|_, ()| {
             use std::sync::atomic::Ordering::Relaxed;
+            // `0x10008880`: nil with no player movement block yet.
             let r = |i: usize| f64::from(f32::from_bits(SELF_SPEEDS[i].load(Relaxed)));
-            Ok((r(0), r(1)))
+            Ok(if r(0) == 0.0 && r(1) == 0.0 {
+                MultiValue::from_vec(vec![Value::Nil])
+            } else {
+                MultiValue::from_vec(vec![Value::Number(r(0)), Value::Number(r(1))])
+            })
         })?,
     )?;
-    // GetWeaponEnchantID() -> mainHand, offHand: the temporary enchantment ids, nil for none.
+    // GetWeaponEnchantID(["unit"]) -> mainHand, offHand (`0x10008910`): a player's temporary
+    // weapon enchantment ids off its visible items, nil for none; the player with no unit. A
+    // unit that is not a player, or not held, is one nil.
     g.set(
         "GetWeaponEnchantID",
-        lua.create_function(|_, ()| {
-            use std::sync::atomic::Ordering::Relaxed;
-            let id = |i: usize| match WEAPON_TEMP_ENCHANT[i].load(Relaxed) {
-                0 => Value::Nil,
-                e => Value::Integer(i64::from(e)),
+        lua.create_function(|lua, token: Value| {
+            let token = crate::script::binding_abi::optional_string(lua, &token).unwrap_or_else(|| "player".into());
+            let guid = {
+                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                crate::script::unit::guid_of(lua, &model, &token).ok().flatten()
             };
-            Ok(MultiValue::from_vec(vec![id(0), id(1)]))
+            let ids = guid.filter(|g| *g != 0).and_then(|g| crate::script::live::ask(lua, &WeaponTempEnchants(g)));
+            Ok(match ids {
+                Some(ids) => MultiValue::from_vec(
+                    ids.iter().map(|e| if *e == 0 { Value::Nil } else { Value::Integer(i64::from(*e)) }).collect(),
+                ),
+                None => MultiValue::from_vec(vec![Value::Nil]),
+            })
         })?,
     )?;
 
-    // GetMapBoundaries(continentIndex, zoneIndex) -> the WorldMapArea loc rect (left, right, top,
-    // bottom) of that map, zone 0 the continent; GetMapPositionWorldLoc(continent, zone, mapX,
-    // mapY) -> the world x, y of a point on it (mapX runs along world Y, mapY along world X).
-    fn loc_rect(lua: &Lua, c: Value, z: Value, usage: &'static str) -> mlua::Result<Option<(f32, f32, f32, f32)>> {
-        let idx = |v: Value| -> mlua::Result<Option<i64>> {
-            match v {
-                Value::Nil => Ok(None),
-                Value::Integer(i) => Ok(Some(i)),
-                Value::Number(n) => Ok(Some(n as i64)),
-                Value::String(s) => s.to_str().ok().and_then(|t| t.trim().parse::<f64>().ok()).map(|n| Some(n as i64)).ok_or_else(|| mlua::Error::runtime(usage)),
-                _ => Err(mlua::Error::runtime(usage)),
-            }
-        };
-        let (c, z) = (idx(c)?, idx(z)?.unwrap_or(0));
+    // GetMapBoundaries(continentIndex, zoneIndex) -> left, right, top, bottom (`0x100085b0`): the
+    // WorldMapArea rect of that map, zone 0 the continent. GetMapPositionWorldLoc(continentIndex,
+    // zoneIndex, mapX, mapY) -> x, y, z (`0x10008350`): the world point under a map point, z the
+    // terrain's height there (0 where none is loaded). Every argument must be a number (the
+    // usage line otherwise); an index naming no map is one nil.
+    fn loc_rect(lua: &Lua, c: f64, z: f64) -> Option<(f32, f32, f32, f32)> {
+        let (c, z) = ((c - 1.0) as i64, (z - 1.0) as i64);
         let model = lua.app_data_ref::<Model>().expect("model app_data");
-        let Some(c) = c.filter(|c| *c >= 1) else { return Ok(None) };
-        let Some(cont) = model.worldmap.continents.get(c as usize - 1) else { return Ok(None) };
-        Ok(if z <= 0 { Some(cont.loc_rect) } else { cont.zones.get(z as usize - 1).map(|zv| zv.loc_rect) })
+        let cont = model.worldmap.continents.get(usize::try_from(c).ok()?)?;
+        match z {
+            -1 => Some(cont.loc_rect),
+            z => cont.zones.get(usize::try_from(z).ok()?).map(|zv| zv.loc_rect),
+        }
+    }
+    fn nums<const N: usize>(lua: &Lua, args: MultiValue, usage: &'static str) -> mlua::Result<[f64; N]> {
+        let mut out = [0.0; N];
+        let mut it = args.into_iter();
+        for slot in &mut out {
+            let v = it.next().unwrap_or(Value::Nil);
+            *slot = crate::script::binding_abi::is_number(lua, v).ok_or_else(|| mlua::Error::runtime(usage))?;
+        }
+        Ok(out)
     }
     g.set(
         "GetMapBoundaries",
-        lua.create_function(|lua, (c, z): (Value, Value)| {
-            Ok(match loc_rect(lua, c, z, "Usage: GetMapBoundaries(continentIndex, zoneIndex)")? {
+        lua.create_function(|lua, args: MultiValue| {
+            let [c, z] = nums::<2>(lua, args, "Usage: GetMapBoundaries(continentIndex, zoneIndex)")?;
+            Ok(match loc_rect(lua, c, z) {
                 Some((l, r, t, b)) => MultiValue::from_vec(
                     [l, r, t, b].iter().map(|v| Value::Number(f64::from(*v))).collect(),
                 ),
-                None => MultiValue::new(),
+                None => MultiValue::from_vec(vec![Value::Nil]),
             })
         })?,
     )?;
     g.set(
         "GetMapPositionWorldLoc",
-        lua.create_function(|lua, (c, z, mx, my): (Value, Value, Value, Value)| {
-            const USAGE: &str = "Usage: GetMapPositionWorldLoc(continentIndex, zoneIndex, mapX, mapY)";
-            let num = |v: &Value| match v {
-                Value::Integer(i) => Some(*i as f64),
-                Value::Number(n) => Some(*n),
-                Value::String(s) => s.to_str().ok()?.trim().parse::<f64>().ok(),
-                _ => None,
-            };
-            let (Some(u), Some(v)) = (num(&mx), num(&my)) else {
-                return Err(mlua::Error::runtime(USAGE));
-            };
-            let Some((l, r, t, b)) = loc_rect(lua, c, z, USAGE)? else { return Ok(MultiValue::new()) };
-            let wy = f64::from(l) - (f64::from(l) - f64::from(r)) * u;
-            let wx = f64::from(t) - (f64::from(t) - f64::from(b)) * v;
-            Ok(MultiValue::from_vec(vec![Value::Number(wx), Value::Number(wy)]))
+        lua.create_function(|lua, args: MultiValue| {
+            let [c, z, u, v] = nums::<4>(lua, args, "Usage: GetMapPositionWorldLoc(continentIndex, zoneIndex, mapX, mapY)")?;
+            let Some((l, r, t, b)) = loc_rect(lua, c, z) else { return Ok(MultiValue::from_vec(vec![Value::Nil])) };
+            let (u, v) = (u as f32, v as f32);
+            let wx = (b - t) * v + t;
+            let wy = (r - l) * u + l;
+            let wz = crate::script::live::ask(lua, &GroundHeight(wx, wy)).unwrap_or(0.0);
+            Ok(MultiValue::from_vec([wx, wy, wz].iter().map(|n| Value::Number(f64::from(*n))).collect()))
         })?,
     )?;
 
@@ -476,41 +718,89 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     g.set(
         "GetPlayerBuffID",
         lua.create_function(|lua, index: Value| {
-            let Some(pos) = crate::script::binding_abi::is_number(lua, index)
-                .filter(|n| *n >= 0.0 && n.is_finite())
-                .map(|n| n as usize)
-            else {
+            let n = crate::script::binding_abi::is_number(lua, index)
+                .ok_or_else(|| mlua::Error::runtime("Usage: GetPlayerBuffID(buffIndex)"))?;
+            let Some(pos) = Some(n).filter(|n| *n >= 0.0 && n.is_finite()).map(|n| n as usize) else {
                 return Ok(None);
             };
             let model = lua.app_data_ref::<crate::script::Model>().expect("model app_data");
             Ok(model.player_auras.get(pos).map(|a| a.spell_id).filter(|id| *id != 0))
         })?,
     )?;
-    // CombatLogAdd(text [, addToRawLog]): a line in the combat log file. benilla's combat log
-    // file is written from the combat log itself (classicapi), so the line is dropped.
-    g.set("CombatLogAdd", lua.create_function(|_, _: mlua::MultiValue| Ok(()))?)?;
+    // CombatLogAdd("text" [, addToRawLog]) (`0x10007b60`): a stamped line in WoWCombatLog.txt,
+    // or with the flag in WoWRawCombatLog.txt, whether or not combat logging is on (both in
+    // benilla-config/Logs). Answers 1.
+    g.set(
+        "CombatLogAdd",
+        lua.create_function(|lua, args: MultiValue| {
+            const USAGE: &str = "Usage: CombatLogAdd(\"text\" [, addToRawLog])";
+            let mut it = args.into_iter();
+            let text = match it.next() {
+                Some(v @ (Value::String(_) | Value::Integer(_) | Value::Number(_))) => {
+                    crate::script::binding_abi::string_arg(lua, v, USAGE)?
+                }
+                _ => return Err(mlua::Error::runtime(USAGE)),
+            };
+            let raw = crate::script::binding_abi::flag_or_default(it.next().as_ref(), 0) != 0;
+            if let Ok(mut q) = COMBAT_LOG_ADDS.lock() {
+                q.push((raw, text));
+            }
+            Ok(1)
+        })?,
+    )?;
 
-    // TrackUnit(unit) / UntrackUnit(unit): the unit shows on the minimap as a party member does.
-    for (name, add) in [("TrackUnit", true), ("UntrackUnit", false)] {
-        g.set(
-            name,
-            lua.create_function(move |lua, token: String| {
-                let guid = {
-                    let model = lua.app_data_ref::<crate::script::Model>().expect("model app_data");
-                    crate::script::unit::guid_of(lua, &model, &token).ok().flatten()
-                };
-                let Some(guid) = guid.filter(|g| *g != 0) else { return Ok(false) };
+    // TrackUnit("unit") (`0x10007c40`): a unit the player can assist shows on the minimap as a
+    // party member does; 1, or nil with ERR 0x129 when it cannot be tracked. UntrackUnit("unit")
+    // (`0x10007d30`) takes it off and answers nothing (nil with the error for a unit not held);
+    // UntrackUnit("all") clears every one and answers 1.
+    fn unit_guid(lua: &Lua, token: &str) -> Option<u64> {
+        let model = lua.app_data_ref::<crate::script::Model>().expect("model app_data");
+        crate::script::unit::guid_of(lua, &model, token).ok().flatten().filter(|g| *g != 0)
+    }
+    fn untrackable(lua: &Lua) -> mlua::Result<()> {
+        match crate::messages::by_id(0x129) {
+            Some(r) => crate::script::calls::display_error(lua, r.key),
+            None => Ok(()),
+        }
+    }
+    g.set(
+        "TrackUnit",
+        lua.create_function(|lua, token: Value| {
+            let token = crate::script::binding_abi::string_arg(lua, token, "Usage: TrackUnit(\"unit\")")?;
+            let guid = unit_guid(lua, &token)
+                .filter(|g| crate::script::live::ask(lua, &CanAssistUnit(*g)) == Some(true));
+            let Some(guid) = guid else {
+                untrackable(lua)?;
+                return Ok(None);
+            };
+            if let Ok(mut t) = TRACKED.write() {
+                t.insert(guid);
+            }
+            Ok(Some(1))
+        })?,
+    )?;
+    g.set(
+        "UntrackUnit",
+        lua.create_function(|lua, token: Value| {
+            let token = crate::script::binding_abi::string_arg(lua, token, "Usage: UntrackUnit(\"unit\")")?;
+            if token.len() >= 3 && token[..3].eq_ignore_ascii_case("all") {
                 if let Ok(mut t) = TRACKED.write() {
-                    if add {
-                        t.insert(guid);
-                    } else {
+                    t.clear();
+                }
+                return Ok(MultiValue::from_vec(vec![Value::Integer(1)]));
+            }
+            let held = unit_guid(lua, &token).filter(|g| crate::script::live::ask(lua, &UnitHeld(*g)) == Some(true));
+            match held {
+                Some(guid) => {
+                    if let Ok(mut t) = TRACKED.write() {
                         t.remove(&guid);
                     }
                 }
-                Ok(true)
-            })?,
-        )?;
-    }
+                None => untrackable(lua)?,
+            }
+            Ok(MultiValue::new())
+        })?,
+    )?;
 
     // SpellInfo(spellId) -> name, rank, texture, minRange, maxRange, for any spell in the
     // client's Spell.dbc, not only the player's book. Nothing for an unknown id. Without a range

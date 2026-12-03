@@ -18,18 +18,24 @@ is the reference.
 | Surface | State |
 |---|---|
 | `SUPERWOW_VERSION`, `SUPERWOW_STRING` (also on the login screens) | done |
-| `SetAutoloot` (over autoLootDefault) | done |
-| `Clickthrough` | stored only (the world pick ignores it yet) |
+| `SetAutoloot` (its own switch, ORed into the loot byte as the DLL does) | done |
+| `Clickthrough` (the world pick skips dead creatures with nothing to loot or skin) | done |
 | `ImportFile`, `ExportFile` (in `benilla-config/Imports`, never the install) | done |
 | `GetQuestIDForLogIndex`, `GetQuestLinkForLogIndex`, `GetQuestLinkForID` | done (log only) |
 | GUID unit tokens (`0x...` in any unit function), `UnitExists` guid return | done (core patch 0001) |
 | Unit ids `mark1`–`mark8` (core patch 0002) | done |
-| Unit id `owner` | todo |
+| Unit id suffix `owner` (`targetowner`, `0x…owner`) and `0x…pet` | todo |
 | `SpellInfo` | done (any spell in Spell.dbc) |
 | `SetMouseoverUnit` (core patch 0003) | done |
-| `CastSpellByName(spell, unit)` (cast on a unit or guid; Puppeteer) | done (clear target, cast, target the unit, restore) |
+| `CastSpellByName(spell, unit)` (a unit or guid, `"1"`, `"0"`, `"click"`) | done (cast at the guid, target untouched) |
 | GUID tokens with `target` hops (core patch 0004) | done |
-| `UnitPosition` | partial (players only, z = 0) |
-| `CursorPosition`, ... | todo |
+| `UnitPosition` (any unit you can assist, real z) | done |
+| `CursorPosition`, `GetMapBoundaries`, `GetMapPositionWorldLoc` (ground z) | done |
+| `CanLootUnit`, `GetSpeed`, `GetWeaponEnchantID([unit])`, `UnitNameplate`, `TrackUnit`/`UntrackUnit` | done |
+| `CombatLogAdd` (WoWCombatLog.txt / WoWRawCombatLog.txt in benilla-config/Logs) | done |
+| Hooked stock functions: `UnitMana`/`UnitManaMax` druid mana, `GetSpellName` id, `GetActionText` kinds, `LootSlot(slot, force)`, `GetWeaponEnchantInfo(unit)`, `GetTradeSkillItemLink(i, 1)` | done |
+| `SetRaidTarget(unit, i, local)`, `frame:GetName(1)` | todo |
+| `GetSoundDevices`, `GetNumSoundDrivers`, `GetLoadedSoundDriver`, `GetSoundDriverName` | todo |
+| CVars `LootSparkle`, `HealingText`, `SelectionCircleStyle`, `NameplateMotion`, `BackgroundSound` | done |
 | `UNIT_CASTEVENT` (START, CAST, FAIL, CHANNEL; not yet MAINHAND/OFFHAND swings) | done (app half), untested in-game |
 | `RAW_COMBATLOG`, `CREATE_CHATBUBBLE` | todo |

@@ -19,7 +19,7 @@ pub(crate) fn build(app: &mut App) {
     if let Some(home) = crate::local_state::home() {
         set_imports_dir(home.join("Imports"));
     }
-    app.add_systems(Update, (seat_spell_table, publish_raid_marks, publish_tracked, mirror_cvars, publish_self, loot_sparkle));
+    app.add_systems(Update, (seat_spell_table, publish_raid_marks, publish_tracked, mirror_cvars, publish_self, loot_sparkle, combat_log_adds));
 }
 
 /// The live CVars, each applied when its own value changes (the mod writes the reference's
@@ -178,34 +178,26 @@ fn cast_event(
     });
 }
 
-/// The player's run and swim rates for `GetSpeed`, and the two weapons' temporary enchantment
-/// ids (item field 25) for `GetWeaponEnchantID`, refreshed when the player or an item changes.
+/// The player's run and swim rates for `GetSpeed`, refreshed as its speeds change, and the
+/// `Clickthrough` and `SetAutoloot` switches handed to the pick filter and the loot byte.
 fn publish_self(
-    me: Query<(Ref<crate::net::ObjectStore>, Ref<crate::net::UnitSpeeds>), With<crate::net::SelfPlayer>>,
-    changed_items: Query<(), Changed<crate::net::ObjectStore>>,
-    objects: Query<(&crate::net::Guid, &crate::net::ObjectStore)>,
+    me: Query<Ref<crate::net::UnitSpeeds>, With<crate::net::SelfPlayer>>,
+    occlusion: Option<Res<crate::target::PickOcclusion>>,
 ) {
-    use benilla_ui::script::octo_mods::superwow::{SELF_SPEEDS, WEAPON_TEMP_ENCHANT};
+    use benilla_ui::script::octo_mods::superwow::SELF_SPEEDS;
     use std::sync::atomic::Ordering::Relaxed;
-    let Ok((store, speeds)) = me.single() else { return };
+    if let (Some(o), Ok(mut p)) = (occlusion.as_deref(), benilla_ui::script::octo_mods::superwow::CURSOR_POINT.lock()) {
+        *p = o.point.map(benilla_assets::coords::bevy_to_wow);
+    }
+    {
+        use benilla_ui::script::octo_mods::superwow::{AUTOLOOT, CLICKTHROUGH};
+        crate::target::hover::OCTO_CLICKTHROUGH.store(CLICKTHROUGH.load(Relaxed), Relaxed);
+        crate::ui_loot::OCTO_AUTOLOOT.store(AUTOLOOT.load(Relaxed), Relaxed);
+    }
+    let Ok(speeds) = me.single() else { return };
     if speeds.is_changed() {
         SELF_SPEEDS[0].store(speeds.0.run.to_bits(), Relaxed);
         SELF_SPEEDS[1].store(speeds.0.swim.to_bits(), Relaxed);
-    }
-    if changed_items.is_empty() {
-        return;
-    }
-    let hands = [store.0.player_inv_slot(15).unwrap_or(0), store.0.player_inv_slot(16).unwrap_or(0)];
-    let mut ids = [0u32; 2];
-    if hands != [0, 0] {
-        for (guid, s) in &objects {
-            if let Some(h) = hands.iter().position(|g| *g != 0 && *g == guid.0) {
-                ids[h] = s.0.raw_fields().find(|(i, _)| *i == 25).map_or(0, |(_, v)| v);
-            }
-        }
-    }
-    for (slot, id) in WEAPON_TEMP_ENCHANT.iter().zip(ids) {
-        slot.store(id, Relaxed);
     }
 }
 
@@ -355,4 +347,100 @@ fn loot_sparkle(
         }
     }
     armed.retain(|e| gos.contains(*e));
+}
+
+/// The world reads SuperWoW's functions answer at the call: `UnitPosition`, `CursorPosition`
+/// and `GetMapPositionWorldLoc`'s ground.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct SuperwowLive<'w, 's> {
+    relations: crate::target::RelationWorld<'w, 's>,
+    index: Option<Res<'w, crate::net::GuidIndex>>,
+    transforms: Query<'w, 's, &'static Transform, With<crate::net::Guid>>,
+    player: Option<Res<'w, crate::player::Player>>,
+    occlusion: Option<Res<'w, crate::target::PickOcclusion>>,
+    heights: benilla_world::world_point::TerrainHeights<'w>,
+    stores: Query<'w, 's, &'static crate::net::ObjectStore>,
+}
+
+impl crate::script_calls::live::LiveFamily for SuperwowLive<'_, '_> {
+    fn answer(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
+        use benilla_assets::coords::{bevy_to_wow, wow_to_bevy};
+        use benilla_ui::script::octo_mods::superwow::{
+            CanAssistUnit, CursorWorldPoint, DruidMana, GroundHeight, UnitHeld, UnitWorldPosition, WeaponTempEnchants,
+        };
+        ask.answer(|q: &UnitWorldPosition| {
+            // `0x10007e40`: the player's and the unit's objects held, and `CanAssist 0x6066f0`.
+            let rel = self.relations.get();
+            let me = self.relations.me()?;
+            let unit = self.relations.unit(q.0)?;
+            if !rel.can_assist(&me, &unit) {
+                return None;
+            }
+            let at = if self.relations.me_guid() == Some(q.0) {
+                self.player.as_deref()?.pos
+            } else {
+                let entity = *self.index.as_deref()?.0.get(&q.0)?;
+                self.transforms.get(entity).ok()?.translation
+            };
+            Some(bevy_to_wow(at))
+        }) || ask.answer(|q: &CanAssistUnit| {
+            let rel = self.relations.get();
+            Some(match (self.relations.me(), self.relations.unit(q.0)) {
+                (Some(me), Some(unit)) => rel.can_assist(&me, &unit),
+                _ => false,
+            })
+        }) || ask.answer(|q: &WeaponTempEnchants| {
+            let entity = *self.index.as_deref()?.0.get(&q.0)?;
+            let f = &self.stores.get(entity).ok()?.0;
+            (f.object_type() == Some(benilla_protocol::messages::ObjectType::Player)).then(|| {
+                [15u8, 16].map(|slot| f.player_visible_item_enchant(slot, 1).unwrap_or(0))
+            })
+        }) || ask.answer(|q: &DruidMana| {
+            const CLASS_DRUID: u8 = 11;
+            if self.relations.me_guid() != Some(q.0) {
+                return None;
+            }
+            let entity = *self.index.as_deref()?.0.get(&q.0)?;
+            let f = &self.stores.get(entity).ok()?.0;
+            (f.unit_class() == Some(CLASS_DRUID))
+                .then(|| [f.unit_power(0).unwrap_or(0), f.unit_max_power(0).unwrap_or(0)])
+        }) || ask.answer(|q: &UnitHeld| Some(self.index.as_deref().is_some_and(|i| i.0.contains_key(&q.0))))
+            || ask.answer(|_: &CursorWorldPoint| self.occlusion.as_deref()?.point.map(bevy_to_wow))
+            || ask.answer(|q: &GroundHeight| self.heights.under(wow_to_bevy([q.0, q.1, 0.0])))
+    }
+}
+
+/// `CombatLogAdd`'s lines: the combat log file's through its shared handle, the raw log's through
+/// this mod's own (`Logs\\WoWRawCombatLog.txt`, opened at the first raw line).
+fn combat_log_adds(
+    logs: Option<Res<crate::ui_chat::logging::ChatLogFiles>>,
+    mut raw: Local<Option<std::fs::File>>,
+) {
+    use std::io::Write as _;
+    let lines = match benilla_ui::script::octo_mods::superwow::COMBAT_LOG_ADDS.lock() {
+        Ok(mut q) if !q.is_empty() => std::mem::take(&mut *q),
+        _ => return,
+    };
+    for (to_raw, line) in lines {
+        if !to_raw {
+            if let Some(logs) = logs.as_deref() {
+                logs.add_combat_line(&line);
+            }
+            continue;
+        }
+        if raw.is_none() {
+            let Some(dir) = crate::local_state::logs_dir() else { continue };
+            *raw = std::fs::create_dir_all(&dir)
+                .and_then(|()| {
+                    std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(dir.join("WoWRawCombatLog.txt"))
+                })
+                .ok();
+        }
+        if let Some(file) = raw.as_mut() {
+            let _ = writeln!(file, "{}  {line}", crate::ui_chat::logging::stamp());
+        }
+    }
 }
