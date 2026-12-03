@@ -253,7 +253,11 @@ end
 
 -- ── C_PlayerInfo ─────────────────────────────────────────────────────────────────────────────
 local P = ns("C_PlayerInfo")
-def(P, "CanUseItem", function() return true end)
+def(P, "CanUseItem", function(item)
+    local id = item_id_of(item)
+    if not id or id == 0 then return false end
+    return __classicapi_can_use_item(id)
+end)
 def(P, "UnitPosition", function(unit)
     if UnitPosition then return UnitPosition(unit) end
 end)

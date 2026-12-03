@@ -42,6 +42,19 @@ pub static CRIT: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();
+    // __classicapi_can_use_item(itemID) -> bool: C_PlayerInfo.CanUseItem, the tooltip's "red
+    // requirement line" gate (level, class, race, proficiency, skill, spell, rank, reputation),
+    // the predicate the merchant's isUsable comes from. An uncached item reads usable.
+    g.set(
+        "__classicapi_can_use_item",
+        lua.create_function(|lua, id: u32| {
+            if id == 0 {
+                return Ok(false);
+            }
+            let model = lua.app_data_ref::<crate::script::Model>().expect("model app_data");
+            Ok(crate::script::item_stats::item_usable_by_id(lua, &model, id))
+        })?,
+    )?;
     // __classicapi_player_state() -> moveFlags, form, outdoors, stealthed, mounted
     g.set(
         "__classicapi_player_state",
