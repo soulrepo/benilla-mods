@@ -1,0 +1,49 @@
+From d2227735a853a1c24dca9edb2075826c35ebaec4 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 11:13:27 +0100
+Subject: [PATCH] octo/nampower: a hook on the death line for UNIT_DIED
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/target/died.rs | 7 +++++++
+ crates/benilla-app/src/target/mod.rs  | 2 +-
+ 2 files changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/target/died.rs b/crates/benilla-app/src/target/died.rs
+index fde76c158..1b8b9d609 100644
+--- a/crates/benilla-app/src/target/died.rs
++++ b/crates/benilla-app/src/target/died.rs
+@@ -77,6 +77,10 @@ pub(crate) fn died(world: &mut World, e: FieldChanged) {
+     // `PresentUnitDeath` (`0x6058ae`): the death line (`0x62c160`), then for the active player
+     // its tail (`0x6251c2`-`0x6251cc`).
+     crate::ui_chat::combat::watch::death_line(world, e);
++    // A mod's own work after the death line (nampower's UNIT_DIED hooks `0x62c160`'s caller).
++    if let Some(hook) = OCTO_UNIT_DIED.read().ok().and_then(|h| *h) {
++        hook(e.guid);
++    }
+     if own {
+         crate::lanes::step(world, crate::death::signal_death_state);
+     }
+@@ -1430,3 +1434,6 @@ mod tests {
+         assert_eq!(heard, ["PET_BAR_UPDATE", "PLAYER_TARGET_CHANGED"]);
+     }
+ }
++
++/// A mod's hook on a unit's death line (`PresentUnitDeath`'s `0x62c160`), with the dead unit's guid.
++pub(crate) static OCTO_UNIT_DIED: std::sync::RwLock<Option<fn(u64)>> = std::sync::RwLock::new(None);
+diff --git a/crates/benilla-app/src/target/mod.rs b/crates/benilla-app/src/target/mod.rs
+index 2ca794532..97bd4e5e2 100644
+--- a/crates/benilla-app/src/target/mod.rs
++++ b/crates/benilla-app/src/target/mod.rs
+@@ -28,7 +28,7 @@ mod click_order_tests;
+ mod record_click_tests;
+ // `pub(crate)` for the hover inspector, which runs the cursor's `cursor_mode::go_highlightable`.
+ pub(crate) mod cursor_mode;
+-mod died;
++pub(crate) mod died;
+ mod flash;
+ mod front;
+ #[cfg(test)]
+-- 
+2.56.1
+

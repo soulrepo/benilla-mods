@@ -155,6 +155,11 @@ fn raw_str(strings: &[u8], at: u32) -> &[u8] {
     &strings[at..end]
 }
 
+/// `n` 32-bit columns of a spell's row from `col`, empty for an unknown spell (the app half).
+pub fn raw_cols(id: u32, col: usize, n: usize) -> Vec<u32> {
+    raw_row(id).and_then(|(r, _)| r.get(col..col + n)).map(<[u32]>::to_vec).unwrap_or_default()
+}
+
 /// One 32-bit column of a spell's row, as nampower reads the client's `SpellRec`.
 pub(super) fn raw_col(id: u32, col: usize) -> Option<u32> {
     raw_row(id)?.0.get(col).copied()
