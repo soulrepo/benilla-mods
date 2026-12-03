@@ -28,7 +28,11 @@ pub(crate) fn build(app: &mut App) {
 /// - `ChatBubbleRange`: the chat-bubble reach, 10 to 200 yd (`crate::chat_bubble::OCTO_BUBBLE_RANGE`).
 /// - `ChatBubblesRaid` / `Battleground` / `Whisper` bubble those kinds, and `ChatBubblesCreatures`
 ///   0 takes monster say and yell out (`crate::chat_bubble::OCTO_BUBBLES[0]`).
-fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap<&'static str, String>>) {
+fn mirror_cvars(
+    cvars: Option<Res<crate::cvars::Cvars>>,
+    sound: Option<ResMut<crate::sound::SoundConfig>>,
+    mut seen: Local<HashMap<&'static str, String>>,
+) {
     use std::sync::atomic::Ordering::Relaxed;
     let Some(cvars) = cvars else { return };
     if !cvars.is_changed() {
@@ -48,6 +52,18 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
     }
     if let Some(r) = changed("NameplateRange") {
         crate::vplates::OCTO_PLATE_RANGE.store(r.clamp(10.0, 80.0).to_bits(), Relaxed);
+    }
+    // `NameplateMotion` 0 ("Overlap") leaves plates on their own points; 1-3 spread them with the
+    // reference's solver (2 and 3, SuperAPI's "Smart" and "Compact", have no published algorithm).
+    if let Some(m) = changed("NameplateMotion") {
+        crate::vplates::OCTO_PLATE_SPREAD.store(m != 0.0, Relaxed);
+    }
+    // `BackgroundSound`: keep the audio playing while the window is unfocused, the same knob as
+    // `Sound_EnableSoundWhenGameIsInBG`.
+    if let Some(b) = changed("BackgroundSound") {
+        if let Some(mut sound) = sound {
+            sound.background_sound = b != 0.0;
+        }
     }
     if let Some(r) = changed("ChatBubbleRange") {
         crate::chat_bubble::OCTO_BUBBLE_RANGE.store(r.clamp(10.0, 200.0).to_bits(), Relaxed);

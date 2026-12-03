@@ -1,0 +1,40 @@
+From 686911e53cb9992388a6c54930a6586d8c157f36 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 21:20:26 +0100
+Subject: [PATCH] octo/superwow: NameplateMotion 0 leaves plates unspread
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/vplates.rs | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/vplates.rs b/crates/benilla-app/src/vplates.rs
+index 249c3268d..1c3e8e6b7 100644
+--- a/crates/benilla-app/src/vplates.rs
++++ b/crates/benilla-app/src/vplates.rs
+@@ -133,6 +133,9 @@ const MAX_DIST_SQ: f32 = 20.0 * 20.0;
+ /// `NP_NameplateDistance`): both mods write the reference's one constant, so the last write wins;
+ /// 0 keeps the reference's 20.
+ pub(crate) static OCTO_PLATE_RANGE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++/// Whether overlapping plates are pushed apart (SuperWoW's `NameplateMotion`, 0 is "Overlap":
++/// each plate sits on its own projected point). `true` is the reference's spread.
++pub(crate) static OCTO_PLATE_SPREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+ /// `CreatureType.dbc` id 11, Totem: a friendly one gets no plate (`0x60f757` `cmp eax,0xb`).
+ const CREATURE_TYPE_TOTEM: u32 = 11;
+ /// Deviation: the reference dims non-target plates to `0x7F`; raised because that fades them too
+@@ -624,7 +627,11 @@ fn drive_vplates(
+                 screen.x + pw * 0.5,
+                 screen.y + ph,
+             );
+-            let solved = bucket.resolve(desired, viewport);
++            let solved = if OCTO_PLATE_SPREAD.load(std::sync::atomic::Ordering::Relaxed) {
++                bucket.resolve(desired, viewport)
++            } else {
++                desired
++            };
+             // Snap the left edge, not the centre, which an odd width would put between texels; the
+             // claim takes the snapped rect, so later plates dodge what is drawn.
+             let top = device_snap(solved.min.y, scale);
+-- 
+2.56.1
+
