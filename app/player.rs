@@ -19,7 +19,7 @@ const SPEED_RANGE: f32 = 100.0;
 fn publish(
     player: Option<Res<crate::player::Player>>,
     outdoors: Option<Res<crate::player::PlayerOutdoors>>,
-    me: Query<(&Transform, &crate::net::ObjectStore), With<crate::net::SelfPlayer>>,
+    me: Query<(&Transform, Ref<crate::net::ObjectStore>), With<crate::net::SelfPlayer>>,
     units: Query<(
         &crate::net::Guid,
         &Transform,
@@ -34,43 +34,46 @@ fn publish(
     MOVE_FLAGS.store(flags, Relaxed);
     OUTDOORS.store(outdoors.as_deref().is_none_or(|o| o.0), Relaxed);
     let Ok((me_tf, me_store)) = me.single() else { return };
-    FORM.store(me_store.0.unit_shapeshift_form(), Relaxed);
-    if let Ok(mut c) = CRIT.lock() {
-        let ranged = me_store.0.raw_fields().find(|(i, _)| *i == 1110).map_or(0.0, |(_, v)| f32::from_bits(v));
-        *c = (me_store.0.player_crit_percentage().unwrap_or(0.0), ranged);
-    }
-    if let Ok(mut e) = EQUIPPED.lock() {
-        for (i, g) in e.iter_mut().enumerate() {
-            *g = me_store.0.player_inv_slot(i as u8).unwrap_or(0);
+    if me_store.is_changed() {
+        FORM.store(me_store.0.unit_shapeshift_form(), Relaxed);
+        if let Ok(mut c) = CRIT.lock() {
+            let ranged = me_store.0.raw_fields().find(|(i, _)| *i == 1110).map_or(0.0, |(_, v)| f32::from_bits(v));
+            *c = (me_store.0.player_crit_percentage().unwrap_or(0.0), ranged);
         }
+        if let Ok(mut e) = EQUIPPED.lock() {
+            for (i, g) in e.iter_mut().enumerate() {
+                *g = me_store.0.player_inv_slot(i as u8).unwrap_or(0);
+            }
+        }
+        STEALTHED.store(me_store.0.unit_is_stealthed(), Relaxed);
+        MOUNTED.store(me_store.0.unit_mount_display_id() as i32 > 0, Relaxed);
     }
-    STEALTHED.store(me_store.0.unit_is_stealthed(), Relaxed);
-    MOUNTED.store(me_store.0.unit_mount_display_id() as i32 > 0, Relaxed);
-    let mut map = HashMap::new();
     let dt = time.delta_secs().max(1e-4);
-    for (guid, tf, speeds, remote, is_me) in &units {
-        if tf.translation.distance(me_tf.translation) > SPEED_RANGE {
-            continue;
+    let speed_range_sq = SPEED_RANGE * SPEED_RANGE;
+    if let Ok(mut guard) = SPEEDS.lock() {
+        let map = guard.get_or_insert_with(HashMap::new);
+        map.clear();
+        for (guid, tf, speeds, remote, is_me) in &units {
+            if tf.translation.distance_squared(me_tf.translation) > speed_range_sq {
+                continue;
+            }
+            let s = &speeds.0;
+            let moved = last.insert(guid.0, tf.translation).map(|p| p.distance(tf.translation) / dt);
+            // Ours and another player's from their move flags; a creature's spline from its motion.
+            let current = if is_me {
+                crate::net::current_speed(s, flags)
+            } else if let Some(r) = remote {
+                crate::net::current_speed(s, r.flags)
+            } else if moved.is_some_and(|v| v > 0.1) {
+                moved.unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            map.insert(guid.0, [current, s.run, s.swim]);
         }
-        let s = &speeds.0;
-        let moved = last.insert(guid.0, tf.translation).map(|p| p.distance(tf.translation) / dt);
-        // Ours and another player's from their move flags; a creature's spline from its motion.
-        let current = if is_me {
-            crate::net::current_speed(s, flags)
-        } else if let Some(r) = remote {
-            crate::net::current_speed(s, r.flags)
-        } else if moved.is_some_and(|v| v > 0.1) {
-            moved.unwrap_or(0.0)
-        } else {
-            0.0
-        };
-        map.insert(guid.0, [current, s.run, s.swim]);
-    }
-    if last.len() > 2048 {
-        last.retain(|g, _| map.contains_key(g));
-    }
-    if let Ok(mut m) = SPEEDS.lock() {
-        *m = Some(map);
+        if last.len() > 2048 {
+            last.retain(|g, _| map.contains_key(g));
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-From 1724ffe36a81c4c9b1f1fd0b39730cc287a1750f Mon Sep 17 00:00:00 2001
+From 86bc6c073df2675cabab68add67b15aca4d18f12 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:56:30 +0100
 Subject: [PATCH] octo/classicapi: read <name>_Turtle.toc, else

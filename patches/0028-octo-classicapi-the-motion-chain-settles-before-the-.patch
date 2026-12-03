@@ -1,4 +1,4 @@
-From 6806b87d108b829e6dcc7a3bea34f24ea8384118 Mon Sep 17 00:00:00 2001
+From 292dcbaf36b5e24093268edabe6ac2043d4bd1dd Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 20:37:23 +0100
 Subject: [PATCH] octo/classicapi: the motion chain settles before the

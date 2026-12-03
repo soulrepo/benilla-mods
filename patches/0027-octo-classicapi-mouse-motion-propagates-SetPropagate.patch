@@ -1,4 +1,4 @@
-From aed0a4bf7bd5149f58afb11e1070ce856dea7b9c Mon Sep 17 00:00:00 2001
+From 2b70707426b4c7705441118f7390764de7ef42b2 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 21:36:12 +0100
 Subject: [PATCH] octo/classicapi: mouse motion propagates

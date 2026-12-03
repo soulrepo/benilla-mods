@@ -57,6 +57,7 @@ fn max_angle(arc: i32) -> f32 {
 }
 
 /// One side's settings: on, range, arc.
+#[derive(Clone, Copy)]
 struct Side {
     on: bool,
     range: f32,
@@ -64,13 +65,39 @@ struct Side {
 }
 
 impl Side {
-    fn read(cvars: &crate::cvars::Cvars, prefix: &str, range: f32, arc: f32) -> Self {
-        let mode = cvar_num(cvars, prefix, 0.0) as i32;
-        let range = cvar_num(cvars, &format!("{prefix}Range"), range).max(0.0);
+    fn read(cvars: &crate::cvars::Cvars, mode_k: &str, range_k: &str, arc_k: &str, range: f32, arc: f32) -> Self {
+        let mode = cvar_num(cvars, mode_k, 0.0) as i32;
+        let range = cvar_num(cvars, range_k, range).max(0.0);
         Side {
             on: mode >= 2 && range > 0.0,
             range,
-            arc: max_angle(cvar_num(cvars, &format!("{prefix}Arc"), arc) as i32),
+            arc: max_angle(cvar_num(cvars, arc_k, arc) as i32),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SoftCfg {
+    interact_on: bool,
+    interact_range: f32,
+    interact_hard: bool,
+    interact_arc: f32,
+    with_locked: i32,
+    enemy: Side,
+    friend: Side,
+}
+
+impl SoftCfg {
+    fn read(cvars: &crate::cvars::Cvars) -> Self {
+        let interact_mode = cvar_num(cvars, "SoftTargetInteract", 0.0) as i32;
+        Self {
+            interact_on: interact_mode >= 2,
+            interact_range: cvar_num(cvars, "SoftTargetInteractRange", 10.0).max(0.0),
+            interact_hard: cvars.flag("SoftTargetInteractRangeIsHard").unwrap_or(false),
+            interact_arc: max_angle(cvar_num(cvars, "SoftTargetInteractArc", 0.0) as i32),
+            with_locked: cvar_num(cvars, "SoftTargetWithLocked", 1.0) as i32,
+            enemy: Side::read(cvars, "SoftTargetEnemy", "SoftTargetEnemyRange", "SoftTargetEnemyArc", 45.0, 2.0),
+            friend: Side::read(cvars, "SoftTargetFriend", "SoftTargetFriendRange", "SoftTargetFriendArc", 45.0, 2.0),
         }
     }
 }
@@ -123,32 +150,34 @@ fn pick(
     selection: Res<Selection>,
     inputs: CursorInputs,
     mut soft: ResMut<SoftTargets>,
+    mut cfg_cache: Local<Option<SoftCfg>>,
 ) {
     let clear = |soft: &mut SoftTargets| {
-        *soft = SoftTargets::default();
-        SOFT_INTERACT.store(0, Relaxed);
-        SOFT_ENEMY.store(0, Relaxed);
-        SOFT_FRIEND.store(0, Relaxed);
-        if let Ok(mut icons) = SOFT_ICONS.lock() {
-            icons.clear();
-        }
-        if let Ok(mut s) = OCTO_SOFT.write() {
-            *s = OctoSoft::default();
+        if soft.interact.is_some() || soft.enemy.is_some() || soft.friend.is_some() {
+            *soft = SoftTargets::default();
+            SOFT_INTERACT.store(0, Relaxed);
+            SOFT_ENEMY.store(0, Relaxed);
+            SOFT_FRIEND.store(0, Relaxed);
+            if let Ok(mut icons) = SOFT_ICONS.lock() {
+                icons.clear();
+            }
+            if let Ok(mut s) = OCTO_SOFT.write() {
+                *s = OctoSoft::default();
+            }
         }
     };
     let (Some(cvars), Ok(me_tf)) = (cvars, me.single()) else {
         clear(&mut soft);
         return;
     };
-    let interact_mode = cvar_num(&cvars, "SoftTargetInteract", 0.0) as i32;
-    let interact_range = cvar_num(&cvars, "SoftTargetInteractRange", 10.0).max(0.0);
-    let interact_hard = cvars.flag("SoftTargetInteractRangeIsHard").unwrap_or(false);
-    let interact_arc = max_angle(cvar_num(&cvars, "SoftTargetInteractArc", 0.0) as i32);
-    let interact_on = interact_mode >= 2;
-    let with_locked = cvar_num(&cvars, "SoftTargetWithLocked", 1.0) as i32;
-    let locked = selection.guid.is_some() && with_locked == 0;
-    let enemy = Side::read(&cvars, "SoftTargetEnemy", 45.0, 2.0);
-    let friend = Side::read(&cvars, "SoftTargetFriend", 45.0, 2.0);
+    if cfg_cache.is_none() || cvars.is_changed() {
+        *cfg_cache = Some(SoftCfg::read(&cvars));
+    }
+    let cfg = cfg_cache.unwrap();
+    let (interact_on, interact_range, interact_hard, interact_arc) =
+        (cfg.interact_on, cfg.interact_range, cfg.interact_hard, cfg.interact_arc);
+    let locked = selection.guid.is_some() && cfg.with_locked == 0;
+    let (enemy, friend) = (cfg.enemy, cfg.friend);
     let (enemy_on, friend_on) = (enemy.on && !locked, friend.on && !locked);
 
     // The selection's side, which the action context reads whether or not a side is on.

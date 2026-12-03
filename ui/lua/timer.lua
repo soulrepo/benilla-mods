@@ -3,20 +3,38 @@
 C_Timer = C_Timer or {}
 
 local pending = {}
+local count = 0
+local nextFireAt = 1e30
 local driver -- made on the first arm: this file runs before any frame exists
 local tick
+
+local function onError(err)
+    local handler = geterrorhandler and geterrorhandler()
+    if handler then handler(err) end
+end
+
+local curCb, curHandle
+local function runCurrent()
+    curCb(curHandle)
+end
 
 local function arm(seconds, callback, iterations)
     if type(callback) ~= "function" then
         error("Usage: C_Timer.After(seconds, callback)", 3)
     end
+    local interval = math.max(tonumber(seconds) or 0, 0)
+    local fireAt = GetTime() + interval
     local t = {
-        fireAt = GetTime() + math.max(tonumber(seconds) or 0, 0),
-        interval = math.max(tonumber(seconds) or 0, 0),
+        fireAt = fireAt,
+        interval = interval,
         callback = callback,
         left = iterations,
     }
-    table.insert(pending, t)
+    count = count + 1
+    pending[count] = t
+    if fireAt < nextFireAt then
+        nextFireAt = fireAt
+    end
     if not driver then
         driver = CreateFrame("Frame")
         driver:SetScript("OnUpdate", tick)
@@ -27,35 +45,53 @@ end
 
 local Handle = {}
 Handle.__index = Handle
-function Handle:Cancel() self._t.cancelled = true end
+function Handle:Cancel()
+    self._t.cancelled = true
+    nextFireAt = 0
+end
 function Handle:IsCancelled() return self._t.cancelled == true end
 
 tick = function()
+    if count == 0 then
+        driver:Hide()
+        return
+    end
     local now = GetTime()
+    if now < nextFireAt then
+        return
+    end
+    local soonest = 1e30
     local i = 1
-    while i <= table.getn(pending) do
+    while i <= count do
         local t = pending[i]
         if t.cancelled then
-            table.remove(pending, i)
+            pending[i] = pending[count]
+            pending[count] = nil
+            count = count - 1
         elseif now >= t.fireAt then
             -- the error handler runs where the callback failed, so it sees the callback's stack
-            local cb, h = t.callback, t.handle
-            xpcall(function() cb(h) end, function(err)
-                local handler = geterrorhandler and geterrorhandler()
-                if handler then handler(err) end
-            end)
+            local prevCb, prevH = curCb, curHandle
+            curCb, curHandle = t.callback, t.handle
+            xpcall(runCurrent, onError)
+            curCb, curHandle = prevCb, prevH
             if t.left then t.left = t.left - 1 end
             if t.cancelled or (t.left and t.left <= 0) or not t.handle then
-                table.remove(pending, i)
+                pending[i] = pending[count]
+                pending[count] = nil
+                count = count - 1
             else
-                t.fireAt = now + t.interval
+                local nxt = now + t.interval
+                t.fireAt = nxt
+                if nxt < soonest then soonest = nxt end
                 i = i + 1
             end
         else
+            if t.fireAt < soonest then soonest = t.fireAt end
             i = i + 1
         end
     end
-    if table.getn(pending) == 0 then driver:Hide() end
+    nextFireAt = soonest
+    if count == 0 then driver:Hide() end
 end
 
 function C_Timer.After(seconds, callback)

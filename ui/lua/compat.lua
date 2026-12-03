@@ -19,20 +19,10 @@ end
 
 -- Script handlers get the later clients' arguments: ClassicAPI calls a handler as
 -- handler(self, ...) (OnEvent: self, event, ...), where 1.12 calls it with none and sets `this`,
--- `event` and arg1..argN. Both work: the globals are still set. GetScript answers the handler as
--- it was set; HookScript runs a second handler after the first, with the same arguments.
+-- `event` and arg1..argN. The core's invoke_with_globals passes (self, ...) / (self, event, ...)
+-- natively without a Lua wrapper closure; `raw` only tracks scripts 1.12 lacks (emulated tooltip
+-- scripts and OnEnable/OnDisable).
 local raw = setmetatable({}, { __mode = "k" })
-
-local function wrap(script, f)
-    if script == "OnEvent" then
-        return function()
-            return f(this, event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10)
-        end
-    end
-    return function()
-        return f(this, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10)
-    end
-end
 
 -- The later clients' tooltip scripts, fired after the 1.12 setters that fill a tooltip.
 EMULATED = {
@@ -83,7 +73,7 @@ local function patch_scripts(methods)
             hook_setters(self, script)
             return
         end
-        local ok, err = pcall(stockSet, self, script, type(f) == "function" and wrap(script, f) or f)
+        local ok, err = pcall(stockSet, self, script, f)
         if not ok then
             -- A script this kind lacks in 1.12 (a Button's OnEnable): kept for GetScript, and
             -- OnEnable / OnDisable run from Enable / Disable below.
