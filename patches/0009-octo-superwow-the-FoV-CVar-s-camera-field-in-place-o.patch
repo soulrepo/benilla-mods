@@ -1,0 +1,40 @@
+From 6264a9062cb43b9c285531ac5f05279d5ad034d1 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 09:13:58 +0100
+Subject: [PATCH] octo/superwow: the FoV CVar's camera field in place of the
+ reference's pi/2
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-world/src/view.rs | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-world/src/view.rs b/crates/benilla-world/src/view.rs
+index a11266f22..24c5b8eba 100644
+--- a/crates/benilla-world/src/view.rs
++++ b/crates/benilla-world/src/view.rs
+@@ -338,6 +338,10 @@ impl Default for FovZoom {
+     }
+ }
+ 
++/// SuperWoW's `FoV` CVar as `f32` bits: the camera field `[cam+0x40]` it writes, in radians, in
++/// place of [`CAM_FOV`]; 0 leaves the reference's own.
++pub static OCTO_FOV: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++
+ /// Derives the world camera's vertical field of view from its viewport's aspect every frame, so a
+ /// window resize re-derives it as `0x50ab79`-`0x50ab93` re-reads the frame's aspect.
+ pub fn stamp_world_fov(
+@@ -351,7 +355,9 @@ pub fn stamp_world_fov(
+         else {
+             continue;
+         };
+-        let want = world_fovy(size.x as f32 / size.y as f32) * zoom.0;
++        let field = f32::from_bits(OCTO_FOV.load(std::sync::atomic::Ordering::Relaxed));
++        let field = if field > 0.0 { field / CAM_FOV } else { 1.0 };
++        let want = world_fovy(size.x as f32 / size.y as f32) * zoom.0 * field;
+         // `&mut` marks the component changed even when the value is equal, so compare first.
+         let Projection::Perspective(p) = proj.as_ref() else {
+             continue;
+-- 
+2.56.1
+

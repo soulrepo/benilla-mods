@@ -17,7 +17,22 @@ pub(crate) fn build(app: &mut App) {
     if let Some(home) = crate::local_state::home() {
         set_imports_dir(home.join("Imports"));
     }
-    app.add_systems(Update, (seat_spell_table, publish_raid_marks, publish_tracked));
+    app.add_systems(Update, (seat_spell_table, publish_raid_marks, publish_tracked, mirror_fov));
+}
+
+/// `FoV`: the camera field in radians (SuperAPI's slider, 0.1 to 3.14), in place of the
+/// reference's π/2 (`benilla_world::view::OCTO_FOV`).
+fn mirror_fov(cvars: Option<Res<crate::cvars::Cvars>>) {
+    let Some(cvars) = cvars else { return };
+    if !cvars.is_changed() {
+        return;
+    }
+    let fov = cvars
+        .get("FoV")
+        .map(crate::cvars::record_float)
+        .filter(|f| f.is_finite() && *f > 0.0)
+        .map_or(0.0, |f| f.clamp(0.1, 3.14));
+    benilla_world::view::OCTO_FOV.store(fov.to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Hand `SpellInfo` the whole `Spell.dbc` (name, rank, icon) and each spell's `SpellRange.dbc`

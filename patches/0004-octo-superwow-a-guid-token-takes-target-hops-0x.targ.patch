@@ -1,4 +1,4 @@
-From 29201eb306926f90d017d187a8ae313525a2735f Mon Sep 17 00:00:00 2001
+From b177e25590d1c87ceb0f984d88a1e82398e111c0 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 12:36:50 +0100
 Subject: [PATCH] octo/superwow: a guid token takes target hops (0x...target)

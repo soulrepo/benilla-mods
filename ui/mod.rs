@@ -131,10 +131,47 @@ fn quest_at(model: &Model, index: u32) -> Option<(u32, &crate::script::quest_log
     Some((row.quest_id, model.quest_store.records.get(&row.quest_id)?))
 }
 
+/// The CVars the DLL registers (its string pool, beside `FoV`'s own default `1.57079`), each at
+/// the value of a client that never touched it. `FoV` is live (`app/mod.rs`); the rest are kept so
+/// addons and SuperAPI's panel can read and write them.
+const CVARS: &[(&str, &str)] = &[
+    ("FoV", "1.57079"),
+    ("NameplateRange", "80"),
+    ("NameplateMotion", "1"),
+    ("ChatBubbleRange", "20"),
+    ("ChatBubblesRaid", "0"),
+    ("ChatBubblesBattleground", "0"),
+    ("ChatBubblesWhisper", "0"),
+    ("ChatBubblesCreatures", "1"),
+    ("BackgroundSound", "0"),
+    ("UncapSounds", "0"),
+    ("InterfaceVolume", "1.0"),
+    ("LootSparkle", "1"),
+    ("HealingText", "0"),
+    ("SelectionCircleStyle", "1"),
+];
+
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     crate::script::glue::octo_add_events(&["UNIT_CASTEVENT", "PLAYER_FOCUS_CHANGED"]);
     install_common(lua)?;
     let g = lua.globals();
+    // The DLL registers its CVars natively, outside 1.12's 30 Lua-created ones; a saved value
+    // wins over the default, as RegisterCVar does.
+    {
+        let register: mlua::Function = g.get("RegisterCVar")?;
+        let get: mlua::Function = g.get("GetCVar")?;
+        for (name, value) in CVARS {
+            if get.call::<Option<String>>(*name).ok().flatten().is_some() {
+                continue;
+            }
+            let before = lua.app_data_ref::<Model>().expect("model").cvar_lua_created;
+            let r = register.call::<()>((*name, *value));
+            lua.app_data_mut::<Model>().expect("model").cvar_lua_created = before;
+            if let Err(e) = r {
+                eprintln!("superwow: RegisterCVar {name}: {e}");
+            }
+        }
+    }
 
     // GetQuestIDForLogIndex(index): the row's quest id, 0 on a header, nil past the end.
     g.set(
