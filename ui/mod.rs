@@ -132,11 +132,11 @@ fn quest_at(model: &Model, index: u32) -> Option<(u32, &crate::script::quest_log
 }
 
 /// The CVars the DLL registers (its string pool, beside `FoV`'s own default `1.57079`), each at
-/// the value of a client that never touched it. `FoV` is live (`app/mod.rs`); the rest are kept so
-/// addons and SuperAPI's panel can read and write them.
+/// the value of a client that never touched it. `FoV`, the reaches and the bubble kinds are live
+/// (`app/mod.rs`); the rest are kept so addons and SuperAPI's panel can read and write them.
 const CVARS: &[(&str, &str)] = &[
     ("FoV", "1.57079"),
-    ("NameplateRange", "80"),
+    ("NameplateRange", "20"),
     ("NameplateMotion", "1"),
     ("ChatBubbleRange", "20"),
     ("ChatBubblesRaid", "0"),

@@ -1,0 +1,105 @@
+From fef5b89a815c00f28eac95b3de59983b23fa779f Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 09:18:05 +0100
+Subject: [PATCH] octo/superwow: nameplate and chat-bubble reach, and the mods'
+ bubble kinds
+
+SuperWoW's NameplateRange/ChatBubbleRange/ChatBubbles* and nampower's
+NP_NameplateDistance/NP_ChatBubble* write the same reference constants;
+these are the knobs both mods' app halves set.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/chat_bubble.rs | 30 ++++++++++++++++++++++++---
+ crates/benilla-app/src/vplates.rs     |  8 ++++++-
+ 2 files changed, 34 insertions(+), 4 deletions(-)
+
+diff --git a/crates/benilla-app/src/chat_bubble.rs b/crates/benilla-app/src/chat_bubble.rs
+index eafc0de8e..803734a44 100644
+--- a/crates/benilla-app/src/chat_bubble.rs
++++ b/crates/benilla-app/src/chat_bubble.rs
+@@ -75,12 +75,36 @@ const WRAP_W: f32 = 0.2;
+ /// bubble stores by `S` for its insets, edge size and tile size (`0x4b09d2`-`0x4b0a2f`).
+ const BORDER_UNITS: f32 = 16.0;
+ 
++/// The mods' bubble switches, one slot per mod (0 SuperWoW's `ChatBubblesRaid` / `Battleground` /
++/// `Whisper` / `Creatures`, 1 nampower's `NP_ChatBubbles*`), the slots OR'd: raid, battleground
++/// and whisper lines bubble, and `NO_CREATURES` takes monster say and yell out of `ChatBubbles`.
++pub(crate) static OCTO_BUBBLES: [std::sync::atomic::AtomicU32; 2] =
++    [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
++pub(crate) const OCTO_BUBBLE_RAID: u32 = 1;
++pub(crate) const OCTO_BUBBLE_BATTLEGROUND: u32 = 2;
++pub(crate) const OCTO_BUBBLE_WHISPER: u32 = 4;
++pub(crate) const OCTO_BUBBLE_NO_CREATURES: u32 = 8;
++/// The bubble reach in yards as `f32` bits (SuperWoW's `ChatBubbleRange`, nampower's
++/// `NP_ChatBubbleDistance`): both mods write the reference's one constant, so the last write wins;
++/// 0 keeps the reference's 20.
++pub(crate) static OCTO_BUBBLE_RANGE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++
++fn max_dist_sq() -> f32 {
++    let r = f32::from_bits(OCTO_BUBBLE_RANGE.load(std::sync::atomic::Ordering::Relaxed));
++    if r > 0.0 { r * r } else { MAX_DIST_SQ }
++}
++
+ /// The CVar gating this kind's bubble (`0x608b0d`); `None` for a kind that does not bubble.
+ fn bubble_cvar(kind: ChatEventKind, cfg: &BubbleConfig) -> Option<bool> {
+     use ChatEventKind as K;
++    let octo = OCTO_BUBBLES.iter().fold(0, |b, a| b | a.load(std::sync::atomic::Ordering::Relaxed));
+     match kind {
+         K::Party => Some(cfg.party),
+-        K::Say | K::Yell | K::MonsterSay | K::MonsterYell => Some(cfg.all),
++        K::Say | K::Yell => Some(cfg.all),
++        K::MonsterSay | K::MonsterYell => Some(cfg.all && octo & OCTO_BUBBLE_NO_CREATURES == 0),
++        K::Raid | K::RaidLeader | K::RaidWarning if octo & OCTO_BUBBLE_RAID != 0 => Some(true),
++        K::Battleground | K::BattlegroundLeader if octo & OCTO_BUBBLE_BATTLEGROUND != 0 => Some(true),
++        K::Whisper | K::WhisperInform if octo & OCTO_BUBBLE_WHISPER != 0 => Some(true),
+         _ => None,
+     }
+ }
+@@ -446,7 +470,7 @@ fn drive_bubbles(
+             continue;
+         };
+         let d2 = (tf.translation - self_tf.translation).length_squared();
+-        if d2 > MAX_DIST_SQ {
++        if d2 > max_dist_sq() {
+             refuse(&format!("out-of-range dist={:.1}yd", d2.sqrt()), guid);
+             continue;
+         }
+@@ -487,7 +511,7 @@ fn drive_bubbles(
+             return false;
+         };
+         let in_range =
+-            drawn.unit(entity) && (tf.translation - s.translation).length_squared() < MAX_DIST_SQ;
++            drawn.unit(entity) && (tf.translation - s.translation).length_squared() < max_dist_sq();
+         b.fade.tick(now, in_range, b.born, b.duration)
+     });
+ 
+diff --git a/crates/benilla-app/src/vplates.rs b/crates/benilla-app/src/vplates.rs
+index fa068f102..249c3268d 100644
+--- a/crates/benilla-app/src/vplates.rs
++++ b/crates/benilla-app/src/vplates.rs
+@@ -129,6 +129,10 @@ const RAID_ICON_SIZE: f32 = 0.02;
+ const PLATE_LIFT: f32 = 2.0 / 3.0;
+ /// 20 yd squared, `[0xc4d988]` (set from `0x5fa130`).
+ const MAX_DIST_SQ: f32 = 20.0 * 20.0;
++/// The plate reach in yards as `f32` bits (SuperWoW's `NameplateRange`, nampower's
++/// `NP_NameplateDistance`): both mods write the reference's one constant, so the last write wins;
++/// 0 keeps the reference's 20.
++pub(crate) static OCTO_PLATE_RANGE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+ /// `CreatureType.dbc` id 11, Totem: a friendly one gets no plate (`0x60f757` `cmp eax,0xb`).
+ const CREATURE_TYPE_TOTEM: u32 = 11;
+ /// Deviation: the reference dims non-target plates to `0x7F`; raised because that fades them too
+@@ -555,7 +559,9 @@ fn drive_vplates(
+                 continue;
+             }
+             // Measured from the camera's unit (`0x60f780`-`0x60f7b8`).
+-            if (tf.translation - centre_pos).length_squared() > MAX_DIST_SQ {
++            let reach = f32::from_bits(OCTO_PLATE_RANGE.load(std::sync::atomic::Ordering::Relaxed));
++            let max_sq = if reach > 0.0 { reach * reach } else { MAX_DIST_SQ };
++            if (tf.translation - centre_pos).length_squared() > max_sq {
+                 continue;
+             }
+             // Behind the camera or outside the viewport there is no plate: `0x60f600` destroys it
+-- 
+2.56.1
+

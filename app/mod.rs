@@ -17,22 +17,55 @@ pub(crate) fn build(app: &mut App) {
     if let Some(home) = crate::local_state::home() {
         set_imports_dir(home.join("Imports"));
     }
-    app.add_systems(Update, (seat_spell_table, publish_raid_marks, publish_tracked, mirror_fov));
+    app.add_systems(Update, (seat_spell_table, publish_raid_marks, publish_tracked, mirror_cvars));
 }
 
-/// `FoV`: the camera field in radians (SuperAPI's slider, 0.1 to 3.14), in place of the
-/// reference's π/2 (`benilla_world::view::OCTO_FOV`).
-fn mirror_fov(cvars: Option<Res<crate::cvars::Cvars>>) {
+/// The live CVars, each applied when its own value changes (the mod writes the reference's
+/// constants as `SetCVar` runs, so a later write by nampower to the same reach wins):
+/// - `FoV`: the camera field in radians (SuperAPI's slider, 0.1 to 3.14), in place of the
+///   reference's π/2 (`benilla_world::view::OCTO_FOV`).
+/// - `NameplateRange`: the nameplate reach, 10 to 80 yd (`crate::vplates::OCTO_PLATE_RANGE`).
+/// - `ChatBubbleRange`: the chat-bubble reach, 10 to 200 yd (`crate::chat_bubble::OCTO_BUBBLE_RANGE`).
+/// - `ChatBubblesRaid` / `Battleground` / `Whisper` bubble those kinds, and `ChatBubblesCreatures`
+///   0 takes monster say and yell out (`crate::chat_bubble::OCTO_BUBBLES[0]`).
+fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap<&'static str, String>>) {
+    use std::sync::atomic::Ordering::Relaxed;
     let Some(cvars) = cvars else { return };
     if !cvars.is_changed() {
         return;
     }
-    let fov = cvars
-        .get("FoV")
-        .map(crate::cvars::record_float)
-        .filter(|f| f.is_finite() && *f > 0.0)
-        .map_or(0.0, |f| f.clamp(0.1, 3.14));
-    benilla_world::view::OCTO_FOV.store(fov.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    let mut changed = |name: &'static str| -> Option<f32> {
+        let v = cvars.get(name)?;
+        if seen.get(name).is_some_and(|s| s == v) {
+            return None;
+        }
+        seen.insert(name, v.to_string());
+        Some(crate::cvars::record_float(v))
+    };
+    if let Some(f) = changed("FoV") {
+        let f = if f.is_finite() && f > 0.0 { f.clamp(0.1, 3.14) } else { 0.0 };
+        benilla_world::view::OCTO_FOV.store(f.to_bits(), Relaxed);
+    }
+    if let Some(r) = changed("NameplateRange") {
+        crate::vplates::OCTO_PLATE_RANGE.store(r.clamp(10.0, 80.0).to_bits(), Relaxed);
+    }
+    if let Some(r) = changed("ChatBubbleRange") {
+        crate::chat_bubble::OCTO_BUBBLE_RANGE.store(r.clamp(10.0, 200.0).to_bits(), Relaxed);
+    }
+    let mut kinds = false;
+    for name in ["ChatBubblesRaid", "ChatBubblesBattleground", "ChatBubblesWhisper", "ChatBubblesCreatures"] {
+        kinds |= changed(name).is_some();
+    }
+    if kinds {
+        use crate::chat_bubble as b;
+        let on = |name| cvars.flag(name).unwrap_or(false);
+        let mut bits = 0;
+        if on("ChatBubblesRaid") { bits |= b::OCTO_BUBBLE_RAID; }
+        if on("ChatBubblesBattleground") { bits |= b::OCTO_BUBBLE_BATTLEGROUND; }
+        if on("ChatBubblesWhisper") { bits |= b::OCTO_BUBBLE_WHISPER; }
+        if !cvars.flag("ChatBubblesCreatures").unwrap_or(true) { bits |= b::OCTO_BUBBLE_NO_CREATURES; }
+        b::OCTO_BUBBLES[0].store(bits, Relaxed);
+    }
 }
 
 /// Hand `SpellInfo` the whole `Spell.dbc` (name, rank, icon) and each spell's `SpellRange.dbc`
