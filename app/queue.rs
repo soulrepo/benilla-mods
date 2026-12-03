@@ -9,7 +9,7 @@
 //! rejection (at most every 5 s, by NP_MaxBufferIncreaseMs at most) and falls 5 ms every 10 s.
 //!
 //! Not ported: the targeting-spell queue (a ground spell is cast as the client casts it), the
-//! on-swing queue (NP_QueueOnSwingSpells, off by default) and the spam protection.
+//! on-swing queue (NP_QueueOnSwingSpells, off by default).
 
 use std::sync::Mutex;
 use std::time::Instant;
@@ -41,6 +41,8 @@ pub(crate) struct Settings {
     pub queue_on_cooldown: bool,
     pub cooldown_window_ms: u64,
     pub retry_rejected: bool,
+    pub spam_protection: bool,
+    pub prevent_mount_capped: bool,
 }
 
 pub(crate) static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
@@ -55,6 +57,8 @@ pub(crate) static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     queue_on_cooldown: true,
     cooldown_window_ms: 250,
     retry_rejected: true,
+    spam_protection: true,
+    prevent_mount_capped: true,
 });
 
 #[derive(Default)]
@@ -85,9 +89,20 @@ struct CastData {
     cooldown_non_gcd: Option<(u32, u64)>,
     /// Retries per cast id.
     retries: Vec<(u64, u32)>,
+    /// Cast ids the server failed.
+    failed: Vec<u64>,
+    errors: Vec<&'static str>,
 }
 
 static DATA: Mutex<Option<CastData>> = Mutex::new(None);
+static PLAYER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The player's descriptor words (nampower's unitdata), if published.
+fn player_words() -> Option<Vec<u32>> {
+    let me = PLAYER.load(std::sync::atomic::Ordering::Relaxed);
+    let units = benilla_ui::script::octo_mods::nampower::unitdata::UNITS.read().ok()?;
+    units.as_ref()?.get(&me).cloned()
+}
 static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
 fn now() -> u64 {
@@ -174,6 +189,19 @@ fn gate(spell: u32, item: u32, cast_ms: u32) -> bool {
         if d.casting_queued {
             return true;
         }
+        // preventMountingWhenBuffCapped: a mount with 32 buffs up breaks the dismount.
+        if s.prevent_mount_capped {
+            let mounts = (0..3).any(|i| col(spell, 61 + i) == 6 && col(spell, 91 + i) == 78);
+            if mounts {
+                if let Some(w) = player_words() {
+                    let capped = w.get(0x2F..0x2F + 32).is_some_and(|b| b.iter().all(|a| *a != 0));
+                    if capped && w.get(0x85).copied().unwrap_or(0) == 0 {
+                        d.errors.push("Preventing mounting due to buff cap (breaks dismount)");
+                        return false;
+                    }
+                }
+            }
+        }
         // An on-swing spell is independent of the cast bar and the GCD.
         if col(spell, 6) & 0x4 != 0 {
             return true;
@@ -219,6 +247,15 @@ fn gate(spell: u32, item: u32, cast_ms: u32) -> bool {
                 return false;
             }
             d.gcd_end = 0;
+        }
+        // Spam protection: an instant (or DISABLED_WHILE_ACTIVE) spell sent within 500 ms, still
+        // unanswered or a success at the same target, is not sent again.
+        if s.spam_protection && (cast_ms == 0 || col(spell, 6) & 0x0200_0000 != 0) {
+            if let Some(&(id, _, guid, _, start)) = d.history.iter().find(|h| h.1 == spell) {
+                if !d.failed.contains(&id) && t.saturating_sub(start) < 500 && guid == d.last_guid {
+                    return false;
+                }
+            }
         }
         true
     })
@@ -293,6 +330,12 @@ pub(crate) fn on_failure(spell: u32, reason: u8, cooldown_ms: u32) {
     with(|d| {
         let t = now();
         let hist = d.history.iter().find(|h| h.1 == spell).copied();
+        if let Some(h) = hist {
+            d.failed.push(h.0);
+            if d.failed.len() > 20 {
+                d.failed.remove(0);
+            }
+        }
         if reason == NOT_READY && cooldown_ms > 0 {
             if s.queue_on_cooldown && u64::from(cooldown_ms) < s.cooldown_window_ms {
                 if let Some((_, _, _, kind, _)) = hist {
@@ -391,7 +434,12 @@ pub(crate) fn delayed(delay_ms: u32) {
 }
 /// processQueues: a non-GCD spell once the cast ends, the normal one once the cast and the GCD
 /// end (dropped if the last cast is more than 10 s old).
-fn process_queues(mut cast: crate::spell::ScriptCast, clock: Option<Res<crate::ui_script::UiClock>>) {
+fn process_queues(
+    mut cast: crate::spell::ScriptCast,
+    clock: Option<Res<crate::ui_script::UiClock>>,
+    me: Res<crate::net::SelfGuid>,
+) {
+    PLAYER.store(me.0.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
     use benilla_ui::script::octo_mods::nampower::scripts::{CastNow, CAST_NOW, QUEUE_IN_WINDOW, QUEUE_READY};
     use std::sync::atomic::Ordering::Relaxed;
     let s = *SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
@@ -473,12 +521,15 @@ fn process_queues(mut cast: crate::spell::ScriptCast, clock: Option<Res<crate::u
 }
 
 fn fire_queue_events(mut vm: crate::script_calls::VmWith<()>) {
-    let events = with(|d| std::mem::take(&mut d.events));
-    if events.is_empty() {
+    let (events, errors) = with(|d| (std::mem::take(&mut d.events), std::mem::take(&mut d.errors)));
+    if events.is_empty() && errors.is_empty() {
         return;
     }
     vm.run(|script| {
         let Some(script) = script else { return };
+        for e in errors {
+            script.fire_event("UI_ERROR_MESSAGE", vec![V::Str(e.to_string())]);
+        }
         for (code, spell) in events {
             script.fire_event("SPELL_QUEUE_EVENT", vec![V::Int(code), V::Int(i64::from(spell))]);
         }

@@ -204,3 +204,102 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
     Ok(())
 }
+
+/// KEY_DOWN / KEY_UP (`misc_scripts.cpp` EmitKeyEvent): the client's KEY code, the shift (1),
+/// ctrl (2) and alt (4) bits, the repeat count (0) and the time in ms; nothing before the player
+/// is in the world.
+fn key_code(name: &str) -> Option<i64> {
+    let n = name.to_ascii_uppercase();
+    let b = n.as_bytes();
+    if b.len() == 1 && (b[0].is_ascii_uppercase() || b[0].is_ascii_digit()) {
+        return Some(i64::from(b[0]));
+    }
+    if let Some(f) = n.strip_prefix('F').and_then(|d| d.parse::<i64>().ok()) {
+        if (1..=12).contains(&f) {
+            return Some(767 + f);
+        }
+    }
+    if let Some(d) = n.strip_prefix("NUMPAD").and_then(|d| d.parse::<i64>().ok()) {
+        if (0..=9).contains(&d) {
+            return Some(257 + d);
+        }
+    }
+    Some(match n.as_str() {
+        "SHIFT" | "LSHIFT" | "RSHIFT" => 0,
+        "CTRL" | "LCTRL" | "RCTRL" => 1,
+        "ALT" | "LALT" | "RALT" => 2,
+        "SPACE" => 32,
+        "`" => 256,
+        "NUMPADPLUS" => 267,
+        "NUMPADMINUS" => 268,
+        "NUMPADMULTIPLY" => 269,
+        "NUMPADDIVIDE" => 270,
+        "NUMPADDECIMAL" => 271,
+        "=" => 272,
+        "-" => 273,
+        "[" => 274,
+        "]" => 275,
+        "/" => 276,
+        "\\" => 277,
+        ";" => 278,
+        "'" => 279,
+        "," => 280,
+        "." => 281,
+        "ESCAPE" => 512,
+        "ENTER" => 513,
+        "BACKSPACE" => 514,
+        "TAB" => 515,
+        "LEFT" => 516,
+        "UP" => 517,
+        "RIGHT" => 518,
+        "DOWN" => 519,
+        "INSERT" => 520,
+        "DELETE" => 521,
+        "HOME" => 522,
+        "END" => 523,
+        "PAGEUP" => 524,
+        "PAGEDOWN" => 525,
+        "CAPSLOCK" => 526,
+        "NUMLOCK" => 527,
+        "SCROLLLOCK" => 528,
+        "PAUSE" => 529,
+        "PRINTSCREEN" => 530,
+        _ => return None,
+    })
+}
+
+fn key_event(lua: &Lua, down: bool, name: &str) {
+    let Some(code) = key_code(name) else { return };
+    let g = lua.globals();
+    let call = |f: &str| -> bool {
+        g.get::<mlua::Function>(f)
+            .and_then(|f| f.call::<Value>(()))
+            .is_ok_and(|v| !matches!(v, Value::Nil | Value::Boolean(false)))
+    };
+    let in_world = g
+        .get::<mlua::Function>("UnitExists")
+        .and_then(|f| f.call::<Value>("player"))
+        .is_ok_and(|v| !matches!(v, Value::Nil | Value::Boolean(false)));
+    if !in_world {
+        return;
+    }
+    let meta = i64::from(call("IsShiftKeyDown")) | (i64::from(call("IsControlKeyDown")) << 1) | (i64::from(call("IsAltKeyDown")) << 2);
+    let time = (crate::script::clock::now(lua) * 1000.0) as i64;
+    let event = if down { "KEY_DOWN" } else { "KEY_UP" };
+    crate::script::tick::fire_event_into(
+        lua,
+        event,
+        vec![
+            crate::script::ScriptValue::Int(code),
+            crate::script::ScriptValue::Int(meta),
+            crate::script::ScriptValue::Int(0),
+            crate::script::ScriptValue::Int(time),
+        ],
+    );
+}
+
+pub(crate) fn install_keys() {
+    if let Ok(mut h) = crate::script::OCTO_KEY_HOOK.write() {
+        *h = Some(key_event);
+    }
+}

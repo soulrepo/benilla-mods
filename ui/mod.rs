@@ -38,10 +38,11 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "SPELL_DAMAGE_EVENT_SELF", "SPELL_DAMAGE_EVENT_OTHER", "SPELL_MISS_SELF", "SPELL_MISS_OTHER",
         "SPELL_DISPEL_BY_SELF", "SPELL_DISPEL_BY_OTHER", "ENVIRONMENTAL_DMG_SELF", "ENVIRONMENTAL_DMG_OTHER",
         "DAMAGE_SHIELD_SELF", "DAMAGE_SHIELD_OTHER", "AUTO_ATTACK_SELF", "AUTO_ATTACK_OTHER", "UNIT_DIED", "UNIT_COMBAT_GUID", "BUFF_UPDATE_DURATION_SELF", "DEBUFF_UPDATE_DURATION_SELF",
-        "SPELL_CAST_EVENT", "SPELL_FAILED_SELF", "SPELL_CHANNEL_START", "SPELL_CHANNEL_UPDATE",
+        "KEY_DOWN", "KEY_UP", "SPELL_CAST_EVENT", "SPELL_FAILED_SELF", "SPELL_CHANNEL_START", "SPELL_CHANNEL_UPDATE",
     ]);
     spell::install(lua)?;
     files::install(lua)?;
+    files::install_keys();
     cooldown::install(lua)?;
     inventory::install(lua)?;
     scripts::install(lua)?;

@@ -1,4 +1,4 @@
-From e29d0998a6abf5e701531d86a240724bb9f43ed7 Mon Sep 17 00:00:00 2001
+From 548faf13eb51e110ebad8813afd9bea4b8eefc86 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 17:03:23 +0100
 Subject: [PATCH] octo/nampower: a gate ahead of each cast attempt and a hook

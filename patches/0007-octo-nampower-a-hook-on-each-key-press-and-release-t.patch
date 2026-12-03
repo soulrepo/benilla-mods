@@ -1,0 +1,52 @@
+From bfaa81a91b7ff7d589dbcd6d28aba229f144a10e Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 21:04:45 +0100
+Subject: [PATCH] octo/nampower: a hook on each key press and release the UI
+ handles
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/mod.rs | 16 ++++++++++++++--
+ 1 file changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
+index ae5e194fa..c8b5fb774 100644
+--- a/crates/benilla-ui/src/script/mod.rs
++++ b/crates/benilla-ui/src/script/mod.rs
+@@ -1554,7 +1554,11 @@ impl UiScript {
+     /// ([`Self::editbox_action`], [`Self::paste`]); `Frame`, a frame that took it, and the host
+     /// runs neither the action nor the key's binding (`0x76b7d0`).
+     pub fn key_down(&mut self, key: &str) -> KeyWalk {
+-        keyboard::key_down(&self.lua, key)
++        let walk = keyboard::key_down(&self.lua, key);
++        if let Some(hook) = OCTO_KEY_HOOK.read().ok().and_then(|h| *h) {
++            hook(&self.lua, true, key);
++        }
++        walk
+     }
+ 
+     /// A key held down and repeating, by name: the auto-repeat dispatcher (`0x766070`) hands it to
+@@ -1566,7 +1570,11 @@ impl UiScript {
+     /// A key released, by the name its press went by: the key-up dispatcher (`0x765fd0`) runs
+     /// `OnKeyUp` on the frame that consumed that key's last down.
+     pub fn key_up(&mut self, key: &str) -> KeyUp {
+-        keyboard::key_up(&self.lua, key)
++        let up = keyboard::key_up(&self.lua, key);
++        if let Some(hook) = OCTO_KEY_HOOK.read().ok().and_then(|h| *h) {
++            hook(&self.lua, false, key);
++        }
++        up
+     }
+ 
+     /// A binding took this key's press: the world frame is its consumer (`0x483b70`).
+@@ -1766,3 +1774,7 @@ impl UiScript {
+ 
+ #[cfg(test)]
+ mod tests;
++
++/// A mod's hook on each key press and release the UI handles, after its walk (octo: nampower's
++/// CSimpleTop::OnKeyDown/OnKeyUp hooks): down or up, and the key's name.
++pub static OCTO_KEY_HOOK: std::sync::RwLock<Option<fn(&mlua::Lua, bool, &str)>> = std::sync::RwLock::new(None);
+-- 
+2.56.1
+
