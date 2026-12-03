@@ -11,7 +11,7 @@ use benilla_ui::script::octo_mods::classicapi::links::{QuestRec, QUEST_CACHE, QU
 use benilla_ui::script::ScriptValue as V;
 
 pub(crate) fn build(app: &mut App) {
-    app.add_systems(Update, sync);
+    app.add_systems(Update, (sync, fire).chain());
 }
 
 const GO_BIT: u32 = 0x8000_0000;
@@ -61,7 +61,6 @@ fn sync(
     tags: Option<Res<crate::ui_quest_log::QuestTagNamesRes>>,
     commands: Option<Res<crate::net::NetCommands>>,
     mut seen: Local<Option<u64>>,
-    mut vm: crate::script_calls::VmWith<()>,
 ) {
     let Some(quests) = quests else { return };
     let store = quests.template_store();
@@ -96,9 +95,23 @@ fn sync(
     if let Ok(mut w) = QUEST_WANT.lock() {
         w.retain(|(id, _)| !landed.iter().any(|l| l.0 == *id));
     }
+    if let Ok(mut l) = LANDED.lock() {
+        l.extend(landed.iter().filter(|l| l.1).map(|l| l.0));
+    }
+}
+
+/// Ids whose `QUEST_DATA_LOAD_RESULT` is owed: fired by [`fire`], which holds the VM alone (the
+/// call host's access conflicts with the quest log's).
+static LANDED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+fn fire(mut vm: crate::script_calls::VmWith<()>) {
+    let ids: Vec<u32> = match LANDED.lock() {
+        Ok(mut l) if !l.is_empty() => std::mem::take(&mut *l),
+        _ => return,
+    };
     vm.run(|script| {
         let Some(script) = script else { return };
-        for (id, _) in landed.iter().filter(|l| l.1) {
+        for id in &ids {
             script.fire_event("QUEST_DATA_LOAD_RESULT", vec![V::Int(i64::from(*id)), V::Bool(true)]);
         }
     });
