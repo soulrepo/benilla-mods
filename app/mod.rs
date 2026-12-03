@@ -17,6 +17,7 @@ mod totems;
 mod factions;
 mod cursor_cast;
 mod quests;
+mod questlinks;
 mod lockout;
 
 pub(crate) fn build(app: &mut App) {
@@ -43,6 +44,7 @@ pub(crate) fn build(app: &mut App) {
     factions::build(app);
     cursor_cast::build(app);
     quests::build(app);
+    questlinks::build(app);
     lockout::build(app);
 }
 

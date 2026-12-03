@@ -6,6 +6,7 @@ pub mod auras;
 pub mod combatfile;
 pub mod creature;
 pub mod encoding;
+pub mod links;
 pub mod loot;
 pub mod message_frame;
 pub mod player;
@@ -121,6 +122,7 @@ pub fn set_spell_bonus(bonus: [i32; 7]) {
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     crate::script::glue::octo_add_events(&[
+        "QUEST_DATA_LOAD_RESULT",
         "CLASSICAPI_COMBAT_LOG_RAW", "COMBAT_LOG_EVENT_UNFILTERED", "COMBAT_LOG_EVENT",
         "ACTION_RANGE_CHECK_UPDATE", "PLAYER_SWING", "PLAYER_SWING_RANGE_UPDATE", "LOOT_SCAN_COMPLETED", "SETTINGS_LOADED", "SETTINGS_PANEL_OPEN",
         "CLASSICAPI_CAST_RAW", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP",
@@ -164,6 +166,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     combatfile::install(lua)?;
     player::install(lua)?;
     units2::install(lua)?;
+    links::install(lua)?;
     // __classicapi_item_class(itemID) -> classID, subClassID, inventoryType, itemLevel, maxCount,
     // quality, off the item template cache; asks
     // for an uncached one, as GetItemInfo does.

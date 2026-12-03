@@ -342,6 +342,50 @@ do
     local ok, tt = pcall(CreateFrame, "GameTooltip")
     local methods = ok and tt and getmetatable(tt) and getmetatable(tt).__index
     if type(methods) == "table" and not methods.GetItem then
+        -- SetSpellByID(spellID [, isPet [, showSubtext]]): any spell's tooltip (docs/API.md).
+        methods.SetSpellByID = methods.SetSpellByID or function(self, id, isPet, showSubtext)
+            if type(id) ~= "number" or id < 0 then
+                error("Usage: " .. (self:GetName() or "GameTooltip") .. ":SetSpellByID(spellID [, isPet, showSubtext])", 2)
+            end
+            __classicapi_spell_tooltip(self, math.floor(id), isPet and true or false, showSubtext and true or false)
+        end
+        -- SetHyperlink(link): a full chat link or its payload; besides 1.12's item: and enchant:
+        -- it shows spell: (SetSpellByID, with the rank) and quest: (title, then objectives, off
+        -- the quest cache, which a miss asks for). Any other type raises "Unknown link type".
+        local stock_link = methods.SetHyperlink
+        if type(stock_link) == "function" then
+            methods.SetHyperlink = function(self, link)
+                if type(link) == "string" then
+                    local _, _, payload = string.find(link, "|H(.-)|h")
+                    link = payload or link
+                    local _, _, spell = string.find(link, "^spell:(%-?%d+)")
+                    if spell then
+                        spell = tonumber(spell)
+                        if spell < 0 then spell = 0 end
+                        return __classicapi_spell_tooltip(self, spell, false, true)
+                    end
+                    local _, _, quest = string.find(link, "^quest:(%-?%d+)")
+                    if quest then
+                        self:ClearLines()
+                        quest = math.max(tonumber(quest), 0)
+                        local title, objectives = __classicapi_quest_text(quest)
+                        if not title then __classicapi_quest_request(quest, false) end
+                        if title then
+                            self:AddLine(title, 1, 1, 1)
+                            if objectives and objectives ~= "" then
+                                self:AddLine(" ")
+                                self:AddLine(objectives, 1, 0.82, 0, 1)
+                            end
+                            self:Show()
+                        else
+                            self:Hide()
+                        end
+                        return
+                    end
+                end
+                return stock_link(self, link)
+            end
+        end
         local LINKS = {
             SetBagItem = function(b, s) return GetContainerItemLink(b, s) end,
             SetInventoryItem = function(u, s) return GetInventoryItemLink(u, s) end,

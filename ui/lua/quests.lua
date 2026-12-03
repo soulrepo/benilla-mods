@@ -77,3 +77,30 @@ do
     end
     GetSchoolLockout = GetSchoolLockout or C_LossOfControl.GetSchoolLockout
 end
+
+-- The quest cache (ui/links.rs): RequestLoadQuestByID asks for a quest as the quest log does,
+-- and QUEST_DATA_LOAD_RESULT(questID, true) fires when it lands (at once when it is cached);
+-- the rest are pure probes of the cache.
+function C_QuestLog.RequestLoadQuestByID(id)
+    if __classicapi_quest_request(id, true) then
+        __classicapi_fire("QUEST_DATA_LOAD_RESULT", id, true)
+    end
+end
+function C_QuestLog.IsQuestDataCachedByID(id)
+    return (__classicapi_quest_cached(id))
+end
+function C_QuestLog.GetNumQuestObjectives(id)
+    local _, n = __classicapi_quest_cached(id)
+    return n
+end
+function C_QuestLog.GetQuestDetails(id)
+    return __classicapi_quest_details(id)
+end
+do
+    local inLog = C_QuestLog.GetTitleForQuestID
+    function C_QuestLog.GetTitleForQuestID(id)
+        local _, _, title = __classicapi_quest_cached(id)
+        if title then return title end
+        if inLog then return inLog(id) end
+    end
+end
