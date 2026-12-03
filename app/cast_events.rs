@@ -16,7 +16,10 @@ pub(crate) fn build(app: &mut App) {
         .net_handler(K::ChannelUpdate, channel_events)
         .add_systems(Update, fire_queued);
     if let Ok(mut h) = crate::spell::OCTO_CAST_ATTEMPT.write() {
-        *h = Some(|spell, ok, guid, item| push(Queued::Cast { spell, ok, guid, item }));
+        *h = Some(|spell, ok, guid, item| {
+            super::queue::note_attempt(guid);
+            push(Queued::Cast { spell, ok, guid, item })
+        });
     }
     if let Ok(mut h) = crate::spell::report::OCTO_CAST_FAILED.write() {
         *h = Some(|spell, reason, server| push(Queued::Failed { spell, reason, server }));
@@ -75,7 +78,14 @@ fn player_guid_field(me: u64, at: usize) -> u64 {
         .unwrap_or(0)
 }
 
-fn fire_queued(mut vm: crate::script_calls::VmWith<()>) {
+fn fire_queued(mut vm: crate::script_calls::VmWith<()>, clock: Option<Res<crate::ui_script::UiClock>>) {
+    use benilla_ui::script::octo_mods::nampower::scripts::CLEAR_QUEUED;
+    if CLEAR_QUEUED.swap(false, Relaxed) {
+        // SpellStopCasting: ClearQueuedSpells, ResetCastFlags.
+        super::queue::clear_queued();
+        super::queue::reset_cast();
+    }
+    let now_ms = clock.map_or(0, |c| (c.ui_now * 1000.0).max(0.0) as u64);
     let queued: Vec<Queued> = match QUEUE.lock() {
         Ok(mut q) if !q.is_empty() => std::mem::take(&mut *q),
         _ => return,
@@ -94,6 +104,8 @@ fn fire_queued(mut vm: crate::script_calls::VmWith<()>) {
                         continue;
                     }
                     super::queue::reset_cast();
+                    let cd = benilla_ui::script::octo_mods::nampower::cooldown::remaining_ms(spell, now_ms);
+                    super::queue::on_failure(spell, reason, cd);
                     script.fire_event(
                         "SPELL_FAILED_SELF",
                         vec![V::Int(i64::from(spell)), V::Int(i64::from(reason)), V::Int(i64::from(server))],
@@ -115,7 +127,7 @@ fn channel_events(
             let farsight = col(spell_id, 7) & 0x2000 != 0 || matches!(spell_id, 19832 | 23014 | 13180);
             let channeling = duration_ms > 0 && col(spell_id, 0) != 0 && !farsight;
             CHANNEL_SPELL.store(if channeling { spell_id } else { 0 }, Relaxed);
-            super::queue::channel_start(if channeling { duration_ms } else { 0 });
+            super::queue::channel_start(spell_id, if channeling { duration_ms } else { 0 });
             (
                 "SPELL_CHANNEL_START",
                 vec![V::Int(i64::from(spell_id)), g(player_guid_field(me, 0x10)), V::Int(i64::from(duration_ms))],

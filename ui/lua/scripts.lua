@@ -134,6 +134,15 @@ end
 -- window is held and cast when the cast or the GCD ends. QueueSpellByName forces the window, the
 -- *NoQueue casts skip the queue.
 
+-- SpellStopCasting also clears the queues and the cast state (Script_SpellStopCastingHook).
+do
+    local stop = SpellStopCasting
+    function SpellStopCasting()
+        __nampower_clear_queued()
+        return stop()
+    end
+end
+
 function QueueSpellByName(name)
     __nampower_queue_flags(true, false)
     local ok, err = pcall(CastSpellByName, name)
@@ -278,33 +287,20 @@ local function cast_now()
     return nil
 end
 
+-- GetCurrentCastingInfo() -> castingSpellId, visualSpellId, autoRepeatingSpellId, isCasting,
+-- isChanneling, onSwingPending, isAutoAttacking: the casting flags off nampower's cast state.
 function GetCurrentCastingInfo()
     local id, _, _, kind = cast_now()
     id = id or 0
+    local casting, channeling = __nampower_cast_now()
     -- benilla does not expose the auto-repeat spell, a pending on-swing spell or the swing state.
-    return kind == 0 and id or 0, id, 0, (kind == 0 and id > 0) and 1 or 0,
-        kind == 3 and 1 or 0, 0, 0
+    return kind == 0 and id or 0, id, 0, casting and 1 or 0, channeling and 1 or 0, 0, 0
 end
 
-local castInfo, castSerial, lastCast = {}, 0, nil
+-- GetCastInfo() -> the active cast's history entry (spell_scripts.cpp), nil with none.
 function GetCastInfo()
-    local id, startMs, endMs, kind = cast_now()
-    if not id then return nil end
-    if lastCast ~= startMs then castSerial = castSerial + 1; lastCast = startMs end
-    local now = GetTime() * 1000
-    local gs, gd = GetSpellCooldown(1, "spell")
-    local gcdEnd = (gs and gs > 0 and gd <= 1.5) and (gs + gd) or 0
-    castInfo.castId = castSerial
-    castInfo.spellId = id
-    castInfo.guid = UnitGUID("target") or "0x0000000000000000"
-    castInfo.castType = kind
-    castInfo.castStartS = startMs / 1000
-    castInfo.castEndS = endMs / 1000
-    castInfo.castRemainingMs = math.max(0, math.floor(endMs - now))
-    castInfo.castDurationMs = math.floor(endMs - startMs)
-    castInfo.gcdEndS = gcdEnd
-    castInfo.gcdRemainingMs = math.max(0, math.floor((gcdEnd - GetTime()) * 1000))
-    return castInfo
+    local _, _, info = __nampower_cast_now()
+    return info
 end
 
 -- ── Cooldowns ────────────────────────────────────────────────────────────────────────────

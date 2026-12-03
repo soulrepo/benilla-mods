@@ -178,6 +178,12 @@ fn item_detail(now_ms: u64, item_id: u32) -> Detail {
     best
 }
 
+/// A spell's own cooldown still to run (ms) at `now_ms` on the GetTime clock, for the app half's
+/// cooldown queue (GetRemainingCooldownForSpell).
+pub fn remaining_ms(spell: u32, now_ms: u64) -> u32 {
+    from_history(now_ms, spell, 0, 0).cooldown_remaining_ms
+}
+
 fn push(lua: &Lua, d: &Detail) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     let b = |v: bool| i64::from(v);

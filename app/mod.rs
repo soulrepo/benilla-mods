@@ -696,7 +696,8 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
     {
         let mut any = false;
         for name in ["NP_QueueCastTimeSpells", "NP_QueueInstantSpells", "NP_QueueChannelingSpells",
-            "NP_SpellQueueWindowMs", "NP_ChannelQueueWindowMs", "NP_NonGcdBufferTimeMs", "NP_MinBufferTimeMs"] {
+            "NP_SpellQueueWindowMs", "NP_ChannelQueueWindowMs", "NP_NonGcdBufferTimeMs", "NP_MinBufferTimeMs",
+            "NP_MaxBufferIncreaseMs", "NP_QueueSpellsOnCooldown", "NP_CooldownQueueWindowMs", "NP_RetryServerRejectedSpells"] {
             any |= changed(name).is_some();
         }
         if any {
@@ -711,6 +712,10 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
                     channel_window_ms: ms("NP_ChannelQueueWindowMs", 1500),
                     non_gcd_buffer_ms: ms("NP_NonGcdBufferTimeMs", 100),
                     buffer_ms: ms("NP_MinBufferTimeMs", 55),
+                    max_buffer_increase_ms: ms("NP_MaxBufferIncreaseMs", 30),
+                    queue_on_cooldown: on("NP_QueueSpellsOnCooldown"),
+                    cooldown_window_ms: ms("NP_CooldownQueueWindowMs", 250),
+                    retry_rejected: on("NP_RetryServerRejectedSpells"),
                 };
             }
         }

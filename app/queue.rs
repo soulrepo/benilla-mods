@@ -4,9 +4,12 @@
 //! cast or the GCD is dropped silently instead of failing on the server. The core's cast gate
 //! asks [`gate`] ahead of each attempt and tells [`sent`] each send.
 //!
+//! A server-rejected cast is retried (3 times within 500 ms), one refused for a cooldown that ends
+//! inside NP_CooldownQueueWindowMs is queued for its end, and the latency buffer rises 5 ms on a
+//! rejection (at most every 5 s, by NP_MaxBufferIncreaseMs at most) and falls 5 ms every 10 s.
+//!
 //! Not ported: the targeting-spell queue (a ground spell is cast as the client casts it), the
-//! on-swing queue (NP_QueueOnSwingSpells, off by default), the cooldown queue, the spam
-//! protection and the dynamic buffer tuning (the buffer stays NP_MinBufferTimeMs).
+//! on-swing queue (NP_QueueOnSwingSpells, off by default) and the spam protection.
 
 use std::sync::Mutex;
 use std::time::Instant;
@@ -34,6 +37,10 @@ pub(crate) struct Settings {
     pub channel_window_ms: u64,
     pub non_gcd_buffer_ms: u64,
     pub buffer_ms: u64,
+    pub max_buffer_increase_ms: u64,
+    pub queue_on_cooldown: bool,
+    pub cooldown_window_ms: u64,
+    pub retry_rejected: bool,
 }
 
 pub(crate) static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
@@ -44,6 +51,10 @@ pub(crate) static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     channel_window_ms: 1500,
     non_gcd_buffer_ms: 100,
     buffer_ms: 55,
+    max_buffer_increase_ms: 30,
+    queue_on_cooldown: true,
+    cooldown_window_ms: 250,
+    retry_rejected: true,
 });
 
 #[derive(Default)]
@@ -59,6 +70,21 @@ struct CastData {
     non_gcd: Vec<u32>,
     casting_queued: bool,
     events: Vec<(i64, u32)>,
+    cast_spell: u32,
+    channel_spell: u32,
+    next_cast_id: u64,
+    /// gCastHistory: castId, spell, target guid, cast type, start (ms).
+    history: Vec<(u64, u32, u64, i64, u64)>,
+    last_guid: u64,
+    /// gBufferTimeMs, raised on rejected casts and lowered every 10 s; 0 = unset (the setting).
+    buffer: u64,
+    last_buffer_increase: u64,
+    last_buffer_decrease: u64,
+    /// The cooldown queues' ends (ms), with their spell.
+    cooldown_normal: Option<(u32, u64)>,
+    cooldown_non_gcd: Option<(u32, u64)>,
+    /// Retries per cast id.
+    retries: Vec<(u64, u32)>,
 }
 
 static DATA: Mutex<Option<CastData>> = Mutex::new(None);
@@ -88,6 +114,23 @@ fn channeling(spell: u32) -> bool {
 fn special(spell: u32) -> bool {
     let effect = col(spell, 61);
     spell == 75 || col(spell, 6) & 0x20 != 0 || matches!(effect, 78 | 47 | 50 | 53 | 54 | 24 | 33 | 59)
+}
+
+/// The attempt's CastType (as SPELL_CAST_EVENT's).
+fn cast_type(spell: u32) -> i64 {
+    let (attr, attr_ex, targets) = (col(spell, 6), col(spell, 7), col(spell, 13));
+    let gcd = on_gcd(spell);
+    if attr & 0x4 != 0 {
+        2
+    } else if attr_ex & (0x4 | 0x40) != 0 {
+        3
+    } else if targets & (0x20 | 0x40) != 0 {
+        if gcd { 4 } else { 5 }
+    } else if !gcd {
+        1
+    } else {
+        0
+    }
 }
 
 const NORMAL_QUEUED: i64 = 2;
@@ -137,6 +180,12 @@ fn gate(spell: u32, item: u32, cast_ms: u32) -> bool {
         }
         let t = now();
         let gcd = on_gcd(spell);
+        if gcd && d.cooldown_normal.is_some() {
+            d.cooldown_normal = None;
+            d.events.push((NORMAL_QUEUE_POPPED, spell));
+        } else if let Some((queued, _)) = d.cooldown_non_gcd.take() {
+            d.events.push((NON_GCD_QUEUE_POPPED, queued));
+        }
         let chan = channeling(spell);
         let targeting = col(spell, 13) & (0x20 | 0x40) != 0;
         let special = special(spell);
@@ -182,7 +231,17 @@ fn sent(spell: u32) {
     with(|d| {
         let t = now();
         let cast = u64::from(d.last_cast_time);
-        let mut buffer = s.buffer_ms;
+        if d.buffer == 0 {
+            d.buffer = s.buffer_ms;
+        }
+        // Lower the buffer back towards the minimum, every 10 s.
+        if t.saturating_sub(d.last_buffer_decrease) > 10_000 {
+            if d.buffer > s.buffer_ms {
+                d.buffer -= 5;
+            }
+            d.last_buffer_decrease = t;
+        }
+        let mut buffer = d.buffer;
         if channeling(spell) {
             d.channeling = true;
             let dur = benilla_ui::script::octo_mods::nampower::spell::duration_ms(spell).max(0) as u64;
@@ -199,8 +258,14 @@ fn sent(spell: u32) {
         } else {
             d.delay_end = t + s.non_gcd_buffer_ms;
         }
+        // A new cast drops a cooldown queue for its own kind (Spell_C_CastSpellHook's head).
         d.cast_end = if cast > 0 { t + cast + buffer } else { 0 };
+        d.cast_spell = if cast > 0 { spell } else { 0 };
         d.last_cast_start = t;
+        d.next_cast_id += 1;
+        let entry = (d.next_cast_id, spell, d.last_guid, cast_type(spell), t);
+        d.history.insert(0, entry);
+        d.history.truncate(20);
     });
 }
 
@@ -208,17 +273,102 @@ fn sent(spell: u32) {
 pub(crate) fn reset_cast() {
     with(|d| {
         d.cast_end = 0;
+        d.cast_spell = 0;
         d.gcd_end = 0;
         d.channeling = false;
+        d.channel_spell = 0;
     });
 }
-pub(crate) fn channel_start(duration_ms: u32) {
+/// Spell_C_SpellFailedHook's tail: the cooldown queue on NOT_READY, the retries and the buffer
+/// on NOT_READY / ITEM_NOT_READY / SPELL_IN_PROGRESS. `cooldown_ms` is the spell's own cooldown
+/// still to run.
+pub(crate) fn on_failure(spell: u32, reason: u8, cooldown_ms: u32) {
+    const NOT_READY: u8 = 60;
+    const ITEM_NOT_READY: u8 = 40;
+    const IN_PROGRESS: u8 = 97;
+    if !matches!(reason, NOT_READY | ITEM_NOT_READY | IN_PROGRESS) {
+        return;
+    }
+    let s = *SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
+    with(|d| {
+        let t = now();
+        let hist = d.history.iter().find(|h| h.1 == spell).copied();
+        if reason == NOT_READY && cooldown_ms > 0 {
+            if s.queue_on_cooldown && u64::from(cooldown_ms) < s.cooldown_window_ms {
+                if let Some((_, _, _, kind, _)) = hist {
+                    let end = t + u64::from(cooldown_ms);
+                    if kind == 1 || kind == 5 {
+                        d.cooldown_non_gcd = Some((spell, end));
+                        d.events.push((NON_GCD_QUEUED, spell));
+                    } else {
+                        d.cooldown_normal = Some((spell, end));
+                        d.events.push((NORMAL_QUEUED, spell));
+                    }
+                }
+            }
+            return;
+        }
+        if reason == ITEM_NOT_READY || !s.retry_rejected {
+            return;
+        }
+        let Some((id, _, _, kind, start)) = hist else { return };
+        if start + 500 > t {
+            let tries = d.retries.iter().find(|r| r.0 == id).map_or(0, |r| r.1);
+            if tries < 3 {
+                d.retries.retain(|r| r.0 != id);
+                d.retries.push((id, tries + 1));
+                d.retries.truncate(20);
+                if kind == 1 || kind == 5 {
+                    d.delay_end = t + d.buffer.max(s.buffer_ms);
+                    if !d.non_gcd.contains(&spell) {
+                        d.non_gcd.push(spell);
+                    }
+                    d.events.push((NON_GCD_QUEUED, spell));
+                } else if d.gcd_end <= t {
+                    d.normal = Some(spell);
+                    d.events.push((NORMAL_QUEUED, spell));
+                }
+            }
+        }
+        if t.saturating_sub(d.last_buffer_increase) > 5_000 {
+            let cur = d.buffer.max(s.buffer_ms);
+            if cur - s.buffer_ms < s.max_buffer_increase_ms {
+                d.buffer = cur + 5;
+                d.last_buffer_increase = t;
+            }
+        }
+    });
+}
+
+/// ClearQueuedSpells (SpellStopCasting): every queue popped.
+pub(crate) fn clear_queued() {
+    with(|d| {
+        if let Some(spell) = d.normal.take().or(d.cooldown_normal.take().map(|c| c.0)) {
+            d.events.push((NORMAL_QUEUE_POPPED, spell));
+        }
+        d.cooldown_normal = None;
+        for spell in std::mem::take(&mut d.non_gcd) {
+            d.events.push((NON_GCD_QUEUE_POPPED, spell));
+        }
+        if let Some((spell, _)) = d.cooldown_non_gcd.take() {
+            d.events.push((NON_GCD_QUEUE_POPPED, spell));
+        }
+    });
+}
+
+/// The attempt's target guid (TryCast's, else the selection), for the cast history.
+pub(crate) fn note_attempt(guid: u64) {
+    with(|d| d.last_guid = guid);
+}
+pub(crate) fn channel_start(spell: u32, duration_ms: u32) {
     with(|d| {
         if duration_ms > 0 {
             d.channeling = true;
+            d.channel_spell = spell;
             d.channel_end = now() + u64::from(duration_ms);
         } else {
             d.channeling = false;
+            d.channel_spell = 0;
         }
     });
 }
@@ -226,6 +376,7 @@ pub(crate) fn channel_update(remaining_ms: u32) {
     with(|d| {
         if remaining_ms == 0 {
             d.channeling = false;
+            d.channel_spell = 0;
         } else {
             d.channel_end = now() + u64::from(remaining_ms);
         }
@@ -240,10 +391,37 @@ pub(crate) fn delayed(delay_ms: u32) {
 }
 /// processQueues: a non-GCD spell once the cast ends, the normal one once the cast and the GCD
 /// end (dropped if the last cast is more than 10 s old).
-fn process_queues(mut cast: crate::spell::ScriptCast) {
-    use benilla_ui::script::octo_mods::nampower::scripts::{QUEUE_IN_WINDOW, QUEUE_READY};
+fn process_queues(mut cast: crate::spell::ScriptCast, clock: Option<Res<crate::ui_script::UiClock>>) {
+    use benilla_ui::script::octo_mods::nampower::scripts::{CastNow, CAST_NOW, QUEUE_IN_WINDOW, QUEUE_READY};
     use std::sync::atomic::Ordering::Relaxed;
     let s = *SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
+    // GetCastInfo / GetCurrentCastingInfo's state, every time on the GetTime clock (seconds).
+    if let Some(clock) = clock {
+        with(|d| {
+            let t = now();
+            let to_s = |ms: u64| clock.ui_now + (ms as f64 - t as f64) / 1000.0;
+            let (active, end) = if d.channeling && d.channel_spell != 0 {
+                (d.channel_spell, d.channel_end)
+            } else if d.cast_spell != 0 {
+                (d.cast_spell, d.cast_end.max(d.gcd_end))
+            } else {
+                (0, 0)
+            };
+            let entry = d.history.iter().find(|h| h.1 == active).copied();
+            let snapshot = CastNow {
+                casting: d.cast_end > t,
+                channeling: d.channeling,
+                active: entry.filter(|_| active != 0).map(|(id, spell, guid, kind, start)| {
+                    (id, spell, guid, kind, to_s(start), to_s(end), end.saturating_sub(t), end.saturating_sub(start))
+                }),
+                gcd_end_s: if d.gcd_end > 0 { to_s(d.gcd_end) } else { 0.0 },
+                gcd_remaining_ms: d.gcd_end.saturating_sub(t),
+            };
+            if let Ok(mut c) = CAST_NOW.lock() {
+                *c = snapshot;
+            }
+        });
+    }
     // QueueScript's two tests, for the Lua half: in the window now, nothing in the way.
     with(|d| {
         let t = now();
@@ -257,6 +435,13 @@ fn process_queues(mut cast: crate::spell::ScriptCast) {
             return None;
         }
         let t = now();
+        if let Some((spell, end)) = d.cooldown_non_gcd {
+            if end <= t {
+                d.cooldown_non_gcd = None;
+                d.events.push((NON_GCD_QUEUE_POPPED, spell));
+                return Some(spell);
+            }
+        }
         if !d.non_gcd.is_empty() && effective_cast_end(d, &s) <= t {
             let spell = d.non_gcd.remove(0);
             d.events.push((NON_GCD_QUEUE_POPPED, spell));
@@ -269,6 +454,13 @@ fn process_queues(mut cast: crate::spell::ScriptCast) {
                 if t.saturating_sub(d.last_cast_start) < 10_000 {
                     return Some(spell);
                 }
+            }
+        }
+        if let Some((spell, end)) = d.cooldown_normal {
+            if end <= t {
+                d.cooldown_normal = None;
+                d.events.push((NORMAL_QUEUE_POPPED, spell));
+                return Some(spell);
             }
         }
         None

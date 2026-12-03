@@ -18,6 +18,27 @@ pub static FORCE_QUEUE: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 pub static NO_QUEUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static QUEUE_IN_WINDOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static QUEUE_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// SpellStopCasting ran: the app clears the queues and the cast state.
+pub static CLEAR_QUEUED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The cast state GetCastInfo and GetCurrentCastingInfo read (`app/queue.rs`): whether a cast and
+/// a channel run, the active cast's history entry (castId, spell, guid, castType, start s, end s,
+/// remaining ms, duration ms), the GCD's end (s) and its remaining ms.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CastNow {
+    pub casting: bool,
+    pub channeling: bool,
+    pub active: Option<(u64, u32, u64, i64, f64, f64, u64, u64)>,
+    pub gcd_end_s: f64,
+    pub gcd_remaining_ms: u64,
+}
+pub static CAST_NOW: std::sync::Mutex<CastNow> = std::sync::Mutex::new(CastNow {
+    casting: false,
+    channeling: false,
+    active: None,
+    gcd_end_s: 0.0,
+    gcd_remaining_ms: 0,
+});
 
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();
@@ -26,6 +47,38 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|_, (force, no_queue): (bool, bool)| {
             FORCE_QUEUE.store(force, std::sync::atomic::Ordering::Relaxed);
             NO_QUEUE.store(no_queue, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        })?,
+    )?;
+    // __nampower_cast_now() -> casting, channeling, castInfo table | nil
+    g.set(
+        "__nampower_cast_now",
+        lua.create_function(|lua, ()| {
+            let c = CAST_NOW.lock().map(|c| *c).unwrap_or_default();
+            let info = match c.active {
+                Some((id, spell, guid, kind, start, end, remaining, duration)) => {
+                    let t = lua.create_table()?;
+                    t.set("castId", id)?;
+                    t.set("spellId", spell)?;
+                    t.set("guid", format!("0x{guid:016X}"))?;
+                    t.set("castType", kind)?;
+                    t.set("castStartS", start)?;
+                    t.set("castEndS", end)?;
+                    t.set("castRemainingMs", remaining)?;
+                    t.set("castDurationMs", duration)?;
+                    t.set("gcdEndS", c.gcd_end_s)?;
+                    t.set("gcdRemainingMs", c.gcd_remaining_ms)?;
+                    mlua::Value::Table(t)
+                }
+                None => mlua::Value::Nil,
+            };
+            Ok((c.casting, c.channeling, info))
+        })?,
+    )?;
+    g.set(
+        "__nampower_clear_queued",
+        lua.create_function(|_, ()| {
+            CLEAR_QUEUED.store(true, std::sync::atomic::Ordering::Relaxed);
             Ok(())
         })?,
     )?;
