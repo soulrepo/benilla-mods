@@ -23,6 +23,7 @@ pub(crate) fn build(app: &mut App) {
         .net_handler(K::DamageShield, log_events)
         .net_handler(K::AttackerState, log_events)
         .net_handler(K::SpellGo, log_events)
+        .net_handler(K::AuraDuration, aura_duration)
         .add_systems(Update, fire_deaths);
     if let Ok(mut h) = crate::target::died::OCTO_UNIT_DIED.write() {
         *h = Some(|guid| {
@@ -197,6 +198,36 @@ fn fire_deaths(mut vm: crate::script_calls::VmWith<()>) {
         let Some(script) = script else { return };
         for guid in dead {
             script.fire_event("UNIT_DIED", vec![g(guid)]);
+        }
+    });
+}
+
+/// BUFF/DEBUFF_UPDATE_DURATION_SELF (`CGBuffBar_UpdateDurationHook`, SMSG_UPDATE_AURA_DURATION):
+/// slot, duration, the expiry on the `GetTime` clock in ms (0 with no duration), and the spell the
+/// player's descriptor holds in the slot (0 for an aura not seated yet).
+fn aura_duration(
+    In(ev): In<benilla_protocol::SessionEvent>,
+    me: Res<crate::net::SelfGuid>,
+    clock: Option<Res<crate::ui_script::UiClock>>,
+    mut vm: crate::script_calls::VmWith<()>,
+) {
+    let E::AuraDuration { slot, remaining_ms } = ev else { return };
+    if slot >= 48 {
+        return;
+    }
+    let now = clock.map_or(0, |c| (c.ui_now * 1000.0) as i64 & 0xFFFF_FFFF);
+    let expiry = if remaining_ms > 0 { (now + i64::from(remaining_ms)) & 0xFFFF_FFFF } else { 0 };
+    let spell = me
+        .0
+        .and_then(|g| {
+            let units = benilla_ui::script::octo_mods::nampower::unitdata::UNITS.read().ok()?;
+            units.as_ref()?.get(&g)?.get(0x2F + usize::from(slot)).copied()
+        })
+        .unwrap_or(0);
+    let name = if slot < 32 { "BUFF_UPDATE_DURATION_SELF" } else { "DEBUFF_UPDATE_DURATION_SELF" };
+    vm.run(|script| {
+        if let Some(script) = script {
+            script.fire_event(name, vec![n(slot), n(remaining_ms), n(expiry), n(spell)]);
         }
     });
 }
