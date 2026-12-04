@@ -1,0 +1,120 @@
+From dae645362d76a7e3d3dfd6e3f5f8f17095e801d4 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 18:29:31 +0100
+Subject: [PATCH] octo/superwow: owner and pet token suffixes, a guid token's
+ other suffixes name the guid
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/unit/mod.rs     |  5 ++
+ crates/benilla-ui/src/script/unit/resolve.rs | 68 +++++++++++++++++++-
+ 2 files changed, 72 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-ui/src/script/unit/mod.rs b/crates/benilla-ui/src/script/unit/mod.rs
+index 769c60fbb..a80f93f81 100644
+--- a/crates/benilla-ui/src/script/unit/mod.rs
++++ b/crates/benilla-ui/src/script/unit/mod.rs
+@@ -627,6 +627,11 @@ pub(crate) fn view_of_guid<'m>(lua: &Lua, model: &'m Model, guid: u64) -> Cow<'m
+ }
+ 
+ fn view_as<'m>(lua: &Lua, model: &'m Model, token: &str, thin: bool) -> Option<Cow<'m, UnitState>> {
++    // benilla-octo (SuperWoW): an `owner` or `pet` suffix names a guid, read as that guid's token.
++    if let Some(guid) = resolve::octo_suffix_guid(lua, &model.unit_guids, token) {
++        let token = format!("0x{:016X}", guid?);
++        return view_as(lua, model, &token, thin);
++    }
+     let snapshot = model.snapshot_unit(token);
+     let UnitTokenParse::Unit { base, hops } = parse_unit_token(token) else {
+         return snapshot.map(Cow::Borrowed);
+diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
+index 4028e91a9..a499d7495 100644
+--- a/crates/benilla-ui/src/script/unit/resolve.rs
++++ b/crates/benilla-ui/src/script/unit/resolve.rs
+@@ -510,9 +510,74 @@ impl UnitTokenObjects for NoObjects {
+     }
+ }
+ 
++/// benilla-octo (SuperWoW): what its hook on the resolver (`0x100032d0`) makes of a token beyond
++/// the bases: a guid token with a suffix other than one `target`, and any token ending in `owner`
++/// (19 characters at most), as the guid it names, `None` for a token it leaves to the resolver.
++///
++/// - `0x<guid>owner`, `<token>owner`: the unit's `UNIT_FIELD_CHARMEDBY`, else its
++///   `UNIT_FIELD_CREATEDBY`; the base `<token>` through the stock resolver.
++/// - `0x<guid>pet`: the unit's `UNIT_FIELD_SUMMON`.
++/// - Each reads the unit while it is held, and names the unit itself while it is not.
++/// - `0x<guid>` with any other suffix names the guid itself.
++pub(crate) fn octo_suffix_guid(lua: &Lua, guids: &UnitGuids, token: &str) -> Option<Option<u64>> {
++    use crate::script::octo_mods::superwow::{OwnerFields, OWNER_FIELDS_CHARMED_BY, OWNER_FIELDS_CREATED_BY, OWNER_FIELDS_SUMMON};
++    let owner = |guid: u64| -> u64 {
++        match crate::script::live::ask(lua, &OwnerFields(guid)) {
++            Some(f) if f[OWNER_FIELDS_CHARMED_BY] != 0 => f[OWNER_FIELDS_CHARMED_BY],
++            Some(f) => f[OWNER_FIELDS_CREATED_BY],
++            None => guid,
++        }
++    };
++    let ends_owner = |b: &[u8]| b.len() >= 5 && matches!(b[b.len() - 5], b'o' | b'O') && &b[b.len() - 4..] == b"wner";
++    if let Some((guid, rest)) = guid_prefix(token) {
++        if rest.is_empty() || rest.eq_ignore_ascii_case(b"target") {
++            return None;
++        }
++        if rest.len() == 5 && ends_owner(rest) {
++            return Some(Some(owner(guid)).filter(|g| *g != 0));
++        }
++        if rest.len() == 3 && matches!(rest[0], b'p' | b'P') && &rest[1..] == b"et" {
++            let pet = match crate::script::live::ask(lua, &OwnerFields(guid)) {
++                Some(f) => f[OWNER_FIELDS_SUMMON],
++                None => guid,
++            };
++            return Some(Some(pet).filter(|g| *g != 0));
++        }
++        return Some(Some(guid).filter(|g| *g != 0));
++    }
++    let b = token.as_bytes();
++    if (5..=19).contains(&b.len()) && ends_owner(b) {
++        let base = &token[..token.len() - 5];
++        let guid = match parse_unit_token(base) {
++            UnitTokenParse::Unit { base, hops } => resolve_parsed(lua, guids, base, hops),
++            _ => None,
++        };
++        return Some(guid.map(owner).filter(|g| *g != 0));
++    }
++    None
++}
++
++/// benilla-octo (SuperWoW): whether `token` is one [`octo_suffix_guid`] answers for.
++fn octo_suffix_recognised(token: &str) -> bool {
++    let b = token.as_bytes();
++    if let Some((_, rest)) = guid_prefix(token) {
++        return !rest.is_empty();
++    }
++    (5..=19).contains(&b.len())
++        && matches!(b[b.len() - 5], b'o' | b'O')
++        && &b[b.len() - 4..] == b"wner"
++        && {
++            let base = &token[..token.len() - 5];
++            base.is_empty() || token_recognised(base)
++        }
++}
++
+ /// [`resolve_parsed`] on `token`'s text: `Err` for a token none of the nine compares match, where
+ /// the reference raises (`0x515c14`), and nobody for an empty one (`0x51599d`).
+ pub(crate) fn resolve_token(lua: &Lua, guids: &UnitGuids, token: &str) -> Result<Option<u64>, ()> {
++    if let Some(guid) = octo_suffix_guid(lua, guids, token) {
++        return Ok(guid);
++    }
+     match parse_unit_token(token) {
+         UnitTokenParse::Unknown => Err(()),
+         UnitTokenParse::Nobody => Ok(None),
+@@ -675,7 +740,8 @@ pub(super) fn guid_prefix(token: &str) -> Option<(u64, &[u8])> {
+ /// Whether the resolver recognises the token, not whether it names a unit: `"party5"` solo is
+ /// recognised and answers nil, and only a token none of its nine compares match raises.
+ pub(crate) fn token_recognised(token: &str) -> bool {
+-    token.eq_ignore_ascii_case("npc")
++    octo_suffix_recognised(token)
++        || token.eq_ignore_ascii_case("npc")
+         || base_of(token.as_bytes()).is_some()
+         || guid_prefix(token).is_some()
+         || has_prefix(token.as_bytes(), "focus")
+-- 
+2.56.1
+

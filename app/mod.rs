@@ -366,7 +366,7 @@ impl crate::script_calls::live::LiveFamily for SuperwowLive<'_, '_> {
     fn answer(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         use benilla_assets::coords::{bevy_to_wow, wow_to_bevy};
         use benilla_ui::script::octo_mods::superwow::{
-            CanAssistUnit, CursorWorldPoint, DruidMana, GroundHeight, UnitHeld, UnitWorldPosition, WeaponTempEnchants,
+            CanAssistUnit, CursorWorldPoint, DruidMana, GroundHeight, OwnerFields, UnitHeld, UnitWorldPosition, WeaponTempEnchants,
         };
         ask.answer(|q: &UnitWorldPosition| {
             // `0x10007e40`: the player's and the unit's objects held, and `CanAssist 0x6066f0`.
@@ -404,6 +404,14 @@ impl crate::script_calls::live::LiveFamily for SuperwowLive<'_, '_> {
             let f = &self.stores.get(entity).ok()?.0;
             (f.unit_class() == Some(CLASS_DRUID))
                 .then(|| [f.unit_power(0).unwrap_or(0), f.unit_max_power(0).unwrap_or(0)])
+        }) || ask.answer(|q: &OwnerFields| {
+            let entity = *self.index.as_deref()?.0.get(&q.0)?;
+            let f = &self.stores.get(entity).ok()?.0;
+            Some([
+                f.unit_charmed_by().unwrap_or(0),
+                f.unit_created_by().unwrap_or(0),
+                f.unit_summon().unwrap_or(0),
+            ])
         }) || ask.answer(|q: &UnitHeld| Some(self.index.as_deref().is_some_and(|i| i.0.contains_key(&q.0))))
             || ask.answer(|_: &CursorWorldPoint| self.occlusion.as_deref()?.point.map(bevy_to_wow))
             || ask.answer(|q: &GroundHeight| self.heights.under(wow_to_bevy([q.0, q.1, 0.0])))

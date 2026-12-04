@@ -24,7 +24,7 @@ is the reference.
 | `GetQuestIDForLogIndex`, `GetQuestLinkForLogIndex`, `GetQuestLinkForID` | done (log only) |
 | GUID unit tokens (`0x...` in any unit function), `UnitExists` guid return | done (core patch 0001) |
 | Unit ids `mark1`–`mark8` (core patch 0002) | done |
-| Unit id suffix `owner` (`targetowner`, `0x…owner`) and `0x…pet` | todo |
+| Unit id suffix `owner` (`targetowner`, `0x…owner`) and `0x…pet` | done (core patch) |
 | `SpellInfo` | done (any spell in Spell.dbc) |
 | `SetMouseoverUnit` (core patch 0003) | done |
 | `CastSpellByName(spell, unit)` (a unit or guid, `"1"`, `"0"`, `"click"`) | done (cast at the guid, target untouched) |

@@ -121,6 +121,15 @@ pub struct DruidMana(pub u64);
 impl crate::script::live::LiveQuery for DruidMana {
     type Answer = [u32; 2];
 }
+/// The token resolver's suffix reads (`0x100032d0`): a held unit's `UNIT_FIELD_CHARMEDBY`,
+/// `UNIT_FIELD_CREATEDBY` and `UNIT_FIELD_SUMMON`; `None` while it is not held.
+pub struct OwnerFields(pub u64);
+impl crate::script::live::LiveQuery for OwnerFields {
+    type Answer = [u64; 3];
+}
+pub const OWNER_FIELDS_CHARMED_BY: usize = 0;
+pub const OWNER_FIELDS_CREATED_BY: usize = 1;
+pub const OWNER_FIELDS_SUMMON: usize = 2;
 /// `UntrackUnit`'s test (`0x10007d30`): the object manager holds the guid (`0x468460`).
 pub struct UnitHeld(pub u64);
 impl crate::script::live::LiveQuery for UnitHeld {
