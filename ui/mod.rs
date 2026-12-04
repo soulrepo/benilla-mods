@@ -242,7 +242,7 @@ const CVARS: &[(&str, &str)] = &[
 ];
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
-    crate::script::glue::octo_add_events(&["UNIT_CASTEVENT", "PLAYER_FOCUS_CHANGED"]);
+    crate::script::glue::octo_add_events(&["UNIT_CASTEVENT", "PLAYER_FOCUS_CHANGED", "RAW_COMBATLOG", "CREATE_CHATBUBBLE"]);
     install_common(lua)?;
     let g = lua.globals();
     // The DLL registers its CVars natively, outside 1.12's 30 Lua-created ones; a saved value

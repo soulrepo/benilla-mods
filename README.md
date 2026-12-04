@@ -38,4 +38,4 @@ is the reference.
 | `GetSoundDevices`, `GetNumSoundDrivers`, `GetLoadedSoundDriver`, `GetSoundDriverName` (the output devices) | done |
 | CVars `LootSparkle`, `HealingText`, `SelectionCircleStyle`, `NameplateMotion`, `BackgroundSound` | done |
 | `UNIT_CASTEVENT` (START, CAST, CHANNEL at the go, FAIL, MAINHAND/OFFHAND swings; target "" unless held) | done (app half), untested in-game |
-| `RAW_COMBATLOG`, `CREATE_CHATBUBBLE` | todo |
+| `RAW_COMBATLOG` (and combat lines naming a pet or guardian "Name (Owner)"), `CREATE_CHATBUBBLE` | done (core patch) |

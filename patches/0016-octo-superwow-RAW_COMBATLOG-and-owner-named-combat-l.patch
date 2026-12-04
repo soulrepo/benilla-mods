@@ -1,0 +1,197 @@
+From e2b4a0a2394edbcef6dacf0574056adf5a31012f Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 20:15:18 +0100
+Subject: [PATCH] octo/superwow: RAW_COMBATLOG and owner-named combat lines,
+ CREATE_CHATBUBBLE
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_chat/feed.rs      | 68 +++++++++++++++------
+ crates/benilla-app/src/ui_chat/logging.rs   |  6 ++
+ crates/benilla-ui/src/script/chat_bubble.rs | 20 ++++++
+ crates/benilla-ui/src/script/types.rs       |  6 ++
+ 4 files changed, 83 insertions(+), 17 deletions(-)
+
+diff --git a/crates/benilla-app/src/ui_chat/feed.rs b/crates/benilla-app/src/ui_chat/feed.rs
+index cd9d0d7ba..9ca9c1b76 100644
+--- a/crates/benilla-app/src/ui_chat/feed.rs
++++ b/crates/benilla-app/src/ui_chat/feed.rs
+@@ -2176,24 +2176,58 @@ fn fire_one(
+                     gameobjects,
+                     items,
+                 };
+-                let ready = line.fill_names(
+-                    |guid| {
+-                        super::combat::logged_name(
+-                            guid,
+-                            guids.0.get(&guid).and_then(|e| stores.get(*e).ok()),
+-                            &sources,
+-                            ask,
+-                            script,
+-                        )
+-                    },
+-                    |entry| match items.template(entry, 0, Ask::Read).map(|t| t.name.clone()) {
+-                        Some(name) => super::combat::ItemName::Named(name),
+-                        None if items.template_answered_unknown(entry) => {
+-                            super::combat::ItemName::Unknown
++                // benilla-octo (SuperWoW): `GetObjectName` names a unit by its guid
++                // (`0x626532` → `GetUnitName(2)`) and a game object with its creator
++                // (`0x626548`, `"%s (%s)"`), and its hook on the line's writer (`0x10004940`)
++                // fires `RAW_COMBATLOG` with that text, writes it to the raw log while combat
++                // logging is on, then writes the line with each guid as `GetUnitName(3)`: the
++                // name, with its charmer's or creator's in brackets while that unit is held.
++                let held = |g: u64| guids.0.get(&g).and_then(|e| stores.get(*e).ok());
++                let base = |g: u64| super::combat::logged_name(g, held(g), &sources, ask, script);
++                let owned = |name: String, owner: Option<u64>| match owner.filter(|o| *o != 0) {
++                    Some(o) if held(o).is_some_and(super::combat::is_unit) => format!("{name} ({})", base(o)),
++                    _ => name,
++                };
++                let object = |g: u64| match held(g) {
++                    Some(st) if st.0.object_type() == Some(benilla_protocol::messages::ObjectType::GameObject) => {
++                        Some(owned(base(g), st.0.gameobject_created_by()))
++                    }
++                    _ => None,
++                };
++                let named = |g: u64| match held(g) {
++                    Some(st) if super::combat::is_unit(st) => {
++                        owned(base(g), st.0.unit_charmed_by().filter(|o| *o != 0).or(st.0.unit_created_by()))
++                    }
++                    _ => object(g).unwrap_or_else(|| base(g)),
++                };
++                let raw_name = |g: u64| match held(g) {
++                    Some(st) if super::combat::is_unit(st) => format!("0x{g:016X}"),
++                    _ => object(g).unwrap_or_else(|| base(g)),
++                };
++                let item_name = |entry: u32| match items.template(entry, 0, Ask::Read).map(|t| t.name.clone()) {
++                    Some(name) => super::combat::ItemName::Named(name),
++                    None if items.template_answered_unknown(entry) => super::combat::ItemName::Unknown,
++                    None => super::combat::ItemName::Waiting,
++                };
++                let mut raw = (*line).clone();
++                let ready = line.fill_names(named, item_name);
++                if ready == super::combat::Filled::Ready {
++                    raw.fill_names(raw_name, item_name);
++                    if let Some(text) = super::combat::compose_line(script, raw.family, raw.variant, &raw.fills) {
++                        script.fire_event(
++                            "RAW_COMBATLOG",
++                            vec![
++                                benilla_ui::script::ScriptValue::Str(super::event::event_name(raw.kind).to_string()),
++                                benilla_ui::script::ScriptValue::Str(text.clone()),
++                            ],
++                        );
++                        if super::logging::OCTO_COMBAT_LOGGING.load(std::sync::atomic::Ordering::Relaxed) {
++                            if let Ok(mut q) = benilla_ui::script::octo_mods::superwow::COMBAT_LOG_ADDS.lock() {
++                                q.push((true, text));
++                            }
+                         }
+-                        None => super::combat::ItemName::Waiting,
+-                    },
+-                );
++                    }
++                }
+                 match ready {
+                     super::combat::Filled::Waiting => return Some(Pending::Combat(line)),
+                     super::combat::Filled::Dropped => return None,
+diff --git a/crates/benilla-app/src/ui_chat/logging.rs b/crates/benilla-app/src/ui_chat/logging.rs
+index 118de7759..f045572ba 100644
+--- a/crates/benilla-app/src/ui_chat/logging.rs
++++ b/crates/benilla-app/src/ui_chat/logging.rs
+@@ -96,6 +96,9 @@ impl ChatLogFiles {
+         let dir = files.dir.clone();
+         let log = files.log(combat);
+         log.on = on;
++        if combat {
++            OCTO_COMBAT_LOGGING.store(on, std::sync::atomic::Ordering::Relaxed);
++        }
+         if !on || log.file.is_some() {
+             return on;
+         }
+@@ -156,6 +159,9 @@ impl ChatLogFiles {
+     }
+ }
+ 
++/// Whether combat logging is on (`[0xb4fdb8]`), which SuperWoW's raw log follows.
++pub(crate) static OCTO_COMBAT_LOGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
+ /// `M/D HH:MM:SS.mmm` of now, local time: the reference's log-line stamp
+ /// (`"%u/%u %02u:%02u:%02u.%03u  "`, `0x866aa0`, from `GetLocalTime` at `0x65a871`), which
+ /// `crate::ui_script::load_log` shares.
+diff --git a/crates/benilla-ui/src/script/chat_bubble.rs b/crates/benilla-ui/src/script/chat_bubble.rs
+index f8fd5fb3c..260399944 100644
+--- a/crates/benilla-ui/src/script/chat_bubble.rs
++++ b/crates/benilla-ui/src/script/chat_bubble.rs
+@@ -103,6 +103,8 @@ pub(crate) struct ChatBubbles {
+     by_frame: HashMap<FrameHandle, usize>,
+     /// The active list (`[0xb6f038]`) as the last sync left it: the live slots, farthest first.
+     active: Vec<usize>,
++    /// benilla-octo (SuperWoW): the bubbles this sync gave a new line, and their speakers.
++    created: Vec<(FrameHandle, u64)>,
+ }
+ 
+ impl UiScript {
+@@ -137,6 +139,14 @@ impl UiScript {
+         for (frame, shown) in visibility {
+             super::visibility::set_shown(lua, frame, shown);
+         }
++        let created = std::mem::take(&mut lua.app_data_mut::<Model>().expect("model app_data").chat_bubbles.created);
++        for (frame, guid) in created {
++            super::tick::fire_event_into(
++                lua,
++                "CREATE_CHATBUBBLE",
++                vec![super::ScriptValue::Frame(frame), super::ScriptValue::Str(format!("0x{guid:016X}"))],
++            );
++        }
+     }
+ 
+     /// How many bubble widgets the pool holds.
+@@ -195,6 +205,11 @@ fn sync(
+ 
+     let world_id = model.frame_id(world);
+     for (rank, state) in states.iter().enumerate() {
++        let before = model
++            .chat_bubbles
++            .assigned
++            .get(&state.key)
++            .and_then(|&i| model.chat_bubbles.bubbles[i].line);
+         let slot = match model.chat_bubbles.assigned.get(&state.key) {
+             Some(&i) => i,
+             None => {
+@@ -222,6 +237,11 @@ fn sync(
+             &mut visibility,
+         );
+         model.chat_bubbles.active.push(slot);
++        // benilla-octo (SuperWoW): each new line's `CREATE_CHATBUBBLE(frame, guid)`, its hook on
++        // the text copy (`0x10005300` on `0x4b1600`).
++        if before != Some((state.key, state.line)) {
++            model.chat_bubbles.created.push((model.chat_bubbles.bubbles[slot].frame, state.key));
++        }
+     }
+     visibility
+ }
+diff --git a/crates/benilla-ui/src/script/types.rs b/crates/benilla-ui/src/script/types.rs
+index 97dcae9fc..aebf3cd98 100644
+--- a/crates/benilla-ui/src/script/types.rs
++++ b/crates/benilla-ui/src/script/types.rs
+@@ -12,6 +12,8 @@ pub enum ScriptValue {
+     Int(i64),
+     Number(f64),
+     Str(String),
++    /// benilla-octo (SuperWoW): a frame, as its Lua object (`CREATE_CHATBUBBLE`'s `%e`).
++    Frame(crate::widget::FrameHandle),
+ }
+ 
+ impl ScriptValue {
+@@ -22,6 +24,10 @@ impl ScriptValue {
+             ScriptValue::Int(i) => Value::Integer(i),
+             ScriptValue::Number(n) => Value::Number(n),
+             ScriptValue::Str(s) => Value::String(lua.create_string(&s)?),
++            ScriptValue::Frame(h) => {
++                let id = lua.app_data_mut::<super::Model>().expect("model app_data").frame_id(h);
++                Value::Table(super::object::frame_wrapper(lua, id)?)
++            }
+         })
+     }
+ }
+-- 
+2.56.1
+
