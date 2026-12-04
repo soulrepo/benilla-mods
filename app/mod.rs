@@ -12,14 +12,32 @@ pub(crate) fn build(app: &mut App) {
     app.net_handler(K::SpellStart, cast_event)
         .net_handler(K::SpellGo, cast_event)
         .net_handler(K::SpellFailedOther, cast_event)
-        .net_handler(K::CastResult, cast_event)
-        .net_handler(K::ChannelStart, cast_event)
+        .net_handler(K::AttackerState, cast_event)
         .net_handler(K::SpellHealLog, healing_text)
         .net_handler(K::PeriodicAuraLog, healing_text);
+    // The sound drivers `GetSoundDevices` lists: the output devices, read once off the main
+    // thread (an enumeration can stall), the host default as the one in use.
+    std::thread::Builder::new()
+        .name("superwow-sound-drivers".into())
+        .spawn(|| {
+            use cpal::traits::{DeviceTrait, HostTrait};
+            let host = cpal::default_host();
+            let name = |d: &cpal::Device| d.description().ok().map(|x| x.name().to_string());
+            let default = host.default_output_device().as_ref().and_then(name);
+            let names: Vec<String> = host
+                .output_devices()
+                .map(|ds| ds.filter_map(|d| name(&d)).collect())
+                .unwrap_or_default();
+            let current = default.and_then(|d| names.iter().position(|n| *n == d)).unwrap_or(0) as i32;
+            if let Ok(mut s) = benilla_ui::script::octo_mods::superwow::SOUND_DRIVERS.lock() {
+                *s = (names, current);
+            }
+        })
+        .ok();
     if let Some(home) = crate::local_state::home() {
         set_imports_dir(home.join("Imports"));
     }
-    app.add_systems(Update, (seat_spell_table, publish_raid_marks, publish_tracked, mirror_cvars, publish_self, loot_sparkle, combat_log_adds));
+    app.add_systems(Update, (seat_spell_table, apply_local_marks, publish_raid_marks, publish_tracked, mirror_cvars, publish_self, loot_sparkle, combat_log_adds));
 }
 
 /// The live CVars, each applied when its own value changes (the mod writes the reference's
@@ -135,12 +153,17 @@ fn publish_raid_marks(group: Option<Res<crate::ui_party::GroupState>>, mut last:
     }
 }
 
-/// SuperWoW's `UNIT_CASTEVENT(casterGuid, targetGuid, event, spellId, castDurationMs)` for every
-/// unit's cast: "START" at a cast's start, "CAST" when it goes off, "FAIL" when it fails, and
-/// "CHANNEL" when our channel starts. Guids are "0x" and 16 hex digits.
+/// SuperWoW's `UNIT_CASTEVENT(casterGuid, targetGuid, event, spellId, castDurationMs)`, from the
+/// DLL's hooks: "START" at any unit's cast start, with its cast time (`0x10001510`); at the cast's
+/// go (`0x10001630`), "CHANNEL" for a channeled spell (`AttributesEx & 0x44`) with its
+/// `SpellDuration` base, else "CAST" with 0; "FAIL" on `SMSG_SPELL_FAILED_OTHER`, which the server
+/// sends the caster too (`0x10003930`); "MAINHAND" or "OFFHAND" (`HITINFO_LEFTSWING`) for every
+/// melee swing, as Attack (6603), 0 (`0x10003db0`). Guids are "0x" and 16 hex digits; the target is
+/// "" unless it is held (a FAIL's always is).
 fn cast_event(
     In(ev): In<benilla_protocol::SessionEvent>,
-    me: Res<crate::net::SelfGuid>,
+    index: Res<crate::net::GuidIndex>,
+    spells: Option<Res<crate::ui_action::Spells>>,
     mut vm: crate::script_calls::VmWith<()>,
 ) {
     use benilla_protocol::SessionEvent as E;
@@ -149,25 +172,31 @@ fn cast_event(
             (caster, target.unwrap_or(0), "START", spell_id, cast_time_ms)
         }
         E::SpellGo { caster, spell_id, target, go_target, .. } => {
-            (caster, target.or(go_target).unwrap_or(0), "CAST", spell_id, 0)
+            let Some(d) = spells.as_deref().and_then(|s| s.catalog.get(spell_id)) else { return };
+            let channel = d.attributes_ex & 0x44 != 0;
+            let ms = if channel {
+                spells.as_deref().and_then(|s| s.durations.get(d.duration_index)).map_or(0, |r| r.base_ms.max(0) as u32)
+            } else {
+                0
+            };
+            (caster, target.or(go_target).unwrap_or(0), if channel { "CHANNEL" } else { "CAST" }, spell_id, ms)
         }
         E::SpellFailedOther { caster, spell_id } => (caster, 0, "FAIL", spell_id, 0),
-        E::CastResult { spell_id, success: false, .. } => {
-            (me.0.unwrap_or(0), 0, "FAIL", spell_id, 0)
-        }
-        E::ChannelStart { spell_id, duration_ms } => {
-            (me.0.unwrap_or(0), 0, "CHANNEL", spell_id, duration_ms)
+        E::AttackerState(a) => {
+            let hand = if a.hit_info & 0x4 != 0 { "OFFHAND" } else { "MAINHAND" };
+            (a.attacker, a.victim, hand, 6603, 0)
         }
         _ => return,
     };
     if caster == 0 {
         return;
     }
-    let guid = |g: u64| benilla_ui::script::ScriptValue::Str(format!("0x{g:016X}"));
+    let s = |t: String| benilla_ui::script::ScriptValue::Str(t);
+    let target = if target != 0 && index.0.contains_key(&target) { format!("0x{target:016X}") } else { String::new() };
     let args = vec![
-        guid(caster),
-        guid(target),
-        benilla_ui::script::ScriptValue::Str(kind.to_string()),
+        s(format!("0x{caster:016X}")),
+        s(target),
+        s(kind.to_string()),
         benilla_ui::script::ScriptValue::Int(i64::from(spell)),
         benilla_ui::script::ScriptValue::Int(i64::from(ms)),
     ];
@@ -366,7 +395,7 @@ impl crate::script_calls::live::LiveFamily for SuperwowLive<'_, '_> {
     fn answer(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         use benilla_assets::coords::{bevy_to_wow, wow_to_bevy};
         use benilla_ui::script::octo_mods::superwow::{
-            CanAssistUnit, CursorWorldPoint, DruidMana, GroundHeight, OwnerFields, UnitHeld, UnitWorldPosition, WeaponTempEnchants,
+            CanAssistUnit, CursorWorldPoint, DruidMana, GroundHeight, LocalMarkable, OwnerFields, UnitHeld, UnitWorldPosition, WeaponTempEnchants,
         };
         ask.answer(|q: &UnitWorldPosition| {
             // `0x10007e40`: the player's and the unit's objects held, and `CanAssist 0x6066f0`.
@@ -412,6 +441,12 @@ impl crate::script_calls::live::LiveFamily for SuperwowLive<'_, '_> {
                 f.unit_created_by().unwrap_or(0),
                 f.unit_summon().unwrap_or(0),
             ])
+        }) || ask.answer(|q: &LocalMarkable| {
+            let rel = self.relations.get();
+            Some(match (self.relations.me(), self.relations.unit(q.0)) {
+                (Some(me), Some(unit)) => !unit.is_player || unit.guid == me.guid || rel.can_cooperate(&me, &unit),
+                _ => false,
+            })
         }) || ask.answer(|q: &UnitHeld| Some(self.index.as_deref().is_some_and(|i| i.0.contains_key(&q.0))))
             || ask.answer(|_: &CursorWorldPoint| self.occlusion.as_deref()?.point.map(bevy_to_wow))
             || ask.answer(|q: &GroundHeight| self.heights.under(wow_to_bevy([q.0, q.1, 0.0])))
@@ -449,6 +484,33 @@ fn combat_log_adds(
         }
         if let Some(file) = raw.as_mut() {
             let _ = writeln!(file, "{}  {line}", crate::ui_chat::logging::stamp());
+        }
+    }
+}
+
+/// `SetRaidTarget(unit, index, 1)`'s local marks onto the board: the unit's old icon cleared, the
+/// new one set (an index outside 1-8 only clears), and one RAID_TARGET_UPDATE.
+fn apply_local_marks(group: Option<ResMut<crate::ui_party::GroupState>>) {
+    let marks = match benilla_ui::script::octo_mods::superwow::LOCAL_MARKS.lock() {
+        Ok(mut q) if !q.is_empty() => std::mem::take(&mut *q),
+        _ => return,
+    };
+    let Some(mut group) = group else { return };
+    for (guid, index) in marks {
+        let old = group.raid_target_index(guid);
+        let new = (1..=8).contains(&index).then(|| (index - 1) as u8);
+        match (old, new) {
+            (_, Some(icon)) => {
+                if old > 0 {
+                    group.apply_raid_target(old - 1, 0);
+                }
+                group.apply_raid_target_update(icon, guid);
+            }
+            (0, None) => {
+                let keep = group.raid_targets[0];
+                group.apply_raid_target_update(0, keep);
+            }
+            (old, None) => group.apply_raid_target_update(old - 1, 0),
         }
     }
 }

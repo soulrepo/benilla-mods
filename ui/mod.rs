@@ -130,6 +130,12 @@ impl crate::script::live::LiveQuery for OwnerFields {
 pub const OWNER_FIELDS_CHARMED_BY: usize = 0;
 pub const OWNER_FIELDS_CREATED_BY: usize = 1;
 pub const OWNER_FIELDS_SUMMON: usize = 2;
+/// `SetRaidTarget`'s local gate (`0x10003a10`): the player and the unit held, and the unit no
+/// other player we cannot cooperate with (`CanCooperate 0x606ba0`).
+pub struct LocalMarkable(pub u64);
+impl crate::script::live::LiveQuery for LocalMarkable {
+    type Answer = bool;
+}
 /// `UntrackUnit`'s test (`0x10007d30`): the object manager holds the guid (`0x468460`).
 pub struct UnitHeld(pub u64);
 impl crate::script::live::LiveQuery for UnitHeld {
@@ -163,6 +169,14 @@ pub static CURSOR_POINT: std::sync::Mutex<Option<[f32; 3]>> = std::sync::Mutex::
 pub fn cursor_point() -> Option<[f32; 3]> {
     CURSOR_POINT.lock().ok().and_then(|p| *p)
 }
+
+/// The sound drivers, as FMOD's `FSOUND_GetNumDrivers`/`GetDriverName`/`GetDriver` answer them
+/// for the DLL: the output devices' names and the index of the one in use, set by the app half.
+pub static SOUND_DRIVERS: std::sync::Mutex<(Vec<String>, i32)> = std::sync::Mutex::new((Vec::new(), 0));
+
+/// `SetRaidTarget(unit, index, 1)`'s local marks, guid and 1-based index (0 clears), which the app
+/// half puts on the board without a packet.
+pub static LOCAL_MARKS: std::sync::Mutex<Vec<(u64, i32)>> = std::sync::Mutex::new(Vec::new());
 
 static SPELLS: OnceLock<HashMap<u32, SpellRow>> = OnceLock::new();
 
@@ -527,6 +541,101 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             })?,
         )?;
     }
+
+    // GetSoundDevices() -> numDrivers, currentDriver, name1, ... (`0x10008c10`);
+    // GetNumSoundDrivers() (`0x10008ca0`); GetLoadedSoundDriver() (`0x10008cd0`), 0-based;
+    // GetSoundDriverName(driverIndex) (`0x10008d00`), 0-based, nil past the end or for no name.
+    let drivers = || SOUND_DRIVERS.lock().map(|d| d.clone()).unwrap_or_default();
+    g.set(
+        "GetSoundDevices",
+        lua.create_function(move |lua, ()| {
+            let (names, current) = drivers();
+            let mut out = vec![Value::Integer(names.len() as i64), Value::Integer(i64::from(current))];
+            for n in &names {
+                out.push(Value::String(lua.create_string(n)?));
+            }
+            Ok(MultiValue::from_vec(out))
+        })?,
+    )?;
+    g.set("GetNumSoundDrivers", lua.create_function(move |_, ()| Ok(drivers().0.len() as i64))?)?;
+    g.set("GetLoadedSoundDriver", lua.create_function(move |_, ()| Ok(drivers().1))?)?;
+    g.set(
+        "GetSoundDriverName",
+        lua.create_function(move |lua, index: Value| {
+            let n = crate::script::binding_abi::is_number(lua, index)
+                .ok_or_else(|| mlua::Error::runtime("Usage: GetSoundDriverName(driverIndex)"))?;
+            let (names, _) = drivers();
+            Ok((n >= 0.0).then(|| names.get(n as usize).filter(|s| !s.is_empty()).cloned()).flatten())
+        })?,
+    )?;
+
+    // SetRaidTarget(unit, index [, local]) (`0x10003a10`): with the flag, the mark is this
+    // client's alone: the unit's old icon cleared and the new one set on the board, no packet,
+    // RAID_TARGET_UPDATE signalled; a player we cannot cooperate with refuses with 0x1c5.
+    {
+        let stock: mlua::Function = g.get("SetRaidTarget")?;
+        g.set(
+            "SetRaidTarget",
+            lua.create_function(move |lua, args: MultiValue| {
+                if crate::script::binding_abi::flag_or_default(args.get(2), 0) == 0 {
+                    return stock.call::<()>(args);
+                }
+                const USAGE: &str = "Usage: SetRaidTarget(unit, index)";
+                let unit = crate::script::binding_abi::string_arg(lua, args.front().cloned().unwrap_or(Value::Nil), USAGE)?;
+                let index = crate::script::binding_abi::is_number(lua, args.get(1).cloned().unwrap_or(Value::Nil))
+                    .ok_or_else(|| mlua::Error::runtime(USAGE))?;
+                let guid = {
+                    let model = lua.app_data_ref::<Model>().expect("model app_data");
+                    crate::script::unit::guid_of(lua, &model, &unit)?.unwrap_or(0)
+                };
+                if guid == 0 || crate::script::live::ask(lua, &LocalMarkable(guid)) != Some(true) {
+                    if let Some(r) = crate::messages::by_id(0x1c5) {
+                        crate::script::calls::display_error(lua, r.key)?;
+                    }
+                    return Ok(());
+                }
+                if let Ok(mut q) = LOCAL_MARKS.lock() {
+                    q.push((guid, index as i32));
+                }
+                Ok(())
+            })?,
+        )?;
+    }
+
+    // frame:GetName([guid]) (`0x100036a0`): with a true flag, the guid of the unit a nameplate
+    // frame stands for (the frame's `+0x4e8`), "0x" and 16 hex digits; without, 1.12's name.
+    g.set(
+        "__superwow_plate_guid",
+        lua.create_function(|lua, frame: mlua::Table| {
+            let h = crate::script::object::frame_handle_of(lua, &frame)?;
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            let guid = model.nameplates.octo_live().into_iter().find(|(f, _)| *f == h).map_or(0, |(_, g)| g);
+            Ok(guid_string(guid))
+        })?,
+    )?;
+    lua.load(
+        r#"local guid = __superwow_plate_guid
+        local KINDS = { "Frame", "Button", "CheckButton", "EditBox", "ScrollFrame", "Slider",
+            "StatusBar", "MessageFrame", "ScrollingMessageFrame", "Model", "PlayerModel",
+            "DressUpModel", "TabardModel", "ColorSelect", "SimpleHTML", "GameTooltip", "Minimap" }
+        local done = {}
+        for _, kind in ipairs(KINDS) do
+            local ok, frame = pcall(CreateFrame, kind)
+            local mt = ok and frame and getmetatable(frame)
+            local methods = mt and mt.__index
+            if type(methods) == "table" and type(methods.GetName) == "function" and not done[methods] then
+                done[methods] = true
+                local stock = methods.GetName
+                methods.GetName = function(self, flag)
+                    if flag and flag ~= 0 and flag ~= "0" then return guid(self) end
+                    return stock(self)
+                end
+            end
+            if ok and frame and frame.Hide then frame:Hide() end
+        end"#,
+    )
+    .set_name("@SuperWoW\\getname")
+    .exec()?;
 
     // Clickthrough([on]) (`0x10008020`) and SetAutoloot([on]) (`0x10008070`): with an argument
     // (`GetScriptFlagArg 0x6f1c10`, so nil is off), set the switch; either way answer it, 0 or 1.

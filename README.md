@@ -34,8 +34,8 @@ is the reference.
 | `CanLootUnit`, `GetSpeed`, `GetWeaponEnchantID([unit])`, `UnitNameplate`, `TrackUnit`/`UntrackUnit` | done |
 | `CombatLogAdd` (WoWCombatLog.txt / WoWRawCombatLog.txt in benilla-config/Logs) | done |
 | Hooked stock functions: `UnitMana`/`UnitManaMax` druid mana, `GetSpellName` id, `GetActionText` kinds, `LootSlot(slot, force)`, `GetWeaponEnchantInfo(unit)`, `GetTradeSkillItemLink(i, 1)` | done |
-| `SetRaidTarget(unit, i, local)`, `frame:GetName(1)` | todo |
-| `GetSoundDevices`, `GetNumSoundDrivers`, `GetLoadedSoundDriver`, `GetSoundDriverName` | todo |
+| `SetRaidTarget(unit, i, local)`, `frame:GetName(1)` | done |
+| `GetSoundDevices`, `GetNumSoundDrivers`, `GetLoadedSoundDriver`, `GetSoundDriverName` (the output devices) | done |
 | CVars `LootSparkle`, `HealingText`, `SelectionCircleStyle`, `NameplateMotion`, `BackgroundSound` | done |
-| `UNIT_CASTEVENT` (START, CAST, FAIL, CHANNEL; not yet MAINHAND/OFFHAND swings) | done (app half), untested in-game |
+| `UNIT_CASTEVENT` (START, CAST, CHANNEL at the go, FAIL, MAINHAND/OFFHAND swings; target "" unless held) | done (app half), untested in-game |
 | `RAW_COMBATLOG`, `CREATE_CHATBUBBLE` | todo |
