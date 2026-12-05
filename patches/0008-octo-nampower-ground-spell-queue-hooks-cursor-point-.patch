@@ -1,0 +1,123 @@
+From 5ffea6885ebf33e0ad368b7cba028d8bbe6daa0c Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 19:08:55 +0100
+Subject: [PATCH] octo/nampower: ground-spell queue hooks (cursor point,
+ terrain-click block, double-cast quickcast)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/spell/cast_send.rs     | 38 +++++++++++++++++++
+ crates/benilla-app/src/spell/mod.rs           |  2 +-
+ .../benilla-app/src/spell/targeting/world.rs  |  4 ++
+ crates/benilla-app/src/ui_action/drain.rs     |  3 ++
+ crates/benilla-app/src/ui_spellbook.rs        |  3 ++
+ 5 files changed, 49 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/spell/cast_send.rs b/crates/benilla-app/src/spell/cast_send.rs
+index 7a5a27931..5fae65fbe 100644
+--- a/crates/benilla-app/src/spell/cast_send.rs
++++ b/crates/benilla-app/src/spell/cast_send.rs
+@@ -1353,6 +1353,44 @@ impl CastLadder<'_, '_> {
+     }
+ }
+ 
++/// octo (nampower): the world point under the cursor (WoW space), published each frame, which a
++/// quickcast binds a ground spell at.
++pub(crate) static OCTO_GROUND_POINT: std::sync::Mutex<Option<[f32; 3]>> = std::sync::Mutex::new(None);
++/// octo (nampower): while a ground spell waits in its queue, a terrain click binds nothing
++/// (`Spell_C_HandleTerrainClickHook`).
++pub(crate) static OCTO_TERRAIN_CLICK_BLOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++/// octo (nampower): a press of a spell while a ground spell's cursor is up, ahead of the client's
++/// own re-press handling (`CGSpellBook_CastSpellHook`, `CGActionBar_UseActionHook`): 0 goes on,
++/// 1 blocks the press, 2 quickcasts the standing spell at the cursor instead.
++pub(crate) static OCTO_TARGETING_REPRESS: std::sync::RwLock<Option<fn(u32) -> u8>> = std::sync::RwLock::new(None);
++
++impl CastLadder<'_, '_> {
++    /// octo (nampower)'s `TriggerQuickcast`: the standing ground spell bound at the point under
++    /// the cursor and sent, as the click there would; whether it went.
++    pub(crate) fn octo_quickcast(&mut self) -> bool {
++        let Some(at) = OCTO_GROUND_POINT.lock().ok().and_then(|p| *p) else { return false };
++        let Some((spell_id, commit, bound)) = self.ground.location_commit(at) else { return false };
++        self.commit_targeted(spell_id, commit, bound);
++        true
++    }
++
++    /// octo (nampower): [`OCTO_TARGETING_REPRESS`] for a press of `spell`; true when the press
++    /// ends here.
++    pub(crate) fn octo_targeting_repress(&mut self, spell: u32) -> bool {
++        if !self.ground.wants(super::targeting::TargetingWants::Location) {
++            return false;
++        }
++        match OCTO_TARGETING_REPRESS.read().ok().and_then(|h| *h).map_or(0, |h| h(spell)) {
++            1 => true,
++            2 => {
++                self.octo_quickcast();
++                true
++            }
++            _ => false,
++        }
++    }
++}
++
+ /// A mod's gate ahead of a player's cast attempt: spell, item, cast time; false holds the press.
+ pub(crate) static OCTO_CAST_GATE: std::sync::RwLock<Option<fn(u32, u32, u32) -> bool>> =
+     std::sync::RwLock::new(None);
+diff --git a/crates/benilla-app/src/spell/mod.rs b/crates/benilla-app/src/spell/mod.rs
+index 76ea5dd8a..e1759ca3b 100644
+--- a/crates/benilla-app/src/spell/mod.rs
++++ b/crates/benilla-app/src/spell/mod.rs
+@@ -31,7 +31,7 @@ pub(crate) mod validator;
+ // The one cast path: every caster takes [`CastLadder`] and commits through [`CastCommit`];
+ // `send_spell_cast` is private to `cast_send`, so no second send path can exist.
+ pub(crate) use cast_send::{
+-    CastCommit, CastLadder, CastPark, CastStage, HeldCast, HeldForPick, ScriptCastPermit, OCTO_CAST_ATTEMPT, OCTO_CAST_GATE, OCTO_CAST_SENT,
++    CastCommit, CastLadder, CastPark, CastStage, HeldCast, HeldForPick, ScriptCastPermit, OCTO_CAST_ATTEMPT, OCTO_CAST_GATE, OCTO_CAST_SENT, OCTO_GROUND_POINT, OCTO_TARGETING_REPRESS, OCTO_TERRAIN_CLICK_BLOCKED,
+     TargetedBind, UnitAttackOwed, UnitPress,
+ };
+ pub(crate) use cast_target::AutoSelfCast;
+diff --git a/crates/benilla-app/src/spell/targeting/world.rs b/crates/benilla-app/src/spell/targeting/world.rs
+index 052438e90..785aab65d 100644
+--- a/crates/benilla-app/src/spell/targeting/world.rs
++++ b/crates/benilla-app/src/spell/targeting/world.rs
+@@ -47,6 +47,10 @@ impl ClickCommits<'_, '_> {
+         if !ladder.ground.active() {
+             return;
+         }
++        // octo (nampower): a ground spell waiting in its queue takes no terrain click.
++        if crate::spell::cast_send::OCTO_TERRAIN_CLICK_BLOCKED.load(std::sync::atomic::Ordering::Relaxed) {
++            return;
++        }
+         let Some(point) = press.occlusion.point else {
+             // Sky: the nothing leg, no commit, the mode stays.
+             return;
+diff --git a/crates/benilla-app/src/ui_action/drain.rs b/crates/benilla-app/src/ui_action/drain.rs
+index 70e387901..3cfdd0f4a 100644
+--- a/crates/benilla-app/src/ui_action/drain.rs
++++ b/crates/benilla-app/src/ui_action/drain.rs
+@@ -429,6 +429,9 @@ fn press_slot(
+             return UseOutcome::Attack;
+         }
+         Some(b) if b.kind == ACTION_KIND_SPELL => {
++            if ladder.octo_targeting_repress(b.action) {
++                return UseOutcome::Done;
++            }
+             // A live `ActiveIconID` spell re-pressed cancels its aura (`0x4e55f0`, cancel
+             // `0x4e60c1`). The form-match toggle is `CastSpell`'s alone, not `UseAction`'s.
+             if let Some(d) = ladder.spells.as_ref().and_then(|s| s.catalog.get(b.action)) {
+diff --git a/crates/benilla-app/src/ui_spellbook.rs b/crates/benilla-app/src/ui_spellbook.rs
+index d9644d671..442ef106d 100644
+--- a/crates/benilla-app/src/ui_spellbook.rs
++++ b/crates/benilla-app/src/ui_spellbook.rs
+@@ -455,6 +455,9 @@ pub(crate) fn sort_book<T>(items: &mut Vec<T>, key: impl Fn(&T) -> BookKey) {
+ /// with `onSelf` at the caster.
+ pub(crate) fn cast_spell(cast: &mut crate::spell::ScriptCast, spell_id: u32, on_self: bool) {
+     let crate::spell::ScriptCast { targeting, ladder } = cast;
++    if ladder.octo_targeting_repress(spell_id) {
++        return;
++    }
+     // `CastSpell`'s three forks ahead of the cast (`0x4b3300`), in order, all ahead of the gate:
+     // the active-action toggle (`0x4b36f0`), the stop of the targeting cursor this spell armed
+     // (`0x4b3474`-`0x4b347d`), then the form match (`0x4b348b`), which `UseAction` lacks, with its
+-- 
+2.56.1
+

@@ -704,7 +704,8 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
             "NP_SpellQueueWindowMs", "NP_ChannelQueueWindowMs", "NP_NonGcdBufferTimeMs", "NP_MinBufferTimeMs",
             "NP_MaxBufferIncreaseMs", "NP_QueueSpellsOnCooldown", "NP_CooldownQueueWindowMs", "NP_RetryServerRejectedSpells",
             "NP_SpamProtectionEnabled", "NP_PreventMountingWhenBuffCapped", "NP_QueueOnSwingSpells",
-            "NP_OnSwingBufferCooldownMs"] {
+            "NP_OnSwingBufferCooldownMs", "NP_QueueTargetingSpells", "NP_TargetingQueueWindowMs",
+            "NP_QuickcastTargetingSpells", "NP_QuickcastOnDoubleCast"] {
             any |= changed(name).is_some();
         }
         if any {
@@ -727,6 +728,10 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
                     prevent_mount_capped: on("NP_PreventMountingWhenBuffCapped"),
                     queue_on_swing: cvars.flag("NP_QueueOnSwingSpells").unwrap_or(false),
                     on_swing_buffer_ms: ms("NP_OnSwingBufferCooldownMs", 500),
+                    queue_targeting: on("NP_QueueTargetingSpells"),
+                    targeting_window_ms: ms("NP_TargetingQueueWindowMs", 500),
+                    quickcast_targeting: cvars.flag("NP_QuickcastTargetingSpells").unwrap_or(false),
+                    quickcast_on_double_cast: cvars.flag("NP_QuickcastOnDoubleCast").unwrap_or(false),
                 };
             }
         }

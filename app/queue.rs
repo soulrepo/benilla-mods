@@ -11,7 +11,10 @@
 //! An on-swing spell refused while one is pending is queued (NP_QueueOnSwingSpells, off by default)
 //! and cast again when the pending one swings.
 //!
-//! Not ported: the targeting-spell queue (a ground spell is cast as the client casts it).
+//! A ground spell pressed inside NP_TargetingQueueWindowMs is queued the same way, its cursor up
+//! meanwhile with terrain clicks ignored, and quickcast at the point under the cursor when it
+//! pops (NP_QueueTargetingSpells). NP_QuickcastTargetingSpells quickcasts every ground spell as
+//! it is cast, and NP_QuickcastOnDoubleCast a ground spell pressed again while its cursor is up.
 
 use std::sync::Mutex;
 use std::time::Instant;
@@ -25,6 +28,9 @@ pub(crate) fn build(app: &mut App) {
     }
     if let Ok(mut h) = crate::spell::OCTO_CAST_SENT.write() {
         *h = Some(sent);
+    }
+    if let Ok(mut h) = crate::spell::OCTO_TARGETING_REPRESS.write() {
+        *h = Some(targeting_repress);
     }
     app.add_systems(Update, (process_queues, fire_queue_events));
 }
@@ -47,6 +53,10 @@ pub(crate) struct Settings {
     pub prevent_mount_capped: bool,
     pub queue_on_swing: bool,
     pub on_swing_buffer_ms: u64,
+    pub queue_targeting: bool,
+    pub targeting_window_ms: u64,
+    pub quickcast_targeting: bool,
+    pub quickcast_on_double_cast: bool,
 }
 
 pub(crate) static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
@@ -65,6 +75,10 @@ pub(crate) static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     prevent_mount_capped: true,
     queue_on_swing: false,
     on_swing_buffer_ms: 500,
+    queue_targeting: true,
+    targeting_window_ms: 500,
+    quickcast_targeting: false,
+    quickcast_on_double_cast: false,
 });
 
 #[derive(Default)]
@@ -105,6 +119,13 @@ struct CastData {
     on_swing_spell: u32,
     on_swing_start: u64,
     on_swing_recast: Option<u32>,
+    /// gCastData.targetingSpellQueued / targetingSpellId: the ground spell a queue holds, its
+    /// cursor up meanwhile (`EnableSpellTargeting`).
+    targeting_queued: u32,
+    /// The spell of the last attempt (gLastCastData.attemptSpellId), the double cast's test.
+    last_attempt: u32,
+    /// A cursor to raise for a queued ground spell, taken by `process_queues`.
+    raise_cursor: Option<u32>,
 }
 
 static DATA: Mutex<Option<CastData>> = Mutex::new(None);
@@ -176,13 +197,17 @@ fn effective_cast_end(d: &CastData, s: &Settings) -> u64 {
 }
 
 fn in_window(d: &CastData, s: &Settings, remaining_cast: u64, remaining_gcd: u64, t: u64) -> bool {
+    in_window_for(d, s, remaining_cast, remaining_gcd, t, false)
+}
+
+fn in_window_for(d: &CastData, s: &Settings, remaining_cast: u64, remaining_gcd: u64, t: u64, targeting: bool) -> bool {
     if d.channeling {
         if s.queue_channeling {
             return d.channel_end.saturating_sub(t) < s.channel_window_ms;
         }
         return false;
     }
-    let window = s.spell_window_ms;
+    let window = if targeting { s.targeting_window_ms } else { s.spell_window_ms };
     let force = benilla_ui::script::octo_mods::nampower::scripts::FORCE_QUEUE.load(std::sync::atomic::Ordering::Relaxed);
     if remaining_cast > 0 {
         return remaining_cast < window || force;
@@ -234,9 +259,38 @@ fn gate(spell: u32, item: u32, cast_ms: u32) -> bool {
         let special = special(spell);
         let remaining_cast = effective_cast_end(d, &s).saturating_sub(t);
         let remaining_gcd = d.gcd_end.saturating_sub(t);
-        let window = !special && in_window(d, &s, remaining_cast, remaining_gcd, t);
-        // Items and ground spells are not queued here (see the header).
+        let window = !special && in_window_for(d, &s, remaining_cast, remaining_gcd, t, targeting);
+        d.last_attempt = spell;
+        // Items are not queued here.
         let no_queue = benilla_ui::script::octo_mods::nampower::scripts::NO_QUEUE.load(std::sync::atomic::Ordering::Relaxed);
+        // A ground spell (Spell_C_CastSpellHook's targeting arm): held with its cursor up.
+        if item == 0 && targeting && !no_queue && (!chan || s.queue_channeling) && s.queue_targeting && window {
+            if cast_ms > 0 {
+                if s.queue_cast_time {
+                    d.normal = Some(spell);
+                    d.targeting_queued = spell;
+                    d.raise_cursor = Some(spell);
+                    d.events.push((NORMAL_QUEUED, spell));
+                    return false;
+                }
+            } else if s.queue_instant {
+                if gcd {
+                    d.normal = Some(spell);
+                    d.targeting_queued = spell;
+                    d.raise_cursor = Some(spell);
+                    d.events.push((NORMAL_QUEUED, spell));
+                    return false;
+                } else if remaining_cast > 0 {
+                    if !d.non_gcd.contains(&spell) {
+                        d.non_gcd.push(spell);
+                        d.targeting_queued = spell;
+                        d.raise_cursor = Some(spell);
+                        d.events.push((NON_GCD_QUEUED, spell));
+                    }
+                    return false;
+                }
+            }
+        }
         if item == 0 && !targeting && !no_queue && (!chan || s.queue_channeling) && window {
             let wanted = if cast_ms > 0 { s.queue_cast_time } else if chan { s.queue_channeling } else { s.queue_instant };
             if wanted {
@@ -411,6 +465,7 @@ pub(crate) fn clear_queued() {
         if let Some((spell, _)) = d.cooldown_non_gcd.take() {
             d.events.push((NON_GCD_QUEUE_POPPED, spell));
         }
+        d.targeting_queued = 0;
     });
 }
 
@@ -509,7 +564,12 @@ fn process_queues(
     mut cast: crate::spell::ScriptCast,
     clock: Option<Res<crate::ui_script::UiClock>>,
     me: Res<crate::net::SelfGuid>,
+    occlusion: Option<Res<crate::target::PickOcclusion>>,
+    mut last_ground: Local<Option<u32>>,
 ) {
+    if let (Some(o), Ok(mut p)) = (occlusion.as_deref(), crate::spell::OCTO_GROUND_POINT.lock()) {
+        *p = o.point.map(benilla_assets::coords::bevy_to_wow);
+    }
     PLAYER.store(me.0.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
     use benilla_ui::script::octo_mods::nampower::scripts::{CastNow, CAST_NOW, QUEUE_IN_WINDOW, QUEUE_READY};
     use std::sync::atomic::Ordering::Relaxed;
@@ -587,11 +647,46 @@ fn process_queues(
         }
         None
     });
+    // EnableSpellTargeting: a queued ground spell's cursor, up while it waits.
+    if let Some(spell) = with(|d| d.raise_cursor.take()) {
+        let word = (col(spell, 13) & 0xffff) as u16;
+        cast.ladder.ground.enter_as(spell, crate::spell::CastCommit::Spell, word, false);
+    }
+    let waiting = with(|d| d.targeting_queued);
+    crate::spell::OCTO_TERRAIN_CLICK_BLOCKED.store(waiting != 0, Relaxed);
     if let Some(spell) = next {
-        with(|d| d.casting_queued = true);
+        let targeting = with(|d| {
+            d.casting_queued = true;
+            std::mem::take(&mut d.targeting_queued)
+        });
+        crate::spell::OCTO_TERRAIN_CLICK_BLOCKED.store(false, Relaxed);
+        if targeting != 0 && cast.ladder.ground.spell() == Some(targeting) {
+            // The queue's own cursor goes; the cast raises the spell's.
+            cast.ladder.stop_targeting();
+        }
         crate::ui_spellbook::cast_spell(&mut cast, spell, false);
+        // Spell_C_TargetSpellHook: a queued ground spell quickcasts as it waits for its point.
+        if s.queue_targeting && quickcasts(spell) && cast.ladder.ground.spell() == Some(spell) {
+            cast.ladder.octo_quickcast();
+        }
         with(|d| d.casting_queued = false);
     }
+    // NP_QuickcastTargetingSpells: every ground spell quickcasts as its cursor comes up.
+    let ground = cast.ladder.ground.spell();
+    if ground != *last_ground {
+        *last_ground = ground;
+        if let Some(spell) = ground {
+            if s.quickcast_targeting && waiting == 0 && quickcasts(spell) {
+                cast.ladder.octo_quickcast();
+            }
+        }
+    }
+}
+
+/// Spell_C_TargetSpellHook's test: a spell whose only target is a destination, that summons no
+/// guardian.
+fn quickcasts(spell: u32) -> bool {
+    col(spell, 13) == 0x40 && col(spell, 61) != 41
 }
 
 fn fire_queue_events(mut vm: crate::script_calls::VmWith<()>) {
@@ -608,4 +703,25 @@ fn fire_queue_events(mut vm: crate::script_calls::VmWith<()>) {
             script.fire_event("SPELL_QUEUE_EVENT", vec![V::Int(code), V::Int(i64::from(spell))]);
         }
     });
+}
+
+/// The double cast (`CGSpellBook_CastSpellHook`, `CGActionBar_UseActionHook`): with a ground
+/// spell's cursor up, a press while casting or channeling is blocked (1), and a press of the spell
+/// last attempted quickcasts it (2) unless it summons a guardian; else the press goes on (0).
+fn targeting_repress(spell: u32) -> u8 {
+    const SUMMON_GUARDIAN: u32 = 41;
+    let s = *SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
+    if !s.quickcast_on_double_cast || spell == 0 {
+        return 0;
+    }
+    with(|d| {
+        let t = now();
+        if d.channeling || effective_cast_end(d, &s) >= t && effective_cast_end(d, &s) > 0 {
+            return 1;
+        }
+        if d.last_attempt == spell && col(spell, 61) != SUMMON_GUARDIAN {
+            return 2;
+        }
+        0
+    })
 }
