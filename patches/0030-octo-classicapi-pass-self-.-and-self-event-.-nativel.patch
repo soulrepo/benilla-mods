@@ -1,17 +1,17 @@
-From 638d434b06ad36a0641903e9d2d73c09859fe8fa Mon Sep 17 00:00:00 2001
+From 7e855e2a9fb1e32435a55be39c3b0c4099026934 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 14:03:57 +0100
 Subject: [PATCH] octo/classicapi: pass (self, ...) and (self, event, ...)
  natively in invoke_with_globals
 
 ---
- crates/benilla-lua/src/vm.rs          | 15 +++++++++++++-
- crates/benilla-mlua/src/lib.rs        | 13 ++++++++++++-
- crates/benilla-ui/src/script/event.rs | 28 +++++++++++++++++++++++----
- 3 files changed, 50 insertions(+), 6 deletions(-)
+ crates/benilla-lua/src/vm.rs          | 15 ++++++-
+ crates/benilla-mlua/src/lib.rs        | 31 +++++++++++----
+ crates/benilla-ui/src/script/event.rs | 57 +++++++++++++++++++++------
+ 3 files changed, 83 insertions(+), 20 deletions(-)
 
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index a3ad5f10e..d98ca8209 100644
+index 92ddf081e..b52f5cb38 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
 @@ -743,6 +743,16 @@ impl Vm {
@@ -31,7 +31,7 @@ index a3ad5f10e..d98ca8209 100644
      ) -> Result<(), Value> {
          let base = self.top;
          let n = globals.len();
-@@ -770,7 +780,10 @@ impl Vm {
+@@ -784,7 +794,10 @@ impl Vm {
          let called = set.and_then(|()| {
              let func_idx = self.top;
              self.push(f);
@@ -44,10 +44,10 @@ index a3ad5f10e..d98ca8209 100644
                  Err(e) => Err(e.value),
              }
 diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
-index 0ceda5acd..8fc08c943 100644
+index a7ccff8c5..ff705fc98 100644
 --- a/crates/benilla-mlua/src/lib.rs
 +++ b/crates/benilla-mlua/src/lib.rs
-@@ -1037,6 +1037,16 @@ impl Lua {
+@@ -1080,32 +1080,47 @@ impl Lua {
          func: &Function,
          globals: &[(&str, Value)],
          handler: Option<&Function>,
@@ -64,22 +64,60 @@ index 0ceda5acd..8fc08c943 100644
      ) -> Result<()> {
          let f = self.unref(&func.0);
          let h = handler.map(|h| self.unref(&h.0));
-@@ -1044,8 +1054,9 @@ impl Lua {
-             .iter()
-             .map(|(name, v)| (self.vm().heap.intern(name.as_bytes()), self.unwrap(v)))
-             .collect();
-+        let raw_args: Vec<benilla_lua::Value> = args.iter().map(|v| self.unwrap(v)).collect();
-         self.vm()
--            .call_with_globals(f, &sets, h)
-+            .call_with_globals_args(f, &sets, &raw_args, h)
+-        if globals.len() <= 8 {
+-            let mut buf = [
++        if globals.len() <= 8 && args.len() <= 8 {
++            let mut gbuf = [
+                 (
+                     benilla_lua::value::StrRef { id: 0, hash: 0 },
+                     benilla_lua::Value::Nil,
+                 );
+                 8
+             ];
+-            for (slot, (name, v)) in buf.iter_mut().zip(globals) {
++            for (slot, (name, v)) in gbuf.iter_mut().zip(globals) {
+                 let val = self.unwrap(v);
+                 let key = self.vm().heap.intern(name.as_bytes());
+                 *slot = (key, val);
+             }
++            let mut abuf = [benilla_lua::Value::Nil; 8];
++            for (slot, v) in abuf.iter_mut().zip(args) {
++                *slot = self.unwrap(v);
++            }
+             self.vm()
+-                .call_with_globals(f, &buf[..globals.len()], h)
++                .call_with_globals_args(f, &gbuf[..globals.len()], &abuf[..args.len()], h)
+                 .map_err(|e| self.error_from(e))
+         } else {
+             let sets: Vec<(benilla_lua::value::StrRef, benilla_lua::Value)> = globals
+                 .iter()
+                 .map(|(name, v)| (self.vm().heap.intern(name.as_bytes()), self.unwrap(v)))
+                 .collect();
++            let raw_args: Vec<benilla_lua::Value> = args.iter().map(|v| self.unwrap(v)).collect();
+             self.vm()
+-                .call_with_globals(f, &sets, h)
++                .call_with_globals_args(f, &sets, &raw_args, h)
+                 .map_err(|e| self.error_from(e))
+         }
+     }
+@@ -1149,8 +1164,10 @@ impl Lua {
+         let handler = matches!(err_v.unpack(), V::Func(_)).then_some(err_v);
+         let this_k = vm.heap.intern(b"this");
+         let arg1_k = vm.heap.intern(b"arg1");
+-        let sets = [(this_k, wrapper), (arg1_k, benilla_lua::Value::Num(elapsed))];
+-        vm.call_with_globals(func, &sets, handler)
++        let elapsed_v = benilla_lua::Value::Num(elapsed);
++        let sets = [(this_k, wrapper), (arg1_k, elapsed_v)];
++        let raw_args = [wrapper, elapsed_v];
++        vm.call_with_globals_args(func, &sets, &raw_args, handler)
+             .map(|()| UpdateCall::Called)
              .map_err(|e| self.error_from(e))
      }
- 
 diff --git a/crates/benilla-ui/src/script/event.rs b/crates/benilla-ui/src/script/event.rs
-index 20b43cdd2..50ae82aaa 100644
+index 50ab25b81..d9ee3a876 100644
 --- a/crates/benilla-ui/src/script/event.rs
 +++ b/crates/benilla-ui/src/script/event.rs
-@@ -109,12 +109,13 @@ fn fire(lua: &Lua, id: u32, script: &str, extra: Vec<Value>) -> mlua::Result<()>
+@@ -125,12 +125,13 @@ fn fire(lua: &Lua, id: u32, script: &str, extra: Vec<Value>) -> mlua::Result<()>
      // when the guard drops, unwinds included.
      let _fire =
          super::handler_prof::armed().then(|| super::handler_prof::Fire::open(lua, id, script));
@@ -96,10 +134,11 @@ index 20b43cdd2..50ae82aaa 100644
      let ns = (started.elapsed().as_nanos() as u64)
          .saturating_sub(super::event_prof::nested_ns(lua).wrapping_sub(nested_before));
      super::event_prof::note_handler(lua, id, ns);
-@@ -146,6 +147,23 @@ pub(crate) fn invoke_with_globals(
+@@ -161,28 +162,58 @@ pub(crate) fn invoke_with_globals(
+     wrapper: Table,
      func: &Function,
      extra: Vec<Value>,
- ) -> mlua::Result<()> {
++) -> mlua::Result<()> {
 +    invoke_with_globals_mode(lua, wrapper, func, extra, false)
 +}
 +
@@ -109,7 +148,49 @@ index 20b43cdd2..50ae82aaa 100644
 +    func: &Function,
 +    extra: Vec<Value>,
 +    is_event: bool,
-+) -> mlua::Result<()> {
+ ) -> mlua::Result<()> {
+     // A protected call; the globals are put back before its outcome returns.
+     let handler = super::stdlib::error_function(lua);
+     if extra.len() <= 3 {
+-        let mut iter = extra.into_iter();
+-        let mut buf: [(&str, Value); 4] = [
+-            ("this", Value::Table(wrapper)),
++        let mut gbuf: [(&str, Value); 4] = [
++            ("this", Value::Table(wrapper.clone())),
+             ("arg1", Value::Nil),
+             ("arg2", Value::Nil),
+             ("arg3", Value::Nil),
+         ];
+-        let mut len = 1usize;
+-        while let Some(v) = iter.next() {
+-            buf[len].1 = v;
+-            len += 1;
++        let mut abuf: [Value; 5] = [
++            Value::Table(wrapper),
++            Value::Nil,
++            Value::Nil,
++            Value::Nil,
++            Value::Nil,
++        ];
++        let mut glen = 1usize;
++        let mut alen = 1usize;
++        if is_event {
++            abuf[alen] = lua.globals().get::<Value>("event").unwrap_or(Value::Nil);
++            alen += 1;
++        }
++        for v in extra {
++            abuf[alen] = v.clone();
++            alen += 1;
++            gbuf[glen].1 = v;
++            glen += 1;
+         }
+         return super::origin::within(super::origin::Origin::Script, || {
+             super::stdlib::with_capture(|| {
+-                lua.call_with_globals(func, &buf[..len], handler.as_ref())
++                lua.call_with_globals_args(func, &gbuf[..glen], &abuf[..alen], handler.as_ref())
+             })
+         });
+     }
 +    let mut args: Vec<Value> = Vec::with_capacity(2 + extra.len());
 +    args.push(Value::Table(wrapper.clone()));
 +    if is_event {
@@ -120,9 +201,9 @@ index 20b43cdd2..50ae82aaa 100644
      let mut globals: Vec<(&str, Value)> = Vec::with_capacity(2 + extra.len());
      globals.push(("this", Value::Table(wrapper)));
      let names: Vec<Cow<'static, str>> = (1..=extra.len()).map(arg_name).collect();
-@@ -155,6 +173,8 @@ pub(crate) fn invoke_with_globals(
-     // A protected call; the globals are put back before its outcome returns.
-     let handler = super::stdlib::error_function(lua);
+@@ -190,6 +221,8 @@ pub(crate) fn invoke_with_globals(
+         globals.push((name.as_ref(), v));
+     }
      super::origin::within(super::origin::Origin::Script, || {
 -        super::stdlib::with_capture(|| lua.call_with_globals(func, &globals, handler.as_ref()))
 +        super::stdlib::with_capture(|| {
