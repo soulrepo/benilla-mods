@@ -705,7 +705,8 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
             "NP_MaxBufferIncreaseMs", "NP_QueueSpellsOnCooldown", "NP_CooldownQueueWindowMs", "NP_RetryServerRejectedSpells",
             "NP_SpamProtectionEnabled", "NP_PreventMountingWhenBuffCapped", "NP_QueueOnSwingSpells",
             "NP_OnSwingBufferCooldownMs", "NP_QueueTargetingSpells", "NP_TargetingQueueWindowMs",
-            "NP_QuickcastTargetingSpells", "NP_QuickcastOnDoubleCast"] {
+            "NP_QuickcastTargetingSpells", "NP_QuickcastOnDoubleCast", "NP_ChannelLatencyReductionPercentage",
+            "NP_DoubleCastToEndChannelEarly", "NP_InterruptChannelsOutsideQueueWindow"] {
             any |= changed(name).is_some();
         }
         if any {
@@ -732,6 +733,9 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
                     targeting_window_ms: ms("NP_TargetingQueueWindowMs", 500),
                     quickcast_targeting: cvars.flag("NP_QuickcastTargetingSpells").unwrap_or(false),
                     quickcast_on_double_cast: cvars.flag("NP_QuickcastOnDoubleCast").unwrap_or(false),
+                    channel_latency_pct: ms("NP_ChannelLatencyReductionPercentage", 75),
+                    double_cast_ends_channel: cvars.flag("NP_DoubleCastToEndChannelEarly").unwrap_or(false),
+                    interrupt_channels_outside_window: cvars.flag("NP_InterruptChannelsOutsideQueueWindow").unwrap_or(false),
                 };
             }
         }

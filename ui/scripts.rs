@@ -15,6 +15,8 @@ pub static CANCELS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 /// *NoQueue cast skips the queue; the app writes whether a press is in the window and whether
 /// nothing is in the way (QueueScript).
 pub static FORCE_QUEUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// ChannelStopCastingNextTick's request, made while channeling, for the queue to take.
+pub static STOP_CHANNEL_NEXT_TICK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static NO_QUEUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static QUEUE_IN_WINDOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static QUEUE_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -47,6 +49,15 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|_, (force, no_queue): (bool, bool)| {
             FORCE_QUEUE.store(force, std::sync::atomic::Ordering::Relaxed);
             NO_QUEUE.store(no_queue, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        })?,
+    )?;
+    g.set(
+        "ChannelStopCastingNextTick",
+        lua.create_function(|_, ()| {
+            if CAST_NOW.lock().is_ok_and(|c| c.channeling) {
+                STOP_CHANNEL_NEXT_TICK.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             Ok(())
         })?,
     )?;

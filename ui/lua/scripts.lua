@@ -213,8 +213,6 @@ function CastSpellNoQueue(spell, book, unit)
     if not ok then error(err, 2) end
 end
 
--- Channels are never queued here, so there is no next tick to stop on.
-function ChannelStopCastingNextTick() end
 
 -- ── Range and usability ──────────────────────────────────────────────────────────────────
 -- The implicit targets IsSpellInRange measures (spell_scripts.cpp's validTargetTypes).

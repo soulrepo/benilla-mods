@@ -15,6 +15,12 @@
 //! meanwhile with terrain clicks ignored, and quickcast at the point under the cursor when it
 //! pops (NP_QueueTargetingSpells). NP_QuickcastTargetingSpells quickcasts every ground spell as
 //! it is cast, and NP_QuickcastOnDoubleCast a ground spell pressed again while its cursor is up.
+//!
+//! A channel ends here (checkForStopChanneling) once a spell is queued and its end, less
+//! NP_ChannelLatencyReductionPercentage of the latency, has come; after ChannelStopCastingNextTick
+//! (or a second press of the same spell within 350 ms, NP_DoubleCastToEndChannelEarly) a press is
+//! always in the window and the channel ends at its next tick. NP_InterruptChannelsOutsideQueueWindow
+//! lets a press outside the channel's window cast at once.
 
 use std::sync::Mutex;
 use std::time::Instant;
@@ -57,6 +63,9 @@ pub(crate) struct Settings {
     pub targeting_window_ms: u64,
     pub quickcast_targeting: bool,
     pub quickcast_on_double_cast: bool,
+    pub channel_latency_pct: u64,
+    pub double_cast_ends_channel: bool,
+    pub interrupt_channels_outside_window: bool,
 }
 
 pub(crate) static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
@@ -79,6 +88,9 @@ pub(crate) static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     targeting_window_ms: 500,
     quickcast_targeting: false,
     quickcast_on_double_cast: false,
+    channel_latency_pct: 75,
+    double_cast_ends_channel: false,
+    interrupt_channels_outside_window: false,
 });
 
 #[derive(Default)]
@@ -88,6 +100,12 @@ struct CastData {
     delay_end: u64,
     channeling: bool,
     channel_end: u64,
+    /// gCastData.channelStartMs / channelTickTimeMs / cancelChannelNextTick.
+    channel_start: u64,
+    channel_tick: u64,
+    cancel_next_tick: bool,
+    /// gLastCastData.attemptTimeMs, with `last_attempt` the double press's test.
+    last_attempt_at: u64,
     last_cast_start: u64,
     last_cast_time: u32,
     normal: Option<u32>,
@@ -130,6 +148,8 @@ struct CastData {
 
 static DATA: Mutex<Option<CastData>> = Mutex::new(None);
 static PLAYER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// GetLatencyMs: the world link's mean latency (GetNetStats'), 0 before a pong.
+static LATENCY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The player's descriptor words (nampower's unitdata), if published.
 fn player_words() -> Option<Vec<u32>> {
@@ -191,7 +211,12 @@ const NON_GCD_QUEUE_POPPED: i64 = 5;
 
 fn effective_cast_end(d: &CastData, s: &Settings) -> u64 {
     if d.channeling && s.queue_channeling {
-        return d.channel_end;
+        if !s.interrupt_channels_outside_window {
+            return d.channel_end;
+        }
+        if d.channel_end.saturating_sub(now()) < s.channel_window_ms {
+            return d.channel_end;
+        }
     }
     d.cast_end.max(d.delay_end)
 }
@@ -203,6 +228,9 @@ fn in_window(d: &CastData, s: &Settings, remaining_cast: u64, remaining_gcd: u64
 fn in_window_for(d: &CastData, s: &Settings, remaining_cast: u64, remaining_gcd: u64, t: u64, targeting: bool) -> bool {
     if d.channeling {
         if s.queue_channeling {
+            if d.cancel_next_tick {
+                return true;
+            }
             return d.channel_end.saturating_sub(t) < s.channel_window_ms;
         }
         return false;
@@ -225,10 +253,8 @@ fn gate(spell: u32, item: u32, cast_ms: u32) -> bool {
     }
     let s = *SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
     with(|d| {
+        take_stop_request(d);
         d.last_cast_time = cast_ms;
-        if d.casting_queued {
-            return true;
-        }
         // preventMountingWhenBuffCapped: a mount with 32 buffs up breaks the dismount.
         if s.prevent_mount_capped {
             let mounts = (0..3).any(|i| col(spell, 61 + i) == 6 && col(spell, 91 + i) == 78);
@@ -242,11 +268,26 @@ fn gate(spell: u32, item: u32, cast_ms: u32) -> bool {
                 }
             }
         }
+        // A second press of the same spell within 350 ms, 500 ms into a channel, ends it at its
+        // next tick (a retried cast is no press).
+        let t = now();
+        let retrying = d.casting_queued
+            && d.history.iter().find(|h| h.1 == spell).is_some_and(|h| d.retries.iter().any(|r| r.0 == h.0));
+        if d.channeling && !d.cancel_next_tick && !retrying && s.double_cast_ends_channel && d.channel_start > 0
+            && t.saturating_sub(d.channel_start) > 500
+            && d.last_attempt == spell && t.saturating_sub(d.last_attempt_at) < 350
+        {
+            d.cancel_next_tick = true;
+        }
+        d.last_attempt_at = t;
+        d.last_attempt = spell;
+        if d.casting_queued {
+            return true;
+        }
         // An on-swing spell is independent of the cast bar and the GCD.
         if col(spell, 6) & 0x4 != 0 {
             return true;
         }
-        let t = now();
         let gcd = on_gcd(spell);
         if gcd && d.cooldown_normal.is_some() {
             d.cooldown_normal = None;
@@ -260,7 +301,6 @@ fn gate(spell: u32, item: u32, cast_ms: u32) -> bool {
         let remaining_cast = effective_cast_end(d, &s).saturating_sub(t);
         let remaining_gcd = d.gcd_end.saturating_sub(t);
         let window = !special && in_window_for(d, &s, remaining_cast, remaining_gcd, t, targeting);
-        d.last_attempt = spell;
         // Items are not queued here.
         let no_queue = benilla_ui::script::octo_mods::nampower::scripts::NO_QUEUE.load(std::sync::atomic::Ordering::Relaxed);
         // A ground spell (Spell_C_CastSpellHook's targeting arm): held with its cursor up.
@@ -381,8 +421,7 @@ pub(crate) fn reset_cast() {
         d.cast_end = 0;
         d.cast_spell = 0;
         d.gcd_end = 0;
-        d.channeling = false;
-        d.channel_spell = 0;
+        reset_channel(d);
     });
 }
 /// Spell_C_SpellFailedHook's tail: the cooldown queue on NOT_READY, the retries and the buffer
@@ -529,23 +568,104 @@ pub(crate) fn on_swing_failed(spell: u32) {
 pub(crate) fn note_attempt(guid: u64) {
     with(|d| d.last_guid = guid);
 }
+/// checkForStopChanneling: with a spell queued, the channel ends here once its end less the
+/// latency reduction has come, or, after ChannelStopCastingNextTick, at its next tick (less the
+/// latency reduction, or the buffer when there is none).
+fn check_for_stop_channeling(d: &mut CastData, s: &Settings) {
+    if !s.queue_channeling || (d.normal.is_none() && d.non_gcd.is_empty()) {
+        return;
+    }
+    let t = now();
+    let mut remaining = d.channel_end.saturating_sub(t);
+    let latency = LATENCY.load(std::sync::atomic::Ordering::Relaxed);
+    let mut reduction = 0;
+    if latency > 0 && s.channel_latency_pct != 0 {
+        reduction = latency * s.channel_latency_pct / 100;
+        remaining = remaining.saturating_sub(reduction);
+    }
+    if remaining == 0 {
+        reset_channel(d);
+    } else if d.cancel_next_tick && d.channel_start > 0 && t.saturating_sub(d.channel_start) < 60_000 {
+        let buffer = if d.buffer == 0 { s.buffer_ms } else { d.buffer };
+        // The next tick, but not the one just past until the buffer has gone by.
+        let mut next = d.channel_start;
+        while next < t.saturating_sub(buffer) {
+            next += d.channel_tick.max(1);
+        }
+        let mut tick = next.saturating_sub(t);
+        if tick > 0 {
+            tick = if latency > 0 && s.channel_latency_pct != 0 {
+                tick.saturating_sub(reduction)
+            } else {
+                tick.saturating_sub(buffer)
+            };
+        }
+        if tick == 0 {
+            reset_channel(d);
+        }
+    }
+}
+
+/// Script_ChannelStopCastingNextTick (`STOP_CHANNEL_NEXT_TICK`, taken by the next attempt or
+/// frame): while channeling, the next press is queued and ends the channel at its next tick.
+fn take_stop_request(d: &mut CastData) {
+    use benilla_ui::script::octo_mods::nampower::scripts::STOP_CHANNEL_NEXT_TICK;
+    if STOP_CHANNEL_NEXT_TICK.swap(false, std::sync::atomic::Ordering::Relaxed) && d.channeling {
+        d.cancel_next_tick = true;
+    }
+}
+
+/// ResetChannelingFlags.
+fn reset_channel(d: &mut CastData) {
+    d.cancel_next_tick = false;
+    d.channeling = false;
+    d.channel_start = 0;
+    d.channel_end = 0;
+    d.channel_spell = 0;
+    d.channel_tick = 0;
+}
+
+/// SpellChannelStartHandlerHook: a channel of ours, its tick time from the first effect with an
+/// amplitude inside the duration, scaled as the duration is (haste). A far-sight channel (mind
+/// control and its kin) is not one.
 pub(crate) fn channel_start(spell: u32, duration_ms: u32) {
     with(|d| {
-        if duration_ms > 0 {
-            d.channeling = true;
-            d.channel_spell = spell;
-            d.channel_end = now() + u64::from(duration_ms);
-        } else {
-            d.channeling = false;
-            d.channel_spell = 0;
+        let farsight = col(spell, 7) & 0x2000 != 0 || matches!(spell, 19832 | 23014 | 13180);
+        if duration_ms == 0 || farsight || col(spell, 0) == 0 {
+            reset_channel(d);
+            return;
+        }
+        let t = now();
+        let duration = u64::from(duration_ms);
+        d.channeling = true;
+        d.channel_start = t;
+        d.channel_end = t + duration;
+        d.channel_spell = spell;
+        let mut original = benilla_ui::script::octo_mods::nampower::spell::duration_ms(spell);
+        // Arcane Missiles: its +1 s aura is a duration modifier.
+        if matches!(spell, 5143 | 5144 | 5145 | 8416 | 8417 | 10211 | 10212 | 25345)
+            && benilla_ui::script::octo_mods::nampower::data::apply_mod(spell, 1, 0.0) > 0.0
+        {
+            original += 1000;
+        }
+        let reduction = if original > 0 && original < 1_000_000 { duration as f32 / original as f32 } else { 1.0 };
+        let mut amplitude = u64::from(col(spell, 94));
+        if amplitude == 0 || amplitude > duration {
+            amplitude = u64::from(col(spell, 95));
+        }
+        if amplitude == 0 || amplitude > duration {
+            amplitude = u64::from(col(spell, 96));
+        }
+        d.channel_tick = (amplitude as f32 * reduction) as u64;
+        if d.channel_tick == 0 || d.channel_tick > duration {
+            d.channel_tick = duration;
         }
     });
 }
 pub(crate) fn channel_update(remaining_ms: u32) {
     with(|d| {
         if remaining_ms == 0 {
-            d.channeling = false;
-            d.channel_spell = 0;
+            reset_channel(d);
         } else {
             d.channel_end = now() + u64::from(remaining_ms);
         }
@@ -565,8 +685,13 @@ fn process_queues(
     clock: Option<Res<crate::ui_script::UiClock>>,
     me: Res<crate::net::SelfGuid>,
     occlusion: Option<Res<crate::target::PickOcclusion>>,
+    ping: Option<Res<crate::net::PingShared>>,
     mut last_ground: Local<Option<u32>>,
 ) {
+    if let Some(ping) = ping {
+        let ms = ping.0.lock().map_or(None, |c| c.avg_latency_ms()).unwrap_or(0);
+        LATENCY.store(u64::from(ms), std::sync::atomic::Ordering::Relaxed);
+    }
     if let (Some(o), Ok(mut p)) = (occlusion.as_deref(), crate::spell::OCTO_GROUND_POINT.lock()) {
         *p = o.point.map(benilla_assets::coords::bevy_to_wow);
     }
@@ -574,6 +699,13 @@ fn process_queues(
     use benilla_ui::script::octo_mods::nampower::scripts::{CastNow, CAST_NOW, QUEUE_IN_WINDOW, QUEUE_READY};
     use std::sync::atomic::Ordering::Relaxed;
     let s = *SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
+    // ISceneEndHook: is it time to end the channel?
+    with(|d| {
+        take_stop_request(d);
+        if d.channeling {
+            check_for_stop_channeling(d, &s);
+        }
+    });
     // GetCastInfo / GetCurrentCastingInfo's state, every time on the GetTime clock (seconds).
     if let Some(clock) = clock {
         with(|d| {
