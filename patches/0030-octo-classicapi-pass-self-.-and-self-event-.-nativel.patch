@@ -1,4 +1,4 @@
-From 7e855e2a9fb1e32435a55be39c3b0c4099026934 Mon Sep 17 00:00:00 2001
+From 6f7c842167e9e9f557ffcd8481f47c3348966205 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 14:03:57 +0100
 Subject: [PATCH] octo/classicapi: pass (self, ...) and (self, event, ...)
@@ -11,7 +11,7 @@ Subject: [PATCH] octo/classicapi: pass (self, ...) and (self, event, ...)
  3 files changed, 83 insertions(+), 20 deletions(-)
 
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index 92ddf081e..b52f5cb38 100644
+index c876f6096..b30e47677 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
 @@ -743,6 +743,16 @@ impl Vm {
@@ -44,10 +44,10 @@ index 92ddf081e..b52f5cb38 100644
                  Err(e) => Err(e.value),
              }
 diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
-index a7ccff8c5..ff705fc98 100644
+index 2f989c71c..a57890aaf 100644
 --- a/crates/benilla-mlua/src/lib.rs
 +++ b/crates/benilla-mlua/src/lib.rs
-@@ -1080,32 +1080,47 @@ impl Lua {
+@@ -1100,32 +1100,47 @@ impl Lua {
          func: &Function,
          globals: &[(&str, Value)],
          handler: Option<&Function>,
@@ -100,10 +100,10 @@ index a7ccff8c5..ff705fc98 100644
                  .map_err(|e| self.error_from(e))
          }
      }
-@@ -1149,8 +1164,10 @@ impl Lua {
+@@ -1223,8 +1238,10 @@ impl Lua {
+         }
+         let err_v = vm.heap.table(reg).get_str(err_k);
          let handler = matches!(err_v.unpack(), V::Func(_)).then_some(err_v);
-         let this_k = vm.heap.intern(b"this");
-         let arg1_k = vm.heap.intern(b"arg1");
 -        let sets = [(this_k, wrapper), (arg1_k, benilla_lua::Value::Num(elapsed))];
 -        vm.call_with_globals(func, &sets, handler)
 +        let elapsed_v = benilla_lua::Value::Num(elapsed);
