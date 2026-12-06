@@ -24,7 +24,7 @@ const CHUNKS: &[(&str, &str)] = &[
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     crate::script::glue::octo_add_events(&[
-        "SPELL_START_SELF", "SPELL_START_OTHER", "SPELL_GO_SELF", "SPELL_GO_OTHER",
+        "SPELL_QUEUE_EVENT", "SPELL_START_SELF", "SPELL_START_OTHER", "SPELL_GO_SELF", "SPELL_GO_OTHER",
         "SPELL_FAILED_OTHER", "SPELL_DELAYED_SELF", "SPELL_DELAYED_OTHER",
         "BUFF_ADDED_SELF", "BUFF_ADDED_OTHER", "BUFF_REMOVED_SELF", "BUFF_REMOVED_OTHER",
         "DEBUFF_ADDED_SELF", "DEBUFF_ADDED_OTHER", "DEBUFF_REMOVED_SELF", "DEBUFF_REMOVED_OTHER",
