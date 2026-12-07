@@ -188,7 +188,7 @@ local STOCK = {} -- a command's answer that hands the call on to the stock UnitX
 COMMANDS["nop"] = function() return true end
 COMMANDS["version"] = function(_, what)
     if what == "coffTimeDateStamp" then return BUILD_STAMP end
-    if what == "additionalInformation" then return "Konaka-main" end
+    if what == "additionalInformation" then return "benilla port" end
     return STOCK
 end
 COMMANDS["distanceBetween"] = function(n, a, b, meter)
@@ -210,6 +210,7 @@ COMMANDS["behindThreshold"] = function(n, sub, v)
     end
     return settings.behindThreshold
 end
+COMMANDS["gameLocale"] = function() return __unitxp_locale() end
 -- benilla-octo: not UnitXP_SP3's; the positions the board holds.
 COMMANDS["unitPosition"] = function(_, u) return __unitxp_position(u or "player") end
 COMMANDS["cameraPosition"] = function() return __unitxp_camera() end

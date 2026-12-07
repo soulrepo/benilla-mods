@@ -11,9 +11,12 @@ UnitXP_SP3 for benilla-octo: `UnitXP(command, ...)` over the stock `UnitXP(unit)
   name), `onEvent`, `notify`, `screenshot`, `weatherAlwaysClear`, `FPScap`/`backgroundFPScap`.
 - The mod's other switches and numbers (camera, nameplates, combat text) answer as the mod does,
   with its defaults and bounds, but change nothing yet.
-- Not ported: `gameLocale`, `performanceProfile`, `debug`. `behind` turns a fighting creature to
-  face its target without the mod's check that the two see each other. `unitPosition` and
-  `cameraPosition` are benilla's, not the mod's.
+- `gameLocale` answers the client's locale index. `behind` turns a fighting creature to face its
+  target when the two see each other, measured by the same chest-high ray as the player's sight.
+  `version additionalInformation` answers "benilla port".
+- Not ported: `performanceProfile` (timings of the DLL's own hooks) and `debug` (a socket to an
+  external Lua debugger). `inSight` between two units neither of which is the player answers nil.
+  `unitPosition` and `cameraPosition` are benilla's, not the mod's.
 
 The app half (`app/mod.rs`) publishes every nearby unit's position, facing, reach and line of
 sight each frame; the UI half (`ui/mod.rs`, `ui/lua/unitxp.lua`) answers from that board.

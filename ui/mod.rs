@@ -22,6 +22,9 @@ pub struct UnitGeo {
     /// Nothing solid between the player's and this unit's chest; `None` when not measured
     /// (too far, or the world is not loaded there).
     pub in_sight: Option<bool>,
+    /// Whether this unit and the unit it targets see each other; `None` when not measured (it is
+    /// not a creature fighting, or too far).
+    pub target_in_sight: Option<bool>,
     /// Radians between the camera's forward and the direction to the unit.
     pub view_angle: f32,
     /// What the unit targets (0 none), whether it is fighting, whether it moved this frame.
@@ -118,15 +121,20 @@ fn metered(a: &UnitGeo, b: &UnitGeo, meter: &str) -> f64 {
 }
 
 /// The flat angle between `subject`'s forward and the direction to `other`: 0 dead ahead. As the
-/// mod does, a creature fighting in place faces its target, whatever its facing field says (the
-/// server does not update it mid-fight).
+/// mod does, a creature fighting in place faces its target when the two see each other, whatever
+/// its facing field says (the server does not update it mid-fight).
 fn rear_angle(subject: &UnitGeo, other: &UnitGeo, board: &Board) -> f32 {
     let (dx, dy) = (other.pos[0] - subject.pos[0], other.pos[1] - subject.pos[1]);
     if dx == 0.0 && dy == 0.0 {
         return 0.0;
     }
     let mut forward = subject.facing;
-    if !subject.is_player && subject.in_combat && !subject.moving && subject.target != 0 {
+    if !subject.is_player
+        && subject.in_combat
+        && !subject.moving
+        && subject.target != 0
+        && subject.target_in_sight == Some(true)
+    {
         if let Some(t) = board.units.get(&subject.target) {
             let (tx, ty) = (t.pos[0] - subject.pos[0], t.pos[1] - subject.pos[1]);
             if tx != 0.0 || ty != 0.0 {
@@ -253,6 +261,11 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
+    // __unitxp_locale() -> the client's locale index (`[0xc0e080]`), UnitXP's gameLocale.
+    g.set(
+        "__unitxp_locale",
+        lua.create_function(|lua, ()| Ok(lua.app_data_ref::<Model>().map_or(0, |m| m.locale) as f64))?,
+    )?;
     // __unitxp_fps(foreground, background): the frame caps, 0 for none.
     g.set(
         "__unitxp_fps",
@@ -275,4 +288,30 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
 
     lua.load(include_str!("lua/unitxp.lua")).set_name("@UnitXP_SP3\\unitxp.lua").exec()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A creature fighting in place faces its target only when the two see each other
+    /// (inSight.cpp's `UnitXP_behind`); otherwise its facing field stands.
+    #[test]
+    fn a_fighting_creature_faces_its_target_only_in_sight() {
+        const MOB: u64 = 0xF130_0000_0000_0001;
+        const TANK: u64 = 0x2;
+        let mut board = Board::default();
+        // The mob faces north (+x); its target stands south of it, I stand north of it.
+        let tank = UnitGeo { pos: [-3.0, 0.0, 0.0], is_player: true, ..Default::default() };
+        let me = UnitGeo { pos: [3.0, 0.0, 0.0], is_player: true, ..Default::default() };
+        board.units.insert(TANK, tank);
+        let mut mob = UnitGeo { in_combat: true, target: TANK, ..Default::default() };
+        mob.target_in_sight = Some(true);
+        let behind = |mob: &UnitGeo| rear_angle(mob, &me, &board) >= std::f32::consts::FRAC_PI_2;
+        assert!(behind(&mob), "facing the tank, I am at its back");
+        mob.target_in_sight = Some(false);
+        assert!(!behind(&mob), "not seeing the tank, its facing field stands: I am before it");
+        mob.target_in_sight = None;
+        assert!(!behind(&mob), "not measured: the facing field");
+    }
 }

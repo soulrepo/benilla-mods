@@ -27,7 +27,12 @@ test("nop, version, and the stock UnitXP under it", { function()
     check_eq("nop", UnitXP("nop", "nop"), true)
     local stamp = UnitXP("version", "coffTimeDateStamp")
     check("coffTimeDateStamp is a time stamp", type(stamp) == "number" and stamp > 1.5e9, stamp)
-    check_eq("additionalInformation", UnitXP("version", "additionalInformation"), "Konaka-main")
+    check_eq("additionalInformation names the port", UnitXP("version", "additionalInformation"), "benilla port")
+    -- gameLocale: the client's locale index, the row of GetLocale's name.
+    local LOCALES = { "enUS", "koKR", "frFR", "deDE", "zhCN", "zhTW", "esES", "xxYY" }
+    local index = UnitXP("gameLocale", "query")
+    check("gameLocale is GetLocale's index", type(index) == "number" and LOCALES[index + 1] == GetLocale(),
+        { index, GetLocale() })
     -- A first argument that is no command is the stock UnitXP(unit), extra arguments or not.
     check("UnitXP(player) is the experience", type(UnitXP("player")) == "number", UnitXP("player"))
     check_eq("UnitXP(player, x) too", UnitXP("player", "x"), UnitXP("player"))

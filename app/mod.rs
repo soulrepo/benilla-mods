@@ -59,6 +59,8 @@ fn publish(
     collide: benilla_world::collision::WorldCollision,
     time: Res<Time>,
     mut sight: Local<HashMap<u64, (f32, bool)>>,
+    mut target_sight: Local<HashMap<(u64, u64), (f32, bool)>>,
+    mut fighting: Local<Vec<(u64, Vec3, u64)>>,
     mut last_pos: Local<HashMap<u64, Vec3>>,
 ) {
     let Ok((me_guid, me_tf)) = me.single() else { return };
@@ -72,6 +74,7 @@ fn publish(
     let board_range_sq = BOARD_RANGE * BOARD_RANGE;
     let sight_range_sq = SIGHT_RANGE * SIGHT_RANGE;
 
+    fighting.clear();
     with_board_mut(|board| {
         board.me = me_guid.0;
         board.camera = cam_wow;
@@ -116,6 +119,12 @@ fn publish(
                     (to != Vec3::ZERO).then(|| fwd.dot(to).clamp(-1.0, 1.0).acos())
                 })
                 .unwrap_or(0.0);
+            let target = store.0.unit_target().unwrap_or(0);
+            let in_combat = store.0.unit_flags() & 0x0008_0000 != 0;
+            let is_player = benilla_protocol::guid::is_player(guid.0);
+            if !is_player && in_combat && target != 0 && target != me_guid.0 && d2 <= sight_range_sq {
+                fighting.push((guid.0, tf.translation, target));
+            }
             board.units.insert(
                 guid.0,
                 UnitGeo {
@@ -123,16 +132,45 @@ fn publish(
                     facing,
                     combat_reach: store.0.unit_combat_reach(),
                     bounding_radius: store.0.unit_bounding_radius(),
-                    is_player: benilla_protocol::guid::is_player(guid.0),
+                    is_player,
                     in_sight,
+                    // A unit fighting me sees me as I see it; the others are measured below.
+                    target_in_sight: (target == me_guid.0).then_some(in_sight).flatten(),
                     view_angle,
-                    target: store.0.unit_target().unwrap_or(0),
-                    in_combat: store.0.unit_flags() & 0x0008_0000 != 0,
+                    target,
+                    in_combat,
                     moving: last_pos
                         .insert(guid.0, tf.translation)
                         .is_some_and(|p| p.distance_squared(tf.translation) > 1e-4),
                 },
             );
+        }
+        // A fighting creature and its target (not me): whether they see each other, which
+        // `behind` asks before it turns the creature to face its target (inSight.cpp). The same
+        // chest-high ray as the player's sight, each pair at most every SIGHT_EVERY.
+        for &(guid, at, target) in fighting.iter() {
+            let Some(t) = board.units.get(&target) else { continue };
+            let to = benilla_assets::coords::wow_to_bevy(t.pos);
+            let fresh = target_sight
+                .get(&(guid, target))
+                .filter(|(when, _)| now - when < SIGHT_EVERY)
+                .map(|s| s.1);
+            let clear = fresh.unwrap_or_else(|| {
+                let (from, to) = (at + Vec3::Y * CHEST, to + Vec3::Y * CHEST);
+                let span = to - from;
+                let clear = match Dir3::new(span) {
+                    Ok(dir) => !collide.ray_body_blocked(from, dir, (span.length() - 0.5).max(0.0)),
+                    Err(_) => true,
+                };
+                target_sight.insert((guid, target), (now, clear));
+                clear
+            });
+            if let Some(u) = board.units.get_mut(&guid) {
+                u.target_in_sight = Some(clear);
+            }
+        }
+        if target_sight.len() > 512 {
+            target_sight.retain(|(g, _), _| board.units.contains_key(g));
         }
         if sight.len() > 512 {
             sight.retain(|g, _| board.units.contains_key(g));
