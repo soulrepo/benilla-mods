@@ -164,17 +164,19 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
-    // __unitxp_behind(u1, u2) -> u1 is in u2's rear half; nil when either is not on the board.
+    // __unitxp_behind(u1, u2 [, threshold]) -> u1 is at least `threshold` radians (behindThreshold,
+    // a quarter turn by default) off u2's forward; nil when either is not on the board.
     g.set(
         "__unitxp_behind",
-        lua.create_function(|lua, (t1, t2): (String, String)| {
+        lua.create_function(|lua, (t1, t2, threshold): (String, String, Option<f32>)| {
             let (Some((g1, a)), Some((g2, b))) = (geo(lua, &t1), geo(lua, &t2)) else {
                 return Ok(None);
             };
             if g1 == g2 {
                 return Ok(None);
             }
-            Ok(read(|board| rear_angle(&b, &a, board) >= std::f32::consts::FRAC_PI_2))
+            let threshold = threshold.unwrap_or(std::f32::consts::FRAC_PI_2);
+            Ok(read(|board| rear_angle(&b, &a, board) >= threshold))
         })?,
     )?;
 

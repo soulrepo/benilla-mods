@@ -9,7 +9,6 @@ local settings = {
     farRange = 41, rangeCone = 2.2, inCombatFilter = true,
     FPScap = 0, backgroundFPScap = 0,
 }
-local switches = {}
 
 -- ── Targeting ────────────────────────────────────────────────────────────────────────────────
 
@@ -175,78 +174,108 @@ local function target_mode(sub, arg)
 end
 
 -- ── The dispatcher ───────────────────────────────────────────────────────────────────────────
+-- As dllmain.cpp's detoured_UnitXP: each command's values, bounds and defaults; a subcommand it
+-- does not know answers nil, and a command it does not know is the stock UnitXP(unit).
+
+-- Whether the mod's own drawing (combat text, debug text) is up: the second value some commands
+-- give (scene_isEnabled).
+local SCENE = true
+local HALF_PI = math.pi / 2
 
 local COMMANDS = {}
+local STOCK = {} -- a command's answer that hands the call on to the stock UnitXP
 
 COMMANDS["nop"] = function() return true end
-COMMANDS["version"] = function(what)
+COMMANDS["version"] = function(_, what)
     if what == "coffTimeDateStamp" then return BUILD_STAMP end
-    if what == "additionalInformation" then return "benilla native UnitXP_SP3" end
-    return BUILD_STAMP
+    if what == "additionalInformation" then return "Konaka-main" end
+    return STOCK
 end
-COMMANDS["distanceBetween"] = function(a, b, meter)
-    if not (a and b) then return nil end
-    return __unitxp_distance(a, b, meter)
+COMMANDS["distanceBetween"] = function(n, a, b, meter)
+    if n < 2 then return STOCK end
+    return __unitxp_distance(a, b, n >= 3 and meter or nil)
 end
-COMMANDS["inSight"] = function(a, b)
-    if not (a and b) then return nil end
+COMMANDS["inSight"] = function(n, a, b)
+    if n < 2 then return STOCK end
     return __unitxp_insight(a, b)
 end
-COMMANDS["behind"] = function(a, b)
-    if not (a and b) then return nil end
-    return __unitxp_behind(a, b)
+settings.behindThreshold = HALF_PI
+COMMANDS["behind"] = function(n, a, b)
+    if n < 2 then return STOCK end
+    return __unitxp_behind(a, b, settings.behindThreshold)
 end
-COMMANDS["unitPosition"] = function(u) return __unitxp_position(u or "player") end
+COMMANDS["behindThreshold"] = function(n, sub, v)
+    if sub == "set" and n >= 2 and tonumber(v) then
+        settings.behindThreshold = math.min(math.max(tonumber(v), 0), math.pi)
+    end
+    return settings.behindThreshold
+end
+-- benilla-octo: not UnitXP_SP3's; the positions the board holds.
+COMMANDS["unitPosition"] = function(_, u) return __unitxp_position(u or "player") end
 COMMANDS["cameraPosition"] = function() return __unitxp_camera() end
-COMMANDS["target"] = function(sub, arg) return target_mode(sub, arg) end
--- FPScap(n) / backgroundFPScap(n): the frame caps the app half applies, 0 for none; the mod
--- floors a set cap at 8 frames.
-local function cap(v)
+COMMANDS["target"] = function(_, sub, arg) return target_mode(sub, arg) end
+
+-- FPScap(n) / backgroundFPScap(n): below 1 none (0), at most 500; anything but a number asks.
+local function cap(key, v)
     v = tonumber(v)
-    if not v then return nil end
-    if v > 0 and v < 8 then v = 8 end
-    return math.floor(v)
+    if v then
+        if v < 1 then v = 0 elseif v > 500 then v = 500 else v = math.floor(v) end
+        settings[key] = v
+        __unitxp_fps(settings.FPScap, settings.backgroundFPScap)
+    end
+    return settings[key]
 end
-COMMANDS["FPScap"] = function(v)
-    local n = cap(v)
-    if n then settings.FPScap = n; __unitxp_fps(settings.FPScap, settings.backgroundFPScap) end
-    return settings.FPScap
-end
-COMMANDS["backgroundFPScap"] = function(v)
-    local n = cap(v)
-    if n then settings.backgroundFPScap = n; __unitxp_fps(settings.FPScap, settings.backgroundFPScap) end
-    return settings.backgroundFPScap
-end
-COMMANDS["notify"] = function() return true end
-COMMANDS["timer"] = function() return nil end
--- The mod's on/off switches: "enable"/"disable" set one, anything else asks. Remembered only.
-for _, name in ipairs({ "modernNameplateDistance", "hideEXPtext", "hideCritterNameplate",
-    "prioritizeTargetNameplate", "prioritizeMarkedNameplate", "nameplateCombatFilter",
-    "showInCombatNameplatesNearPlayer", "cameraFollowTarget", "cameraOrganicSmooth",
-    "cameraPinHeight", "combatTextSP3" }) do
+COMMANDS["FPScap"] = function(_, v) return cap("FPScap", v) end
+COMMANDS["backgroundFPScap"] = function(_, v) return cap("backgroundFPScap", v) end
+
+-- The on/off switches, each one boolean: "enable" and "disable" set it, anything else asks.
+-- Remembered only: benilla does not draw what they switch.
+local switches = {
+    modernNameplateDistance = true, hideCritterNameplate = true, prioritizeTargetNameplate = false,
+    prioritizeMarkedNameplate = false, nameplateCombatFilter = false,
+    showInCombatNameplatesNearPlayer = false, cameraFollowTarget = false,
+    cameraOrganicSmooth = true, cameraPinHeight = false, hideEXPtext = false,
+}
+for name in pairs(switches) do
     local key = name -- 5.0 shares loop variables: copy for the closure
-    COMMANDS[key] = function(v, w)
-        if v == "debugText" then return "benilla: not drawn by the mod" end
-        if v == "setFontSize" or v == "setFontName" or v == "setNameplateHeight" then
-            switches[key .. v] = w
-            return w
-        end
-        if v == "enable" or v == true or v == "disableRain" or v == "disableSnow" then
-            switches[key] = true
-        elseif v == "disable" or v == false or v == "enableRain" or v == "enableSnow" then
-            switches[key] = false
-        end
-        -- the second value: whether the mod's own drawing is up (no debug text wanted)
-        return switches[key] or false, true
+    COMMANDS[key] = function(_, v)
+        if v == "enable" then switches[key] = true elseif v == "disable" then switches[key] = false end
+        return switches[key]
     end
 end
+
+-- combatTextSP3: the value set, then whether the mod draws; nil for anything else.
+local combat_text = { on = false, size = 36, height = 0, font = "" }
+COMMANDS["combatTextSP3"] = function(n, v, w)
+    if v == "enable" or v == "disable" then
+        combat_text.on = v == "enable"
+        return combat_text.on, SCENE
+    elseif v == "setFontSize" and n >= 2 and tonumber(w) then
+        combat_text.size = math.floor(math.min(math.max(tonumber(w), 10), 100))
+        return combat_text.size, SCENE
+    elseif v == "setNameplateHeight" and n >= 2 and tonumber(w) then
+        combat_text.height = math.min(math.max(tonumber(w), 0), 256)
+        return combat_text.height, SCENE
+    elseif v == "setFontName" and n >= 2 and (type(w) == "string" or type(w) == "number") then
+        combat_text.font = tostring(w)
+        return combat_text.font, SCENE
+    elseif v == "debugText" then
+        return "benilla: not drawn by the mod", SCENE
+    end
+    return nil
+end
+COMMANDS["addCombatText"] = function(n)
+    if n < 5 then return STOCK end
+    return SCENE
+end
+
 -- weatherAlwaysClear (weather.cpp): "enable"/"disable" clear all three kinds or none,
 -- "enable<Kind>"/"disable<Kind>" let one through or clear it; anything else asks, three booleans,
 -- whether rain, snow and sandstorm show. The core's weather reads the bits.
 do
     local KIND = { Rain = 1, Snow = 2, Sandstorm = 4 }
     local cleared = 0
-    COMMANDS["weatherAlwaysClear"] = function(v)
+    COMMANDS["weatherAlwaysClear"] = function(_, v)
         if v == "enable" then cleared = 7
         elseif v == "disable" then cleared = 0
         elseif type(v) == "string" then
@@ -272,26 +301,113 @@ do
     end
 end
 
--- Camera numbers: ("set", value) stores, anything else asks.
-for _, name in ipairs({ "cameraVerticalDisplacement", "cameraHeight", "cameraPitch",
-    "cameraHorizontalDisplacement" }) do
-    local key = name
-    COMMANDS[key] = function(v, w)
-        if v == "set" and tonumber(w) then settings[key] = tonumber(w) end
-        return settings[key] or 0
+-- Camera numbers: ("set", number) stores within the bounds, anything else asks. cameraHeight and
+-- cameraVerticalDisplacement are one number (the vertical addend) with their own bounds.
+do
+    local camera = { vertical = 0, horizontal = 0, pitch = 0 }
+    local function number(key, lo, hi)
+        return function(n, v, w)
+            if v == "set" and n >= 2 and tonumber(w) then
+                camera[key] = math.min(math.max(tonumber(w), lo), hi)
+            end
+            return camera[key]
+        end
+    end
+    COMMANDS["cameraHeight"] = number("vertical", 0, 4)
+    COMMANDS["cameraVerticalDisplacement"] = number("vertical", -1, 4)
+    COMMANDS["cameraHorizontalDisplacement"] = number("horizontal", -4, 4)
+    COMMANDS["cameraPitch"] = number("pitch", 0, 0.3)
+end
+
+-- onEvent: the four the mod's addon forwards answer true, anything else nil.
+local ON_EVENT = { PLAYER_ENTERING_WORLD = true, PLAYER_LEAVING_WORLD = true,
+    PLAYER_REGEN_ENABLED = true, PLAYER_REGEN_DISABLED = true }
+COMMANDS["onEvent"] = function(_, e) return ON_EVENT[e] end
+
+-- notify: the taskbar flash answers true, a system sound whether it played (none does here).
+COMMANDS["notify"] = function(n, v)
+    if v == "taskbarIcon" then return true end
+    if v == "systemSound" and n >= 2 then return false end
+    return nil
+end
+
+-- screenshot: "perfect" picks png (1), anything else jpg (0); the file type answered.
+local screenshot_type = 0
+COMMANDS["screenshot"] = function(_, v)
+    screenshot_type = v == "perfect" and 1 or 0
+    return screenshot_type
+end
+
+-- timer (cpptime.h): ("arm", after ms, period ms, "globalFunction") answers an id, counting up
+-- from 1; the function is called with the id when due, each frame at most once, and again each
+-- period (0: once, then the timer is gone). ("disarm", id) answers whether there was one,
+-- ("size") how many there are.
+do
+    local timers, count, next_id, frame = {}, 0, 1, nil
+    local function run()
+        local now = GetTime()
+        local due = {}
+        for id, t in pairs(timers) do
+            if now >= t.at then table.insert(due, id) end
+        end
+        table.sort(due)
+        for _, id in ipairs(due) do
+            local t = timers[id]
+            if t then
+                if t.period > 0 then
+                    t.at = now + t.period
+                else
+                    timers[id] = nil
+                    count = count - 1
+                end
+                local f = getglobal(t.handler)
+                if type(f) == "function" then pcall(f, id) end
+            end
+        end
+    end
+    COMMANDS["timer"] = function(n, v, after, period, handler)
+        if v == "arm" and n >= 4 and tonumber(after) and tonumber(period)
+            and (type(handler) == "string" or type(handler) == "number") then
+            if not frame then
+                frame = CreateFrame("Frame")
+                frame:SetScript("OnUpdate", run)
+            end
+            local id = next_id
+            next_id = next_id + 1
+            timers[id] = { at = GetTime() + math.max(0, tonumber(after)) / 1000,
+                period = math.max(0, tonumber(period)) / 1000, handler = tostring(handler) }
+            count = count + 1
+            return id
+        elseif v == "disarm" and n >= 2 and tonumber(after) then
+            local id = tonumber(after)
+            if timers[id] then
+                timers[id] = nil
+                count = count - 1
+                return true
+            end
+            return false
+        elseif v == "size" then
+            return count
+        end
+        return nil
     end
 end
-COMMANDS["addCombatText"] = function() return true end
-COMMANDS["screenshot"] = function() return true end
-COMMANDS["onEvent"] = function() return nil end
 
--- The mod's gate: two or more arguments make a command; an unknown command, or one argument,
--- is the stock UnitXP(unit).
-function UnitXP(command, a, b, c, d)
-    if a ~= nil and type(command) == "string" then
-        local f = COMMANDS[command]
-        if f then return f(a, b, c, d) end
+-- A command's values, or the stock UnitXP(unit) where it hands the call on (nils kept: 5.0's
+-- unpack honours `arg.n`).
+local function answer(command, a, ...)
+    if a == STOCK then
+        if stock then return stock(command) end
+        return 0
     end
+    return a, unpack(arg)
+end
+
+-- The mod's gate: a command word and at least one more argument make a command; an unknown
+-- command, or one argument, is the stock UnitXP(unit).
+function UnitXP(command, ...)
+    local f = type(command) == "string" and arg.n >= 1 and COMMANDS[command]
+    if f then return answer(command, f(arg.n, unpack(arg))) end
     if stock then return stock(command) end
     return 0
 end
