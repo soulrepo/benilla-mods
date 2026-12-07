@@ -37,5 +37,11 @@ is the reference.
 | `SetRaidTarget(unit, i, local)`, `frame:GetName(1)` | done |
 | `GetSoundDevices`, `GetNumSoundDrivers`, `GetLoadedSoundDriver`, `GetSoundDriverName` (the output devices) | done |
 | CVars `LootSparkle`, `HealingText`, `SelectionCircleStyle`, `NameplateMotion`, `BackgroundSound` | done |
-| `UNIT_CASTEVENT` (START, CAST, CHANNEL at the go, FAIL, MAINHAND/OFFHAND swings; target "" unless held) | done (app half), untested in-game |
+| `UNIT_CASTEVENT` (START, CAST, CHANNEL at the go, FAIL, MAINHAND/OFFHAND swings; target "" unless held) | done, tested in-game |
 | `RAW_COMBATLOG` (and combat lines naming a pet or guardian "Name (Owner)"), `CREATE_CHATBUBBLE` | done (core patch) |
+
+## In-game tests
+
+`tests/ingame/` holds the in-game tests: a headless client logs in to a local vmangos and checks
+the functions, unit tokens, events and CVars above against a live world. Run them from the octo
+tools with `octo/ingame/run superwow` (see `octo/ingame/README.md` there).
