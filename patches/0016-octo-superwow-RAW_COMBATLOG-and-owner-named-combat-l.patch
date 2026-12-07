@@ -1,4 +1,4 @@
-From e2b4a0a2394edbcef6dacf0574056adf5a31012f Mon Sep 17 00:00:00 2001
+From ed4fd24c208e82f719e87c616a6078525d803c17 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 4 Dec 2026 20:15:18 +0100
 Subject: [PATCH] octo/superwow: RAW_COMBATLOG and owner-named combat lines,

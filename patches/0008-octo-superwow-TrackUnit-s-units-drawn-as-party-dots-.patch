@@ -1,4 +1,4 @@
-From a82610435d7d80f192ab3e46739f90d5ceec3d0c Mon Sep 17 00:00:00 2001
+From 2e06b3ee0bc625dc49053e58c9603334ebe233d2 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 20:53:50 +0100
 Subject: [PATCH] octo/superwow: TrackUnit's units drawn as party dots on the
@@ -11,7 +11,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 35 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-app/src/minimap/blips/dots.rs b/crates/benilla-app/src/minimap/blips/dots.rs
-index e4eaeb89d..90829fa63 100644
+index b58ea0836..6cf125011 100644
 --- a/crates/benilla-app/src/minimap/blips/dots.rs
 +++ b/crates/benilla-app/src/minimap/blips/dots.rs
 @@ -17,7 +17,7 @@ use crate::net::{GuidIndex, NetEntity, ObjectStore};
@@ -23,7 +23,7 @@ index e4eaeb89d..90829fa63 100644
  };
  
  /// The quest dot's quad, 8 px (`0xbc82a8`, frozen by the ctor); the per-cell scale table
-@@ -316,8 +316,41 @@ pub(in crate::minimap) fn emit_party_dots(
+@@ -336,8 +336,41 @@ pub(in crate::minimap) fn emit_party_dots(
              hover.push(block, BlipName::Unit(guid), false);
          }
      }
@@ -66,7 +66,7 @@ index e4eaeb89d..90829fa63 100644
  mod tests {
      use super::*;
 diff --git a/crates/benilla-app/src/minimap/blips/mod.rs b/crates/benilla-app/src/minimap/blips/mod.rs
-index e90292d17..c319c71eb 100644
+index 955761a44..38e7efb38 100644
 --- a/crates/benilla-app/src/minimap/blips/mod.rs
 +++ b/crates/benilla-app/src/minimap/blips/mod.rs
 @@ -35,6 +35,7 @@

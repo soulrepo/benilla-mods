@@ -1,4 +1,4 @@
-From 23dcf1d0bba16dbc0919fd765cb408331d2fdf2f Mon Sep 17 00:00:00 2001
+From b7c64a45915c60930a4fc3bab2a17495974f16d8 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 09:18:05 +0100
 Subject: [PATCH] octo/superwow: nameplate and chat-bubble reach, and the mods'
@@ -75,7 +75,7 @@ index eafc0de8e..803734a44 100644
      });
  
 diff --git a/crates/benilla-app/src/vplates.rs b/crates/benilla-app/src/vplates.rs
-index fa068f102..249c3268d 100644
+index 172b64c81..dd7c01484 100644
 --- a/crates/benilla-app/src/vplates.rs
 +++ b/crates/benilla-app/src/vplates.rs
 @@ -129,6 +129,10 @@ const RAID_ICON_SIZE: f32 = 0.02;
@@ -89,17 +89,17 @@ index fa068f102..249c3268d 100644
  /// `CreatureType.dbc` id 11, Totem: a friendly one gets no plate (`0x60f757` `cmp eax,0xb`).
  const CREATURE_TYPE_TOTEM: u32 = 11;
  /// Deviation: the reference dims non-target plates to `0x7F`; raised because that fades them too
-@@ -555,7 +559,9 @@ fn drive_vplates(
-                 continue;
+@@ -567,7 +571,9 @@ fn drive_vplates(
              }
-             // Measured from the camera's unit (`0x60f780`-`0x60f7b8`).
+             // Measured from the camera's unit (`0x60f780`-`0x60f7b8`); check distance before
+             // `world.drawn.unit` so distant units skip visibility/children lookups.
 -            if (tf.translation - centre_pos).length_squared() > MAX_DIST_SQ {
 +            let reach = f32::from_bits(OCTO_PLATE_RANGE.load(std::sync::atomic::Ordering::Relaxed));
 +            let max_sq = if reach > 0.0 { reach * reach } else { MAX_DIST_SQ };
 +            if (tf.translation - centre_pos).length_squared() > max_sq {
                  continue;
              }
-             // Behind the camera or outside the viewport there is no plate: `0x60f600` destroys it
+             // Behind the camera by a generous margin (covering tall models/mounts) skips both
 -- 
 2.56.1
 

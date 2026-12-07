@@ -1,4 +1,4 @@
-From 80e4a83158e5bc71bf65985d560efd8dc73f4d64 Mon Sep 17 00:00:00 2001
+From abf41d483508044404d59d70fcf7c88de8c5c5cd Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 10:05:54 +0100
 Subject: [PATCH] octo/superwow: a 0x<hex> guid is a unit token
@@ -14,10 +14,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 33 insertions(+), 2 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index a70415095..43cfa24f1 100644
+index 6ee1828f1..8ca6620c1 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
-@@ -1327,7 +1327,9 @@ impl Model {
+@@ -1452,7 +1452,9 @@ impl Model {
      /// a hop is the app's to push, base by base, and reads nothing here.
      fn chained_unit(&self, token: &str) -> Option<&UnitState> {
          match parse_unit_token(token) {

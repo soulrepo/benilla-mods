@@ -1,4 +1,4 @@
-From 3f1f52529f9174996b4ba26495f07a995085f568 Mon Sep 17 00:00:00 2001
+From afb4e7ad0277dc8b4095085a1171e0ac5d3ded21 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 20:49:45 +0100
 Subject: [PATCH] octo/superwow: a guid token names its guid while the object

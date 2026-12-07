@@ -1,4 +1,4 @@
-From 7b7d83687c1823917ec0c83257e3a941f9bf2082 Mon Sep 17 00:00:00 2001
+From ac7d5aea0120cb52b81cdd1ae0d0d45e86c5ef5a Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:47:26 +0100
 Subject: [PATCH] octo/superwow: a focus unit token and its target hops (FOCUS,
@@ -12,10 +12,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 48 insertions(+), 2 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index f6a4db3d2..45733ddd6 100644
+index ca5ee32be..736362f96 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
-@@ -1328,7 +1328,7 @@ impl Model {
+@@ -1453,7 +1453,7 @@ impl Model {
      fn chained_unit(&self, token: &str) -> Option<&UnitState> {
          match parse_unit_token(token) {
              UnitTokenParse::Unit { base, hops }

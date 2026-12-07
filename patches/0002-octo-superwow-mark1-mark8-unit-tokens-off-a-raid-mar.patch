@@ -1,4 +1,4 @@
-From 94d9b53a37f67366f80544d409e0e5de906bcab8 Mon Sep 17 00:00:00 2001
+From 48269cc8dee784a71faf282133ed512b6a234fee Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:52:37 +0100
 Subject: [PATCH] octo/superwow: mark1-mark8 unit tokens, off a raid-mark board
@@ -12,10 +12,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 40 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index 43cfa24f1..f6a4db3d2 100644
+index 8ca6620c1..ca5ee32be 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
-@@ -1328,7 +1328,7 @@ impl Model {
+@@ -1453,7 +1453,7 @@ impl Model {
      fn chained_unit(&self, token: &str) -> Option<&UnitState> {
          match parse_unit_token(token) {
              UnitTokenParse::Unit { base, hops }
