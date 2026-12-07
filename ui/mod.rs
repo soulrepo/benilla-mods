@@ -41,6 +41,13 @@ pub struct Board {
     pub camera: [f32; 3],
 }
 
+/// `inSight` between two units neither of which is the player: whether nothing solid lies between
+/// them, measured by the app at the call; `None` when either is not held.
+pub struct UnitsInSight(pub u64, pub u64);
+impl crate::script::live::LiveQuery for UnitsInSight {
+    type Answer = bool;
+}
+
 static BOARD: RwLock<Option<Board>> = RwLock::new(None);
 
 /// UnitXP's `FPScap` and `backgroundFPScap`, 0 for none; the app half sleeps the frame to them.
@@ -188,24 +195,24 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
-    // __unitxp_insight(u1, u2) -> no wall between them; measured against the player only.
+    // __unitxp_insight(u1, u2) -> no wall between them; nil when either is no unit held. A pair
+    // with the player reads the board's sight; any other pair, or one the board did not measure,
+    // asks the app at the call.
     g.set(
         "__unitxp_insight",
         lua.create_function(|lua, (t1, t2): (String, String)| {
-            let (Some((g1, a)), Some((g2, b))) = (geo(lua, &t1), geo(lua, &t2)) else {
+            let (Some(g1), Some(g2)) = (guid_of(lua, &t1), guid_of(lua, &t2)) else {
                 return Ok(None);
             };
             if g1 == g2 {
                 return Ok(Some(true));
             }
-            let me = read(|b| b.me).unwrap_or(0);
-            Ok(if g1 == me {
-                b.in_sight
-            } else if g2 == me {
-                a.in_sight
-            } else {
-                None
+            let board = read(|b| {
+                let other = if g1 == b.me { g2 } else if g2 == b.me { g1 } else { return None };
+                b.units.get(&other).and_then(|u| u.in_sight)
             })
+            .flatten();
+            Ok(board.or_else(|| crate::script::live::ask(lua, &UnitsInSight(g1, g2))))
         })?,
     )?;
 

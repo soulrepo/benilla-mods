@@ -61,6 +61,30 @@ test("inSight on open ground", {
     end,
 })
 
+-- Two wolves, neither of them me: the app measures their sight at the call.
+test("inSight between two units, neither of them me", {
+    refresh(), target_mob(),
+    function() gm(".npc summon " .. MOB.entry) return 1 end,
+    function(c)
+        for _ = 1, 12 do
+            TargetNearestEnemy()
+            local _, g = UnitExists("target")
+            if g and g ~= c.mob and UnitName("target") == MOB.name and not UnitIsDead("target")
+                and (not c.other or g > c.other) then
+                c.other = g
+            end
+        end
+        need("a second wolf", c.other ~= nil)
+        check_eq("the two wolves", UnitXP("inSight", c.mob, c.other), true)
+        check_eq("either way round", UnitXP("inSight", c.other, c.mob), true)
+        check_eq("a guid nobody holds", UnitXP("inSight", c.mob, "0xF130000000000001"), nil)
+        TargetUnit(c.other)
+        return 0.3
+    end,
+    function(c) check_eq("by a token", UnitXP("inSight", "target", c.mob), true) end,
+    function() gm(".die") return 0.5 end,
+})
+
 local function untargeted() return { function() ClearTarget() return 0.2 end } end
 local function picks(mode, arg)
     return function(c)

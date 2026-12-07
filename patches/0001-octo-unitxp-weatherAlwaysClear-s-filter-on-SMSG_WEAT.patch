@@ -1,4 +1,4 @@
-From b40913b5c04ad1d6c0dc5742d19bc8f7c17d3446 Mon Sep 17 00:00:00 2001
+From c9ff5e62aff352b3dcea7b26ba4333f9bc8a7c1a Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 21:24:44 +0100
 Subject: [PATCH] octo/unitxp: weatherAlwaysClear's filter on SMSG_WEATHER,
