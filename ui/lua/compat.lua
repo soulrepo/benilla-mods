@@ -336,12 +336,12 @@ do
     end
 end
 
--- IsLoggedIn(): 1 once PLAYER_LOGIN has fired.
+-- IsLoggedIn(): true once PLAYER_LOGIN has fired for this UI, false before.
 do
-    local logged = nil
+    local logged = false
     local f = CreateFrame("Frame")
     f:RegisterEvent("PLAYER_LOGIN")
-    f:SetScript("OnEvent", function() logged = 1 end)
+    f:SetScript("OnEvent", function() logged = true end)
     function IsLoggedIn() return logged end
 end
 

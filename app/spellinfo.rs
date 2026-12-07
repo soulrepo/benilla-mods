@@ -1,0 +1,122 @@
+//! What `GetSpellInfo` reads off the caster (ClassicAPI's `ReadSpellInfo`), answered at the
+//! call: the engine's own cost, per-second cost, cast time and range helpers, and the icon the
+//! spell shows.
+
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+
+use benilla_ui::script::octo_mods::classicapi::spell::{SpellInfoLive, SpellInfoNow};
+
+use crate::net::{NetCommands, ObjectStore, Objects, SelfPlayer};
+use crate::query_cache::Ask;
+use crate::spell::{usable, PlayerSkills, RangeUnits, SpellLevel, SpellModifiers};
+
+/// `SPELL_EFFECT_CREATE_ITEM`.
+const SPELL_EFFECT_CREATE_ITEM: u32 = 24;
+
+/// `SpellIcon.dbc` row 1's path, the placeholder icon of the recipes that show the item they make
+/// (`Spell::Lookup::HasPlaceholderIcon` tests the row id; no other row has this path).
+const TEMP_ICON: &str = "Interface\\Icons\\Temp";
+
+#[derive(SystemParam)]
+pub(crate) struct ClassicapiLive<'w, 's> {
+    spells: Option<Res<'w, crate::ui_action::Spells>>,
+    mods: Option<Res<'w, SpellModifiers>>,
+    skill_lines: Option<Res<'w, crate::ui_spellbook::SkillLines>>,
+    items: Res<'w, crate::items::Items>,
+    commands: Res<'w, NetCommands>,
+    icons: Option<Res<'w, crate::entities::ItemDisplays>>,
+    objects: Objects<'w, 's>,
+    me: Query<'w, 's, &'static ObjectStore, With<SelfPlayer>>,
+    ranges: RangeUnits<'w, 's>,
+}
+
+impl crate::script_calls::live::LiveFamily for ClassicapiLive<'_, '_> {
+    fn answer(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
+        ask.answer(|q: &SpellInfoNow| self.spell_info(q.spell, q.pet))
+    }
+}
+
+impl ClassicapiLive<'_, '_> {
+    fn spell_info(&self, spell: u32, pet: bool) -> Option<SpellInfoLive> {
+        let spells = self.spells.as_deref()?;
+        let mods = self.mods.as_deref()?;
+        let d = spells.catalog.get(spell)?;
+        let me = self.me.single().ok();
+        let skills = PlayerSkills {
+            lines: self.skill_lines.as_deref().map(|l| &l.catalog),
+            spells: Some(&spells.catalog),
+            items: Some(&self.items),
+        };
+        // The pet selector reads the player's charm, else its summon (`0x6e31fe`, `0x6e33e8`).
+        let pet_store = me
+            .and_then(|s| s.0.unit_pet_guid())
+            .and_then(|g| self.objects.store(g));
+        let (cost, per_second, cast_ms) = if pet {
+            let level = || SpellLevel::Known(d.skill_level(crate::spell::pet_skill_value(pet_store.map(|p| &p.0))));
+            (
+                pet_store.map_or(-1, |p| usable::power_cost_at(d, &p.0, level(), mods)),
+                usable::per_second_cost(d, level()),
+                spells.cast_time_unclamped_ms(d, pet_store.map(|p| &p.0), level(), mods),
+            )
+        } else {
+            let level = || SpellLevel::Player { me, skills };
+            (
+                me.map_or(-1, |s| usable::power_cost(d, s, skills, mods)),
+                usable::per_second_cost(d, level()),
+                spells.cast_time_unclamped_ms(d, me.map(|s| &s.0), level(), mods),
+            )
+        };
+        // 0/0 for a melee row, else the caster's with a null target; no caster zeroes both.
+        let row = spells.ranges.get(d.range_index);
+        let range = if row.is_some_and(|r| r.is_melee()) {
+            (0.0, 0.0)
+        } else {
+            let caster = if pet {
+                me.and_then(|s| s.0.unit_summon())
+                    .and_then(|g| self.objects.entity(g))
+                    .and_then(|e| self.ranges.unit(e).map(|u| (u, self.ranges.attack_target(e))))
+            } else {
+                me.map(|_| (self.ranges.caster(), self.ranges.caster_attack_target()))
+            };
+            caster
+                .and_then(|(caster, attack_target)| {
+                    let targets = benilla_formats::RangeTargets { target: None, attack_target };
+                    mods.min_max_range(d, row, caster, targets)
+                })
+                .unwrap_or((0.0, 0.0))
+        };
+        Some(SpellInfoLive { cost, per_second, cast_ms, range, shown_icon: self.shown_icon(d, me) })
+    }
+
+    /// `Spell::Lookup::DisplayIconPath`: the main hand's for Attack (`0x4e6870`), the ranged
+    /// weapon's for an auto-repeat shot (`0x4e6990`) when it has one, the made item's for a
+    /// placeholder-icon spell whose first effect makes one (asked for when not cached), else the
+    /// spell's own.
+    fn shown_icon(&self, d: &benilla_formats::SpellDisplay, me: Option<&ObjectStore>) -> Option<String> {
+        let icons = self.icons.as_deref();
+        if d.is_melee_auto_attack() {
+            if let (Some(me), Some(spells)) = (me, self.spells.as_deref()) {
+                return Some(crate::ui_action::melee_auto_attack_icon(me, &spells.forms, &self.objects, &self.items, icons));
+            }
+        }
+        if d.ranged_icon_substitution() {
+            if let Some(icon) = me.and_then(|me| crate::ui_action::ranged_weapon_icon(me, &self.objects, &self.items, icons)) {
+                return Some(icon);
+            }
+        }
+        if d.effects[0] == SPELL_EFFECT_CREATE_ITEM
+            && d.icon.as_deref().is_some_and(|i| i.eq_ignore_ascii_case(TEMP_ICON))
+        {
+            let made = d.effect_item_type[0];
+            let icon = (made != 0)
+                .then(|| self.items.template(made, 0, Ask::New(&self.commands)))
+                .flatten()
+                .and_then(|t| icons?.catalog.get(t.display_info_id)?.icon.clone());
+            if icon.is_some() {
+                return icon;
+            }
+        }
+        d.icon.clone()
+    }
+}

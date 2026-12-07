@@ -1,6 +1,6 @@
-//! `GetSpellInfo(spellId | name)`: name, rank, icon, castTime (ms), minRange, maxRange, spellId,
-//! for any spell in the client's Spell.dbc. A name picks the highest id that carries it, which is
-//! the top rank for a ranked spell.
+//! `GetSpellInfo` and the `C_Spell` readers over the client's Spell.dbc, as ClassicAPI's
+//! `spell/Info.cpp`: an id reads any spell, a name only one the books know (a bare name the
+//! highest rank). The cost, cast time, range and shown icon are the caster's, from the app.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -29,40 +29,218 @@ pub struct SpellRow {
 
 struct Table {
     rows: HashMap<u32, SpellRow>,
-    /// Lower-cased name to the highest id carrying it.
-    by_name: HashMap<String, u32>,
 }
 
 static SPELLS: OnceLock<Table> = OnceLock::new();
 
 /// Seat the spell table (the mod's `app/mod.rs`); a second call is ignored.
 pub fn set_spells(rows: HashMap<u32, SpellRow>) {
-    let mut by_name: HashMap<String, u32> = HashMap::new();
-    for (id, row) in &rows {
-        let e = by_name.entry(row.name.to_lowercase()).or_insert(*id);
-        if *id > *e {
-            *e = *id;
-        }
-    }
-    let _ = SPELLS.set(Table { rows, by_name });
+    let _ = SPELLS.set(Table { rows });
 }
 
-fn row_of(lua: &Lua, spell: &Value) -> Option<(u32, &'static SpellRow)> {
-    let table = SPELLS.get()?;
-    let id = match spell {
-        Value::String(s) => {
-            let t = s.to_str().ok()?;
-            match t.parse::<u32>() {
-                Ok(id) => id,
-                Err(_) => *table.by_name.get(&t.to_lowercase())?,
-            }
+fn row(id: u32) -> Option<&'static SpellRow> {
+    SPELLS.get()?.rows.get(&id)
+}
+
+/// What `ReadSpellInfo` reads off the caster, the player or (`pet`) its pet: the effective cost
+/// and per-second cost (`0x6e31b0`, `0x6e3300`), the cast time with negatives kept (`0x6e3340`),
+/// the range with a null target, and the icon the spell shows (`DisplayIconPath`).
+#[derive(Clone, Copy, Debug)]
+pub struct SpellInfoNow {
+    pub spell: u32,
+    pub pet: bool,
+}
+
+/// [`SpellInfoNow`]'s answer. The costs are in the power's stored units, before the display
+/// divisor.
+#[derive(Clone, Debug, Default)]
+pub struct SpellInfoLive {
+    /// -1 with no caster, as the cost helper answers.
+    pub cost: i32,
+    pub per_second: i32,
+    pub cast_ms: i32,
+    pub range: (f32, f32),
+    /// The weapon for Attack and an auto-repeat shot, the made item for a recipe with the
+    /// placeholder icon, else the spell's own.
+    pub shown_icon: Option<String>,
+}
+
+impl crate::script::live::LiveQuery for SpellInfoNow {
+    type Answer = SpellInfoLive;
+}
+
+/// `ReadSpellInfo`'s values for `id`.
+struct Info {
+    row: &'static SpellRow,
+    live: SpellInfoLive,
+}
+
+/// `Unit::Power::DisplayDivisor` (`0x6e7130`): rage in tenths, happiness in thousandths.
+fn display_divisor(power_type: u32) -> i32 {
+    match power_type {
+        1 => 10,
+        4 => 1000,
+        _ => 1,
+    }
+}
+
+fn read_info(lua: &Lua, id: u32, pet: bool) -> Option<Info> {
+    let row = row(id)?;
+    let live = crate::script::live::ask(lua, &SpellInfoNow { spell: id, pet }).unwrap_or_else(|| SpellInfoLive {
+        cost: row.power.1 as i32,
+        per_second: 0,
+        cast_ms: row.cast_ms.unwrap_or(0),
+        range: row.range.unwrap_or((0.0, 0.0)),
+        shown_icon: row.icon.clone(),
+    });
+    Some(Info { row, live })
+}
+
+impl Info {
+    /// `(cost, isFunnel)`: a positive per-second cost replaces the cost; a negative cost is 0.
+    fn cost(&self) -> (i32, bool) {
+        let div = display_divisor(self.row.power.0);
+        let cost = self.live.cost / div;
+        let per_second = self.live.per_second / div;
+        if per_second > 0 {
+            (per_second, true)
+        } else {
+            (cost.max(0), false)
         }
-        _ => {
-            let n = crate::script::binding_abi::is_number(lua, spell.clone())?;
-            (n >= 0.0 && n.is_finite()).then_some(n as u32)?
+    }
+
+    /// 0 for a passive.
+    fn cast_ms(&self) -> i32 {
+        if self.row.attributes & 0x40 != 0 {
+            0
+        } else {
+            self.live.cast_ms
         }
+    }
+}
+
+/// C's `atoi`: leading white space, a sign, then digits.
+fn atoi(s: &[u8]) -> i64 {
+    let mut i = 0;
+    while i < s.len() && matches!(s[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+        i += 1;
+    }
+    let neg = match s.get(i) {
+        Some(b'-') => {
+            i += 1;
+            true
+        }
+        Some(b'+') => {
+            i += 1;
+            false
+        }
+        _ => false,
     };
-    table.rows.get(&id).map(|r| (id, r))
+    let mut n: i64 = 0;
+    while let Some(d) = s.get(i).filter(|d| d.is_ascii_digit()) {
+        n = (n * 10 + i64::from(d - b'0')).min(1 << 32);
+        i += 1;
+    }
+    if neg {
+        -n
+    } else {
+        n
+    }
+}
+
+/// A spell id as an `int`: 0 for anything not in 1..=i32::MAX.
+fn as_id(n: i64) -> u32 {
+    u32::try_from(n).ok().filter(|&n| n <= i32::MAX as u32).unwrap_or(0)
+}
+
+/// `Spell::Arg::NameToSpellID` (`0x4b3bc0`): the spell the books know by `name`, `Name(Rank N)`
+/// or a bare name for the highest rank, with the book it is in; 0 for none.
+fn name_to_spell(lua: &Lua, name: &[u8]) -> (u32, bool) {
+    if name.is_empty() {
+        return (0, false);
+    }
+    let Some(model) = lua.app_data_ref::<crate::script::Model>() else {
+        return (0, false);
+    };
+    let player = crate::script::spellbook::player_book(lua, &model);
+    let pet = crate::script::pet::book_now(lua, &model);
+    match crate::script::spellbook::resolve_spell_in_books(&player, &pet, &String::from_utf8_lossy(name)) {
+        Some(n) => (n.spell_id, n.pet),
+        None => (0, false),
+    }
+}
+
+/// `Spell::Arg::ResolveSpellID`, the `C_Spell` argument: a number is the id, a string holding
+/// `spell:` the number after it, a string starting with a positive number that number, any other
+/// string a name in the books.
+fn resolve_spell_id(lua: &Lua, v: &Value) -> u32 {
+    if let Some(n) = crate::script::binding_abi::is_number(lua, v.clone()) {
+        return if n.is_finite() { as_id(n as i64) } else { 0 };
+    }
+    let Value::String(s) = v else { return 0 };
+    let b = s.as_bytes();
+    if let Some(at) = b.windows(6).position(|w| w == b"spell:") {
+        return as_id(atoi(&b[at + 6..]));
+    }
+    match atoi(&b) {
+        n if n > 0 => as_id(n),
+        _ => name_to_spell(lua, &b).0,
+    }
+}
+
+/// The id after `Hspell:` in a link, 0 when `s` is no spell link.
+fn spell_id_from_link(s: &[u8]) -> u32 {
+    let Some(at) = s.windows(7).position(|w| w == b"Hspell:") else { return 0 };
+    let digits = &s[at + 7..];
+    if !digits.first().is_some_and(u8::is_ascii_digit) {
+        return 0;
+    }
+    as_id(atoi(digits))
+}
+
+/// The book slot `slot` (1-based) of the player's book, or the pet's.
+fn book_slot_id(lua: &Lua, slot: i64, pet: bool) -> u32 {
+    let Some(i) = slot.checked_sub(1).and_then(|i| usize::try_from(i).ok()) else { return 0 };
+    let Some(model) = lua.app_data_ref::<crate::script::Model>() else { return 0 };
+    if pet {
+        crate::script::pet::book_now(lua, &model).slots.get(i).map_or(0, |s| s.spell_id)
+    } else {
+        crate::script::spellbook::player_book(lua, &model).slots.get(i).map_or(0, |s| s.spell_id)
+    }
+}
+
+/// `ResolveLuaArgsToSpellID`, the shape of `GetSpellInfo`, `GetSpellLink` and `IsPassiveSpell`:
+/// a string is a link or a name in the books, a number with a string after it a book slot
+/// (`"pet"` the pet's), a number alone the id. Anything else raises. Answers the id (0 for none)
+/// and whether the pet is the caster, which only the slot form sets.
+fn resolve_info_args(lua: &Lua, a1: &Value, a2: &Value, usage: &str) -> mlua::Result<(u32, bool)> {
+    if let Value::String(s) = a1 {
+        let b = s.as_bytes();
+        let from_link = spell_id_from_link(&b);
+        return Ok(if from_link > 0 { (from_link, false) } else { (name_to_spell(lua, &b).0, false) });
+    }
+    let Some(n) = crate::script::binding_abi::is_number(lua, a1.clone()) else {
+        return Err(mlua::Error::RuntimeError(usage.to_string()));
+    };
+    let n = if n.is_finite() { n as i64 } else { 0 };
+    if let Value::String(book) = a2 {
+        let pet = book.as_bytes().eq_ignore_ascii_case(b"pet");
+        return Ok((book_slot_id(lua, n, pet), pet));
+    }
+    Ok((as_id(n), false))
+}
+
+const INFO_USAGE: &str = "Usage: GetSpellInfo(spellID | \"name\" | link) or GetSpellInfo(slot, bookType)";
+
+fn c_row(lua: &Lua, v: &Value) -> Option<(u32, &'static SpellRow)> {
+    let id = resolve_spell_id(lua, v);
+    row(id).map(|r| (id, r))
+}
+
+/// `|cff71d5ff|Hspell:ID:0|h[Name]|h|r`; `None` for an unknown spell.
+fn spell_link(id: u32) -> Option<String> {
+    let r = row(id)?;
+    Some(format!("|cff71d5ff|Hspell:{id}:0|h[{}]|h|r", r.name))
 }
 
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
@@ -71,42 +249,61 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     let c = lua.create_table()?;
     c.set(
         "GetSpellName",
-        lua.create_function(|lua, spell: Value| Ok(row_of(lua, &spell).map(|(_, r)| r.name.clone())))?,
+        lua.create_function(|lua, spell: Value| Ok(c_row(lua, &spell).map(|(_, r)| r.name.clone())))?,
     )?;
     c.set(
         "GetSpellSubtext",
-        lua.create_function(|lua, spell: Value| Ok(row_of(lua, &spell).map(|(_, r)| r.rank.clone())))?,
+        lua.create_function(|lua, spell: Value| Ok(c_row(lua, &spell).map(|(_, r)| r.rank.clone())))?,
     )?;
+    // (iconID, originalIconID): the shown icon, then the spell's own.
     c.set(
         "GetSpellTexture",
-        lua.create_function(|lua, spell: Value| Ok(row_of(lua, &spell).and_then(|(_, r)| r.icon.clone())))?,
+        lua.create_function(|lua, spell: Value| {
+            let Some((id, r)) = c_row(lua, &spell) else { return Ok(MultiValue::new()) };
+            let shown = read_info(lua, id, false).and_then(|i| i.live.shown_icon);
+            if shown.is_none() && r.icon.is_none() {
+                return Ok(MultiValue::new());
+            }
+            let s = |t: &Option<String>| -> mlua::Result<Value> {
+                t.as_deref().map_or(Ok(Value::Nil), |t| lua.create_string(t).map(Value::String))
+            };
+            Ok(MultiValue::from_vec(vec![s(&shown)?, s(&r.icon)?]))
+        })?,
     )?;
+    c.set(
+        "GetSpellLink",
+        lua.create_function(|lua, spell: Value| {
+            let Some(link) = spell_link(resolve_spell_id(lua, &spell)) else { return Ok(MultiValue::new()) };
+            Ok(MultiValue::from_vec(vec![Value::String(lua.create_string(link)?)]))
+        })?,
+    )?;
+    // The table form: the positional values by name, the pet never the caster.
     c.set(
         "GetSpellInfo",
         lua.create_function(|lua, spell: Value| {
-            let Some((id, r)) = row_of(lua, &spell) else { return Ok(None) };
+            let id = resolve_spell_id(lua, &spell);
+            let Some(info) = read_info(lua, id, false) else { return Ok(MultiValue::new()) };
+            let (cost, funnel) = info.cost();
             let t = lua.create_table()?;
-            t.set("name", r.name.as_str())?;
+            t.set("name", info.row.name.as_str())?;
+            t.set("iconID", info.live.shown_icon.as_deref())?;
+            t.set("originalIconID", info.row.icon.as_deref())?;
+            t.set("castTime", info.cast_ms())?;
+            t.set("minRange", info.live.range.0)?;
+            t.set("maxRange", info.live.range.1)?;
             t.set("spellID", id)?;
-            if let Some(icon) = &r.icon {
-                t.set("iconID", icon.as_str())?;
-                t.set("originalIconID", icon.as_str())?;
-            }
-            if let Some(ms) = r.cast_ms {
-                t.set("castTime", ms)?;
-            }
-            if let Some((min, max)) = r.range {
-                t.set("minRange", min)?;
-                t.set("maxRange", max)?;
-            }
-            Ok(Some(t))
+            t.set("rank", info.row.rank.as_str())?;
+            t.set("cost", cost)?;
+            t.set("isFunnel", funnel)?;
+            t.set("powerType", info.row.power.0 as i32)?;
+            Ok(MultiValue::from_vec(vec![Value::Table(t)]))
         })?,
     )?;
     // GetSpellPowerCost(spell) -> { { type, name, cost, minCost, costPercent, ... } }
     c.set(
         "GetSpellPowerCost",
         lua.create_function(|lua, spell: Value| {
-            let Some((_, r)) = row_of(lua, &spell) else { return Ok(None) };
+            let Some((_, r)) = c_row(lua, &spell) else { return Ok(None) };
             let (kind, cost, pct) = r.power;
             let t = lua.create_table()?;
             if cost > 0 || pct > 0 {
@@ -126,29 +323,29 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
     c.set(
         "IsMountSpell",
-        lua.create_function(|lua, spell: Value| Ok(row_of(lua, &spell).is_some_and(|(_, r)| r.mount)))?,
+        lua.create_function(|lua, spell: Value| Ok(c_row(lua, &spell).is_some_and(|(_, r)| r.mount)))?,
     )?;
     c.set(
         "IsNextMeleeSpell",
         lua.create_function(|lua, spell: Value| {
-            Ok(row_of(lua, &spell).is_some_and(|(_, r)| r.attributes & (0x4 | 0x400) != 0))
+            Ok(c_row(lua, &spell).is_some_and(|(_, r)| r.attributes & (0x4 | 0x400) != 0))
         })?,
     )?;
     c.set(
         "IsSpellPassive",
         lua.create_function(|lua, spell: Value| {
-            Ok(row_of(lua, &spell).is_some_and(|(_, r)| r.attributes & 0x40 != 0))
+            Ok(c_row(lua, &spell).map(|(_, r)| r.attributes & 0x40 != 0))
         })?,
     )?;
     c.set(
         "GetSpellSchool",
-        lua.create_function(|lua, spell: Value| Ok(row_of(lua, &spell).map(|(_, r)| r.school_mask)))?,
+        lua.create_function(|lua, spell: Value| Ok(c_row(lua, &spell).map(|(_, r)| r.school_mask)))?,
     )?;
     // GetSpellReagents(spell) -> { { itemID, quantity }, ... }, nil for an unknown spell.
     c.set(
         "GetSpellReagents",
         lua.create_function(|lua, spell: Value| {
-            let Some((_, r)) = row_of(lua, &spell) else { return Ok(None) };
+            let Some((_, r)) = c_row(lua, &spell) else { return Ok(None) };
             let t = lua.create_table()?;
             for (i, &(item, count)) in r.reagents.iter().enumerate() {
                 let e = lua.create_table()?;
@@ -161,41 +358,71 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
     lua.globals().set("C_Spell", c)?;
 
-    lua.globals().set(
+    let g = lua.globals();
+    g.set(
         "GetSpellInfo",
-        lua.create_function(|lua, spell: Value| {
-            let Some(table) = SPELLS.get() else {
-                return Ok(MultiValue::new());
-            };
-            let id = match &spell {
-                Value::String(s) => match s.to_str().ok().and_then(|t| t.parse::<u32>().ok()) {
-                    Some(id) => Some(id),
-                    None => s
-                        .to_str()
-                        .ok()
-                        .and_then(|t| table.by_name.get(&t.to_lowercase()).copied()),
-                },
-                Value::Integer(n) => u32::try_from(*n).ok(),
-                Value::Number(n) if *n >= 0.0 && n.is_finite() => Some(*n as u32),
-                _ => None,
-            };
-            let Some((id, row)) = id.and_then(|id| table.rows.get(&id).map(|r| (id, r))) else {
-                return Ok(MultiValue::new());
-            };
+        lua.create_function(|lua, (a1, a2): (Value, Value)| {
+            let (id, pet) = resolve_info_args(lua, &a1, &a2, INFO_USAGE)?;
+            let Some(info) = read_info(lua, id, pet) else { return Ok(MultiValue::new()) };
+            let (cost, funnel) = info.cost();
             let s = |t: &str| lua.create_string(t).map(Value::String);
-            let num = |v: Option<f64>| v.map_or(Value::Nil, Value::Number);
             Ok(MultiValue::from_vec(vec![
-                s(&row.name)?,
-                s(&row.rank)?,
-                match &row.icon {
+                s(&info.row.name)?,
+                s(&info.row.rank)?,
+                match &info.live.shown_icon {
                     Some(icon) => s(icon)?,
                     None => Value::Nil,
                 },
-                num(row.cast_ms.map(f64::from)),
-                num(row.range.map(|r| f64::from(r.0))),
-                num(row.range.map(|r| f64::from(r.1))),
+                Value::Number(f64::from(cost)),
+                Value::Boolean(funnel),
+                Value::Number(f64::from(info.row.power.0 as i32)),
+                Value::Number(f64::from(info.cast_ms())),
+                Value::Number(f64::from(info.live.range.0)),
+                Value::Number(f64::from(info.live.range.1)),
                 Value::Number(f64::from(id)),
             ]))
+        })?,
+    )?;
+    // (link, spellID), in GetSpellInfo's argument shapes.
+    g.set(
+        "GetSpellLink",
+        lua.create_function(|lua, (a1, a2): (Value, Value)| {
+            let (id, _) = resolve_info_args(lua, &a1, &a2, INFO_USAGE)?;
+            let Some(link) = spell_link(id) else { return Ok(MultiValue::new()) };
+            Ok(MultiValue::from_vec(vec![Value::String(lua.create_string(link)?), Value::Number(f64::from(id))]))
+        })?,
+    )?;
+    g.set(
+        "IsPassiveSpell",
+        lua.create_function(|lua, (a1, a2): (Value, Value)| {
+            let (id, _) = resolve_info_args(lua, &a1, &a2, INFO_USAGE)?;
+            Ok(row(id).map_or_else(MultiValue::new, |r| MultiValue::from_vec(vec![Value::Boolean(r.attributes & 0x40 != 0)])))
+        })?,
+    )?;
+    // (slot, "spell" | "pet"): the player's book first, then the pet's.
+    g.set(
+        "FindSpellBookSlotByID",
+        lua.create_function(|lua, id: Value| {
+            let Some(n) = crate::script::binding_abi::is_number(lua, id) else {
+                return Err(mlua::Error::RuntimeError("Usage: FindSpellBookSlotByID(spellID)".into()));
+            };
+            let id = if n.is_finite() { n as i64 } else { 0 };
+            if id <= 0 {
+                return Ok(MultiValue::new());
+            }
+            let Some(model) = lua.app_data_ref::<crate::script::Model>() else { return Ok(MultiValue::new()) };
+            let found = |i: usize, book: &str| -> mlua::Result<MultiValue> {
+                Ok(MultiValue::from_vec(vec![Value::Number((i + 1) as f64), Value::String(lua.create_string(book)?)]))
+            };
+            let player = crate::script::spellbook::player_book(lua, &model);
+            if let Some(i) = player.slots.iter().position(|s| i64::from(s.spell_id) == id) {
+                return found(i, "spell");
+            }
+            let pet = crate::script::pet::book_now(lua, &model);
+            match pet.slots.iter().position(|s| i64::from(s.spell_id) == id) {
+                Some(i) => found(i, "pet"),
+                None => Ok(MultiValue::new()),
+            }
         })?,
     )
 }

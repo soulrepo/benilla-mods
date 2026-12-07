@@ -1,0 +1,28 @@
+From 90a77e40672672673e5974db60d67fe5eb64ff0a Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 12:26:36 +0100
+Subject: [PATCH] octo/classicapi: GetSpellInfo's caster reads, answered at the
+ call
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/script_calls/live.rs | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/crates/benilla-app/src/script_calls/live.rs b/crates/benilla-app/src/script_calls/live.rs
+index eaf5c6135..1e53b9348 100644
+--- a/crates/benilla-app/src/script_calls/live.rs
++++ b/crates/benilla-app/src/script_calls/live.rs
+@@ -130,6 +130,9 @@ live_reads! {
+         skills: crate::ui_char::SkillLive<'static, 'static>,
+         /// The spell book's order off the known spells, and each slot's record and icon.
+         book: crate::ui_spellbook::BookLive<'static, 'static>,
++        /// ClassicAPI's GetSpellInfo: the caster's cost, cast time, range and shown icon; absent in a
++        /// harness without the relations' inputs.
++        classicapi: Option<crate::octo_mods::classicapi::ClassicapiLive<'static, 'static>>,
+         /// The battleground queue slots, list, board and positions.
+         battlefield: crate::ui_battlefield::BattlefieldLive<'static, 'static>,
+         /// A unit's position for the world map, as `GetPlayerMapPosition` reads it, and the
+-- 
+2.56.1
+

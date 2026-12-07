@@ -98,27 +98,6 @@ UnitTokenFromGUID = UnitTokenFromGUID or function(guid)
     return nil
 end
 
--- GetSpellLink(spellID) / GetSpellLink(slot, bookType) -> link, spellID
-GetSpellLink = GetSpellLink or function(a, book)
-    local id
-    if book then
-        local name, rank = GetSpellName(a, book)
-        if not name then return nil end
-        local full = (rank and rank ~= "") and (name .. "(" .. rank .. ")") or name
-        id = select(7, GetSpellInfo(full)) or select(7, GetSpellInfo(name))
-        if not id then return nil end
-    else
-        id = tonumber(a)
-        if not id then
-            id = select(7, GetSpellInfo(a))
-            if not id then return nil end
-        end
-    end
-    local name = GetSpellInfo(id)
-    if not name then return nil end
-    return "|cff71d5ff|Hspell:" .. id .. ":0|h[" .. name .. "]|h|r", id
-end
-
 -- CastSpellByID(spellID [, target]): by name and rank; a unit target through SuperWoW's
 -- CastSpellByName(spell, unit), "player" as a self cast.
 CastSpellByID = CastSpellByID or function(id, target)

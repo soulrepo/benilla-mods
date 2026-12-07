@@ -17,8 +17,7 @@ local function trackers()
     while true do
         local name, rank = GetSpellName(i, "spell")
         if not name then break end
-        local full = (rank and rank ~= "") and (name .. "(" .. rank .. ")") or name
-        local id = select(7, GetSpellInfo(full)) or select(7, GetSpellInfo(name))
+        local id = select(10, GetSpellInfo(i, "spell"))
         if id and __nampower_spell then
             local a = { select(8, __nampower_spell(id)) }
             if TRACK[a[1]] or TRACK[a[2]] or TRACK[a[3]] then

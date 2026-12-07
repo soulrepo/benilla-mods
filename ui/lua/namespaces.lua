@@ -51,12 +51,18 @@ C_FriendList.GetWhoInfo = C_FriendList.GetWhoInfo or function(i)
 end
 C_FriendList.SetFriendNotes = C_FriendList.SetFriendNotes or function() end
 
--- C_Container.GetContainerItemID(bag, slot): the item id out of the slot's link.
+-- C_Container.GetContainerItemID(bag, slot): the item id out of the slot's link; nothing for an
+-- empty slot, and two numbers or it raises.
 C_Container.GetContainerItemID = C_Container.GetContainerItemID or function(bag, slot)
+    if not tonumber(bag) or not tonumber(slot) then
+        error("Usage: C_Container.GetContainerItemID(bagIndex, slotIndex)", 2)
+    end
     local link = GetContainerItemLink(bag, slot)
-    if not link then return nil end
+    if not link then return end
     local _, _, id = string.find(link, "item:(%d+)")
-    return tonumber(id)
+    id = tonumber(id)
+    if not id or id == 0 then return end
+    return id
 end
 
 -- C_Item.GetItemName(item) / GetItemIconByID / GetItemQualityByID over 1.12's GetItemInfo.
@@ -252,7 +258,7 @@ do
             local _, _, id = string.find(link, "item:(%d+)")
             return "item", tonumber(id)
         end
-        local _, _, _, _, _, _, id = GetSpellInfo(name)
+        local _, _, _, _, _, _, _, _, _, id = GetSpellInfo(name)
         return "spell", id
     end
 end

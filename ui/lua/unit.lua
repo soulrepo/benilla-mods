@@ -6,10 +6,13 @@ local CLASS_IDS = {
 }
 
 -- UnitClassBase(unit) -> classFile, classID
+-- A non-string unit raises; an unknown class is two nils.
 function UnitClassBase(unit)
+    if type(unit) ~= "string" and type(unit) ~= "number" then error("Usage: UnitClassBase(\"unit\")", 2) end
     local _, file = UnitClass(unit)
-    if not file then return nil end
-    return file, CLASS_IDS[file]
+    local id = file and CLASS_IDS[file]
+    if not id then return nil, nil end
+    return file, id
 end
 
 -- UnitRaceBase(unit) -> raceFile, raceID, as 1.12's UnitRace's second return names it.
@@ -18,7 +21,9 @@ local RACE_IDS = {
     Goblin = 9, BloodElf = 10, HighElf = 10,
 }
 function UnitRaceBase(unit)
+    if type(unit) ~= "string" and type(unit) ~= "number" then error("Usage: UnitRaceBase(\"unit\")", 2) end
     local _, file = UnitRace(unit)
-    if not file then return nil end
-    return file, RACE_IDS[file]
+    local id = file and RACE_IDS[file]
+    if not id then return nil, nil end
+    return file, id
 end

@@ -9,19 +9,29 @@ addons call (`octo/octo survey` ranks them), not by porting the whole DLL.
 | `C_Timer.After`, `NewTimer`, `NewTicker` | done (Lua) |
 | `UnitGUID`, `UnitClassBase`, `UnitRaceBase` | done |
 | `Frame:SetAttribute`, `SetAttributeNoHandler`, `ClearAttribute`, `GetAttribute`, with the `type*` click dispatch (target, assist, focus, spell, item, macro, action, pet, click, menu) and the `unit` hover as mouseover | done |
-| `GetSpellInfo` (id or name) | done (Spell.dbc, fed by the app half; untested in-game) |
+| `GetSpellInfo`, `GetSpellLink`, `IsPassiveSpell`, `FindSpellBookSlotByID` (an id, a link, a book name, or a book slot) | done, as v1.23.9's `spell/Info.cpp`: 10 values, the caster's cost, cast time and range (live from the app, core patch 0032), the weapon or made item's icon |
 | String methods `("x"):match()` (VM patch 0002), `select`, `string.match`, `string.gmatch` | done |
 | Lua 5.1 syntax (`#`, `...`, `%`) | done (parser patches 0001, 0003; `...` in a file is the addon name and a private table) |
 | Script handlers called as `handler(self, ...)` (OnEvent: `self, event, ...`); `HookScript` | done |
 | Tooltip scripts `OnTooltipSetItem/Unit/Spell`; `GameTooltip:GetItem()`, `GetUnit()` | done (emulated over the 1.12 setters) |
-| `C_CreatureInfo`, `LOCALIZED_CLASS_NAMES_*`, `C_DateAndTime`, `C_Spell` (names, icons, ranks) | done |
+| `C_CreatureInfo`, `LOCALIZED_CLASS_NAMES_*`, `C_DateAndTime`, `C_Spell` (info table, names, both icons, links, ranks) | done |
 | Mixins, `EventRegistry`, `CallbackRegistryMixin`, `hooksecurefunc`, `strsplit`/`strjoin`/`strtrim`, `IsLoggedIn`, `IsInRaid` | done |
 | Frame `SetSize`, `SetResizeBounds`, `RegisterUnitEvent`/`RegisterGUIDEvent` (unfiltered) | done |
 | Later-client XML (core patch), ScrollBox lists, scroll bars, menus and dropdowns, search box, Cooldown, animation groups: pfUI's config window | done (untested in-game) |
 | Structured combat log (`CombatLog*`, pfUI's combat log module) | todo |
-| `C_UnitAuras.UnitAura`, `GetAuraDataByIndex`; `C_FriendList`; `C_Container.GetContainerItemID` | done |
+| `C_FriendList`; `C_Container.GetContainerItemID` | done |
+| `C_UnitAuras.UnitAura`, `GetAuraDataByIndex` and the slot readers | partial: not upstream's aura layer (`aura/Data.cpp`, `Source.cpp`): the player's durations are the time left when first seen, no caster, `UnitAura` gives 10 values, no `UnitBuff`/`UnitDebuff`/`GetPlayerAuraBySpellID` |
 | `## LoadSavedVariablesFirst` (core patch) | done |
 | `C_Item`, `C_NamePlate`, `C_LossOfControl` | partial / todo |
+
+## In-game tests
+
+`tests/ingame/` runs ClassicAPI's functions in a logged-in client and checks them against
+upstream v1.23.9: `GetSpellInfo`'s 10 values and argument shapes, `C_Spell`, units, containers,
+the Lua 5.1 layer and `C_Timer`, mixins and registries, attributes and the click dispatch, frame
+scripts and tooltips. `surface.lua` counts how many of upstream's 917 functions the port answers
+and lists the rest. The aura readers' gaps are reported, not checked. Run them from the octo tools
+with `octo/ingame/run classicapi`.
 
 ## pfUI
 

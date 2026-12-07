@@ -19,6 +19,9 @@ mod cursor_cast;
 mod quests;
 mod questlinks;
 mod lockout;
+mod spellinfo;
+
+pub(crate) use spellinfo::ClassicapiLive;
 
 pub(crate) fn build(app: &mut App) {
     app.add_systems(Update, (seat_spell_table, seat_creature_tables, publish_spell_bonus, publish_facing));

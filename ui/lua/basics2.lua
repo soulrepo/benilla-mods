@@ -28,21 +28,11 @@ local function book_find(pred)
 end
 
 local function spell_id_of_slot(slot, book)
-    local name, rank = GetSpellName(slot, book or "spell")
-    if not name then return nil end
-    local full = (rank and rank ~= "") and (name .. "(" .. rank .. ")") or name
-    return select(7, GetSpellInfo(full)) or select(7, GetSpellInfo(name))
+    return (select(10, GetSpellInfo(slot, book or "spell")))
 end
 
 function CanDualWield()
     return book_find(function(name) return name == (GetSpellInfo(674) or "Dual Wield") end) ~= nil
-end
-
-function FindSpellBookSlotByID(id)
-    local name, rank = GetSpellInfo(id)
-    if not name then return nil end
-    local want = SpellInfo and select(2, SpellInfo(id)) or nil
-    return (book_find(function(n, r) return n == name and (not want or r == want) end))
 end
 
 function GetSpellSchool(id)
@@ -53,12 +43,6 @@ function GetSpellBaseCooldown(id)
     local ms = GetSpellRecField and GetSpellRecField(id, "recoveryTime") or 0
     local cat = GetSpellRecField and GetSpellRecField(id, "categoryRecoveryTime") or 0
     return math.max(ms or 0, cat or 0), 0
-end
-
-function IsPassiveSpell(a, book)
-    local id = book and spell_id_of_slot(a, book) or tonumber(a)
-    if not id then return nil end
-    if C_Spell and C_Spell.IsSpellPassive then return C_Spell.IsSpellPassive(id) and 1 or nil end
 end
 
 -- IsAutoRepeatSpell(name): an auto-repeat spell (Shoot, Auto Shot) running now, read off the
@@ -106,7 +90,7 @@ C_SpellBook.IsAutoAttackSpellBookItem = C_SpellBook.IsAutoAttackSpellBookItem or
     return spell_id_of_slot(slot, book) == 6603
 end
 C_Spell.IsSpellHarmful = C_Spell.IsSpellHarmful or function(spell)
-    local id = tonumber(spell) or select(7, GetSpellInfo(spell))
+    local id = tonumber(spell) or select(10, GetSpellInfo(spell))
     if not id or not __nampower_spell then return false end
     local t = { select(11, __nampower_spell(id)) }
     for _, x in ipairs(t) do if x == 6 then return true end end
@@ -213,7 +197,7 @@ function GetMacroSpell(macro)
         end
     end
     if not spell or spell == "" then return nil end
-    local name, rank, _, _, _, _, id = GetSpellInfo(spell)
+    local name, rank, _, _, _, _, _, _, _, id = GetSpellInfo(spell)
     if not name then return nil end
     return name, rank, id
 end
