@@ -26,7 +26,7 @@ mod usable;
 pub(crate) use spellinfo::ClassicapiLive;
 
 pub(crate) fn build(app: &mut App) {
-    app.add_systems(Update, (seat_spell_table, seat_creature_tables, publish_spell_bonus, publish_facing));
+    app.add_systems(Update, (seat_spell_table, seat_creature_tables, seat_subclass_flags, publish_spell_bonus, publish_facing));
     combatlog::build(app);
     // ClassicAPI's own embedded addon (!!!ClassicAPI: its Util, FrameXML, Menu and Settings Lua).
     let embed = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/classicapi/embed/AddOns"));
@@ -89,6 +89,20 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
         })
         .collect();
     set_spells(rows);
+    *done = true;
+}
+
+/// Hand the bag search `ItemSubClass.dbc`'s `Flags`, once.
+fn seat_subclass_flags(sub: Option<Res<crate::ui_items::ItemSubClasses>>, mut done: Local<bool>) {
+    if *done {
+        return;
+    }
+    let Some(sub) = sub else { return };
+    let flags = (0..=20u32)
+        .flat_map(|class| sub.0.subclasses_of(class).into_iter().map(move |s| (class, s)))
+        .map(|(class, s)| ((class, s), sub.0.flags(class, s)))
+        .collect();
+    benilla_ui::script::octo_mods::classicapi::items::set_subclass_flags(flags);
     *done = true;
 }
 

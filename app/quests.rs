@@ -5,7 +5,7 @@
 use bevy::prelude::*;
 
 pub(crate) fn build(app: &mut App) {
-    app.add_systems(Update, send);
+    app.add_systems(Update, (send, send_bank_stores));
 }
 
 fn send(commands: Option<Res<crate::net::NetCommands>>) {
@@ -20,5 +20,17 @@ fn send(commands: Option<Res<crate::net::NetCommands>>) {
             text: ".queststatuses".into(),
             language: Some(0),
         });
+    }
+}
+
+/// `C_Container.AutoStoreItem`'s bank crossings: `CMSG_AUTOSTORE_BANK_ITEM` at the source's wire
+/// position (`Item::Swap::AutoStoreFrom`).
+pub(crate) fn send_bank_stores(commands: Option<Res<crate::net::NetCommands>>) {
+    let stores = std::mem::take(&mut *benilla_ui::script::octo_mods::classicapi::items::BANK_STORES.lock().unwrap());
+    let Some(commands) = commands else { return };
+    for (bag, slot) in stores {
+        if let Some((bag, slot)) = crate::ui_items::wire_pos(bag, slot) {
+            let _ = commands.0.send(crate::net::ClientCommand::AutoStoreBankItem { bag, slot });
+        }
     }
 }

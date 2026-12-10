@@ -151,3 +151,84 @@ test("C_Container: free slots, items, hearthstone", { function()
     check_eq("C_Item.GetItemFamily of the Hearthstone", C_Item.GetItemFamily(HEARTHSTONE), 0)
     check("SetBagPortraitTexture", type(C_Container.SetBagPortraitTexture) == "function")
 end })
+
+-- The bag search (container/Search.cpp).
+test("C_Container: SetItemSearch, IsContainerFiltered", { function()
+    local fired = 0
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("INVENTORY_SEARCH_UPDATE")
+    f:SetScript("OnEvent", function() fired = fired + 1 end)
+    check_eq("no search: not filtered", C_Container.IsContainerFiltered(0), false)
+    C_Container.SetItemSearch("HEARTH")
+    check_eq("the event fires", fired, 1)
+    C_Container.SetItemSearch("hearth")
+    check_eq("the same folded text fires nothing", fired, 1)
+    check_eq("the backpack holds a match", C_Container.IsContainerFiltered(0), false)
+    check_eq("an unknown container reads filtered", C_Container.IsContainerFiltered(99), true)
+    C_Container.SetItemSearch("zzzz no such item")
+    check_eq("nothing matches", C_Container.IsContainerFiltered(0), true)
+    local bag, slot
+    for b = 0, 4 do
+        for s = 1, GetContainerNumSlots(b) do
+            if not bag and string.find(GetContainerItemLink(b, s) or "", "item:6948:") then bag, slot = b, s end
+        end
+    end
+    check_eq("GetContainerItemInfo's isFiltered", C_Container.GetContainerItemInfo(bag, slot).isFiltered, true)
+    C_Container.SetItemSearch("")
+    check_eq("cleared", C_Container.IsContainerFiltered(0), false)
+    f:UnregisterAllEvents()
+end })
+
+-- The bag slot flags (container/SlotFlags.cpp).
+test("C_Container: bag slot flags", { function()
+    local fired
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("BAG_SLOT_FLAGS_UPDATED")
+    f:SetScript("OnEvent", function() fired = arg1 end)
+    C_Container.SetBagSlotFlag(2, 0x3FF, false)
+    fired = nil
+    C_Container.SetBagSlotFlag(2, Enum.BagSlotFlags.ClassJunk, true)
+    check_eq("set", C_Container.GetBagSlotFlag(2, Enum.BagSlotFlags.ClassJunk), true)
+    check_eq("the event names the bag", fired, 2)
+    check_eq("another bit is clear", C_Container.GetBagSlotFlag(2, Enum.BagSlotFlags.ClassEquipment), false)
+    check_eq("the backpack has no flags", C_Container.GetBagSlotFlag(0, 0x3FF), false)
+    C_Container.SetBagSlotFlag(2, Enum.BagSlotFlags.ClassJunk, false)
+    check_eq("cleared", C_Container.GetBagSlotFlag(2, Enum.BagSlotFlags.ClassJunk), false)
+    check("a bad flag raises", not pcall(C_Container.GetBagSlotFlag, 1, 0x400))
+    check_eq("no bank bag has bit 1", C_Container.IsBagSlotFlagEnabledOnOtherBankBags(5, 1), false)
+    check_eq("LE_BAG_FILTER_FLAG_JUNK", LE_BAG_FILTER_FLAG_JUNK, 5)
+    f:UnregisterAllEvents()
+end })
+
+-- C_Container.SwapItems / AutoStoreItem (container/SwapItems.cpp, AutoStoreItem.cpp): the
+-- Hearthstone to an empty backpack slot and back.
+local function hs_at()
+    for b = 0, 4 do
+        for s = 1, GetContainerNumSlots(b) do
+            if string.find(GetContainerItemLink(b, s) or "", "item:6948:") then return b, s end
+        end
+    end
+end
+test("C_Container: SwapItems, AutoStoreItem", {
+    function(c)
+        c.bag, c.slot = hs_at()
+        need("the Hearthstone in a bag", c.bag ~= nil)
+        for s = 1, 16 do
+            if not c.free and not GetContainerItemLink(0, s) then c.free = s end
+        end
+        need("a free backpack slot", c.free ~= nil)
+        check_eq("an empty source", C_Container.SwapItems(0, c.free, c.bag, c.slot), false)
+        check_eq("a slot not there", C_Container.SwapItems(c.bag, c.slot, 0, 99), false)
+        check_eq("SwapItems sends", C_Container.SwapItems(c.bag, c.slot, 0, c.free), true)
+    end,
+    until_(function(c) return string.find(GetContainerItemLink(0, c.free) or "", "item:6948:") end, 5, "the move"),
+    function(c)
+        check_eq("moved", (hs_at()), 0)
+        check_eq("AutoStoreItem into a single bank bag", C_Container.AutoStoreItem(0, c.free, 5), false)
+        check_eq("AutoStoreItem sends", C_Container.AutoStoreItem(0, c.free, 0), true)
+    end,
+    wait(1),
+    function(c)
+        check("still carried", hs_at() ~= nil)
+    end,
+})

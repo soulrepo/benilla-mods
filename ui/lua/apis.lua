@@ -51,8 +51,6 @@ end
 
 -- ── C_Container ──────────────────────────────────────────────────────────────────────────────
 local C = ns("C_Container")
-local search = ""
-def(C, "SetItemSearch", function(text) search = string.lower(text or "") end)
 def(C, "GetContainerItemInfo", function(bag, slot)
     local texture, count, locked, quality, readable = GetContainerItemInfo(bag, slot)
     if not texture then return nil end
@@ -71,7 +69,7 @@ def(C, "GetContainerItemInfo", function(bag, slot)
         isReadable = readable and true or false,
         hasLoot = false,
         hyperlink = link,
-        isFiltered = search ~= "" and not (name and string.find(string.lower(name), search, 1, true)) or false,
+        isFiltered = __classicapi_item_filtered(bag, slot),
         hasNoValue = false,
         itemID = id,
         isBound = false,

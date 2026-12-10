@@ -315,3 +315,188 @@ end
 -- spelling too (container/Portrait.cpp registers the engine function under both).
 SetBagPortraitTexture = SetBagPortraitTexture or SetBagPortaitTexture
 C.SetBagPortraitTexture = SetBagPortraitTexture
+
+-- C_Container.SetItemSearch / IsContainerFiltered and GetContainerItemInfo's isFiltered
+-- (container/Search.cpp): one folded search text for every container. An item matches when the
+-- text is in the name of an equipment set holding it, its name, its subclass's short name (not for
+-- cloaks or the subclasses flagged no-search-name), or its equip slot's name; an uncached item
+-- matches.
+local search = ""
+local function contains(text)
+    if type(text) ~= "string" or text == "" then return false end
+    return string.find(__classicapi_search_fold(text, GetLocale()), search, 1, true) ~= nil
+end
+local function in_matching_set(bag, slot)
+    local E = C_EquipmentSet
+    if not (E and E.GetEquipmentSetIDs and E.GetItemLocations) then return false end
+    for _, id in ipairs(E.GetEquipmentSetIDs()) do
+        local name = E.GetEquipmentSetInfo(id)
+        for _, loc in pairs(E.GetItemLocations(id) or {}) do
+            if type(loc) == "table" and loc.bagID == bag and loc.slotIndex == slot and contains(name) then
+                return true
+            end
+        end
+    end
+    return false
+end
+local function item_filtered(bag, slot)
+    if search == "" then return false end
+    local link = GetContainerItemLink(bag, slot)
+    if not link then return false end
+    if in_matching_set(bag, slot) then return false end
+    local r = record(item_id(link))
+    if not r then return false end
+    local _, _, name = string.find(link, "%[(.-)%]")
+    if contains(name) then return false end
+    if r.inventoryType ~= 16 and r.subClassSearchable and contains(r.subClassName) then return false end
+    local key = INVTYPE[r.inventoryType]
+    return not contains(key and getglobal(key))
+end
+
+function C.SetItemSearch(text)
+    if type(text) ~= "string" and type(text) ~= "number" then
+        error("Usage: C_Container.SetItemSearch(searchString)", 2)
+    end
+    local folded = __classicapi_search_fold(tostring(text), GetLocale())
+    if folded == search then return end
+    search = folded
+    __classicapi_fire("INVENTORY_SEARCH_UPDATE")
+end
+
+-- True when a search is active and no item in the container matches it: an empty bag, an unknown
+-- index and the bank away from a banker all read as filtered.
+function C.IsContainerFiltered(bag)
+    number_args("Usage: C_Container.IsContainerFiltered(containerIndex)", 1, bag)
+    if search == "" then return false end
+    bag = math.floor(tonumber(bag))
+    local slots = 0
+    if bag == -1 then slots = banker_open and GetContainerNumSlots(-1) or 0
+    elseif bag == -2 or (bag >= 0 and bag <= 10) then slots = GetContainerNumSlots(bag) or 0 end
+    for s = 1, slots do
+        if GetContainerItemLink(bag, s) and not item_filtered(bag, s) then return false end
+    end
+    return true
+end
+
+-- GetContainerItemInfo's isFiltered (apis.lua) reads the same search.
+__classicapi_item_filtered = item_filtered
+
+-- The bag slot flags (container/SlotFlags.cpp): one word of Enum.BagSlotFlags bits per bag slot
+-- (bags 1-4) and bank bag slot (5-10), in the bagSlotFlags1-4 / bankBagSlotFlags1-6 cvars. This
+-- client keeps cvars per account, not per character as upstream's are.
+local ALL_FLAGS = 0x3FF
+local function flag_cvar(bag)
+    if bag >= 1 and bag <= 4 then return "bagSlotFlags" .. bag end
+    if bag >= 5 and bag <= 10 then return "bankBagSlotFlags" .. (bag - 4) end
+end
+for i = 1, 4 do RegisterCVar("bagSlotFlags" .. i, "0") end
+for i = 1, 6 do RegisterCVar("bankBagSlotFlags" .. i, "0") end
+local function read_flags(cvar)
+    return math.mod(math.floor(tonumber(GetCVar(cvar)) or 0), ALL_FLAGS + 1)
+end
+local function band(a, b)
+    local r, bit = 0, 1
+    while a > 0 and b > 0 do
+        if math.mod(a, 2) == 1 and math.mod(b, 2) == 1 then r = r + bit end
+        a, b, bit = math.floor(a / 2), math.floor(b / 2), bit * 2
+    end
+    return r
+end
+
+-- bagIndex: a number in the int32 range; nil is the bare usage error.
+local function bag_arg(v, usage)
+    if v == nil then error(usage, 3) end
+    local n = tonumber(v)
+    if not n or n ~= n or n < -2147483648 or n > 2147483647 then
+        error("outside of expected range -2147483648 to 2147483647 - " .. usage, 3)
+    end
+    return n >= 0 and math.floor(n) or math.ceil(n)
+end
+-- flag: a BagSlotFlags value, any bits of them.
+local function flag_arg(v, usage)
+    local n = tonumber(v)
+    if not n or not (n > -1 and n < ALL_FLAGS + 1) then error(usage, 3) end
+    return math.floor(n)
+end
+
+function C.GetBagSlotFlag(bag, flag)
+    local usage = "Usage: local isSet = C_Container.GetBagSlotFlag(bagIndex, flag)"
+    bag, flag = bag_arg(bag, usage), flag_arg(flag, usage)
+    local cvar = flag_cvar(bag)
+    return cvar ~= nil and band(read_flags(cvar), flag) ~= 0
+end
+
+function C.SetBagSlotFlag(bag, flag, isSet)
+    local usage = "Usage: C_Container.SetBagSlotFlag(bagIndex, flag, isSet)"
+    bag, flag = bag_arg(bag, usage), flag_arg(flag, usage)
+    if isSet == nil then error(usage, 2) end
+    local cvar = flag_cvar(bag)
+    if not cvar then return end
+    local before = read_flags(cvar)
+    local after = isSet and (before + flag - band(before, flag)) or (before - band(before, flag))
+    if after == before then return end
+    SetCVar(cvar, tostring(after))
+    __classicapi_fire(bag <= 4 and "BAG_SLOT_FLAGS_UPDATED" or "BANK_BAG_SLOT_FLAGS_UPDATED", bag)
+end
+
+-- IsBagSlotFlagEnabledOnOtherBankBags(bagIndex, flagIndex): a bank bag slot other than position
+-- bagIndex - 1 has bit flagIndex (from 1). Upstream copies the later client's skip as it is.
+function C.IsBagSlotFlagEnabledOnOtherBankBags(bag, index)
+    local usage = "Usage: local isSet = C_Container.IsBagSlotFlagEnabledOnOtherBankBags(bagIndex, flagIndex)"
+    bag = bag_arg(bag, usage)
+    if index == nil then error(usage, 2) end
+    local n = tonumber(index)
+    if not n or n ~= n or n < 0 or n > 4294967295 then
+        error("outside of expected range 0 to 4294967295 - " .. usage, 2)
+    end
+    local mask = 2 ^ math.mod(math.floor(n) - 1 + 32, 32)
+    for i = 0, 5 do
+        if i ~= bag - 1 and band(read_flags("bankBagSlotFlags" .. (i + 1)), mask) == mask then return true end
+    end
+    return false
+end
+
+LE_BAG_FILTER_FLAG_IGNORE_CLEANUP = LE_BAG_FILTER_FLAG_IGNORE_CLEANUP or 1
+LE_BAG_FILTER_FLAG_EQUIPMENT = LE_BAG_FILTER_FLAG_EQUIPMENT or 2
+LE_BAG_FILTER_FLAG_CONSUMABLES = LE_BAG_FILTER_FLAG_CONSUMABLES or 3
+LE_BAG_FILTER_FLAG_TRADE_GOODS = LE_BAG_FILTER_FLAG_TRADE_GOODS or 4
+LE_BAG_FILTER_FLAG_JUNK = LE_BAG_FILTER_FLAG_JUNK or 5
+NUM_LE_BAG_FILTER_FLAGS = NUM_LE_BAG_FILTER_FLAGS or 5
+
+-- SwapItems(srcBag, srcSlot, dstBag, dstSlot) -> sent (container/SwapItems.cpp): the whole stack
+-- between two bag slots; false for an empty source or a slot that is not there. A held item goes
+-- back first, as upstream clears the cursor before its send.
+local function slot_there(bag, slot)
+    local n = bag == -1 and (banker_open and GetContainerNumSlots(-1) or 0) or GetContainerNumSlots(bag)
+    return n and slot >= 1 and slot <= n
+end
+function C.SwapItems(sb, ss, db, ds)
+    number_args("Usage: C_Container.SwapItems(srcBag, srcSlot, dstBag, dstSlot)", 4, sb, ss, db, ds)
+    sb, ss, db, ds = math.floor(sb), math.floor(ss), math.floor(db), math.floor(ds)
+    if not GetContainerItemLink(sb, ss) or not slot_there(sb, ss) or not slot_there(db, ds) then return false end
+    if CursorHasItem() then ClearCursor() end
+    __classicapi_swap(sb, ss, db, ds)
+    return true
+end
+
+-- AutoStoreItem(srcBag, srcSlot[, dstBag]) -> sent (container/AutoStoreItem.cpp): into a bag 0-4
+-- with the server picking the slot, or across the bank (a bank source into the bags with dstBag 0,
+-- a bag source into the bank with dstBag -1). Single bank bags are not addressable.
+local function is_bank(bag) return bag == -1 or (bag >= 5 and bag <= 10) end
+function C.AutoStoreItem(sb, ss, db)
+    number_args("Usage: C_Container.AutoStoreItem(srcBag, srcSlot [, dstBag])", 2, sb, ss)
+    sb, ss = math.floor(sb), math.floor(ss)
+    db = tonumber(db) and math.floor(db) or 0
+    if not GetContainerItemLink(sb, ss) or not slot_there(sb, ss) then return false end
+    local cross
+    if is_bank(sb) then
+        if db ~= 0 then return false end
+        cross = true
+    elseif db == -1 then
+        cross = true
+    elseif db < 0 or db > 4 or (db > 0 and not bag_view(db)) then
+        return false
+    end
+    __classicapi_autostore(sb, ss, db, cross and true or false)
+    return true
+end
