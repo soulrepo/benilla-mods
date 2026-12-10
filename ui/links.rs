@@ -30,6 +30,10 @@ pub struct QuestRec {
     pub choices: Vec<(u32, u32)>,
     /// kind ("monster", "object", "item"), id, count, text.
     pub requirements: Vec<(&'static str, u32, u32, String)>,
+    /// The quest log's leaderboards in order (`Quest::Cache` rules): the event line and the
+    /// reputation line carry no entry (`None`); creatures and objects, then items that are not the
+    /// quest's own source item, carry kind and id.
+    pub leaderboards: Vec<Option<(&'static str, u32)>>,
 }
 
 /// The quest cache by id.
@@ -91,7 +95,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "__classicapi_quest_cached",
         lua.create_function(|_, id: Value| {
             Ok(match quest_id(&id).and_then(record) {
-                Some(r) => (true, Some(r.requirements.len() as u32), Some(r.title.clone())),
+                Some(r) => (true, Some(r.leaderboards.len() as u32), Some(r.title.clone())),
                 None => (false, None, None),
             })
         })?,
@@ -158,6 +162,19 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             }
             t.set("requirements", reqs)?;
             Ok(Value::Table(t))
+        })?,
+    )?;
+    // __classicapi_leaderboard(questID, index) -> id, kind | nil.
+    lua.globals().set(
+        "__classicapi_leaderboard",
+        lua.create_function(|_, (id, index): (Value, i64)| {
+            let entry = quest_id(&id)
+                .and_then(record)
+                .and_then(|r| r.leaderboards.get(usize::try_from(index - 1).ok()?).copied().flatten());
+            Ok(match entry {
+                Some((kind, id)) => (Some(id), Some(kind)),
+                None => (None, None),
+            })
         })?,
     )?;
     Ok(())

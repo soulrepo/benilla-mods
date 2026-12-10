@@ -1,0 +1,35 @@
+From 1486b67843c004cb3b6680c0be5ffae84b6b8d56 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:14:36 +0100
+Subject: [PATCH] octo/classicapi: SetRaidTarget marks locally out of a group
+
+ClassicAPI 1.24's unit/RaidTargetSet.cpp: with no party and no raid the icon is set on this
+client alone, through the sandbox's echo of the server's answer.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_party/calls.rs | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/ui_party/calls.rs b/crates/benilla-app/src/ui_party/calls.rs
+index e8173bd50..9856ff386 100644
+--- a/crates/benilla-app/src/ui_party/calls.rs
++++ b/crates/benilla-app/src/ui_party/calls.rs
+@@ -167,7 +167,13 @@ impl PartyCalls<'_, '_> {
+                         }
+                     }
+                     RaidTargetMark::Nothing => {}
+-                    RaidTargetMark::Send { icon, guid } if self.group.test => {
++                    // benilla-octo (ClassicAPI `unit/RaidTargetSet.cpp`): out of a group the icon
++                    // is set on this client alone, as the sandbox's echo sets it.
++                    RaidTargetMark::Send { icon, guid }
++                        if self.group.test
++                            || (!self.group.raid_held()
++                                && self.group.party_slots().all(|m| m.guid == 0)) =>
++                    {
+                         self.edits
+                             .sandbox
+                             .push(SandboxEcho::RaidTarget { icon, guid });
+-- 
+2.56.1
+

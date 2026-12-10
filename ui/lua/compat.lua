@@ -1,20 +1,58 @@
 -- Small ClassicAPI globals the installed addons reach for. Lua 5.0.
 
 -- hooksecurefunc([table,] name, hook): run `hook` after the function, with its arguments,
--- keeping the function's own returns.
-if not hooksecurefunc then
-    function hooksecurefunc(t, name, hook)
-        if type(t) == "string" then t, name, hook = getfenv(0), t, name end
-        local orig = t[name]
-        if type(orig) ~= "function" or type(hook) ~= "function" then
-            error("Usage: hooksecurefunc([table,] \"name\", hook)", 2)
+-- keeping the function's own returns. Functions in the forbidden set are refused by identity
+-- (HookSecureFunc.cpp, 3.80.2's check): the Lua libraries as they stand before the game API,
+-- what setsecurehookforbidden adds, and the registrations ClassicAPI marks.
+do
+    local forbidden = setmetatable({}, { __mode = "k" })
+    local function mark(f) if type(f) == "function" then forbidden[f] = true end end
+    for _, lib in ipairs({ "string", "table", "math", "bit", "coroutine" }) do
+        local t = getglobal(lib)
+        if type(t) == "table" then for _, f in pairs(t) do mark(f) end end
+    end
+    local NAMES = { "assert", "collectgarbage", "dofile", "error", "gcinfo", "getfenv",
+        "getmetatable", "loadfile", "loadlib", "loadstring", "next", "pcall", "print", "rawequal",
+        "rawget", "rawset", "require", "setfenv", "setmetatable", "tonumber", "tostring", "type",
+        "unpack", "xpcall", "ipairs", "pairs", "select", "securecall", "securecallfunction",
+        "secureexecuterange", "Mixin", "CreateFromMixins", "mapvalues", "scrub", "wipe" }
+    -- Some of these are defined by later files, so a name also counts as the function it holds
+    -- when hooksecurefunc runs.
+    for _, name in ipairs(NAMES) do mark(getglobal(name)) end
+    local function is_forbidden(f)
+        if forbidden[f] then return true end
+        local G = getfenv(0)
+        for _, name in ipairs(NAMES) do
+            if rawget(G, name) == f then forbidden[f] = true; return true end
         end
-        t[name] = function(...)
+        return false
+    end
+    function hooksecurefunc(t, name, hook)
+        if type(t) ~= "table" then t, name, hook = getfenv(0), t, name end
+        if (type(name) ~= "string" and type(name) ~= "number") or type(hook) ~= "function" then
+            error("Usage: hooksecurefunc([table,] \"function\", hookfunc)", 2)
+        end
+        name = tostring(name)
+        local orig = t[name]
+        if type(orig) == "function" and is_forbidden(orig) then
+            error("hooksecurefunc(): " .. name .. " is forbidden for hooking", 2)
+        end
+        if type(orig) ~= "function" then
+            error("hooksecurefunc(): " .. name .. " is not a function", 2)
+        end
+        rawset(t, name, function(...)
             local r = { orig(unpack(arg)) }
             hook(unpack(arg))
             return unpack(r)
-        end
+        end)
     end
+    -- setsecurehookforbidden(func): hooksecurefunc refuses `func` from now on.
+    function setsecurehookforbidden(f)
+        if type(f) ~= "function" then error("Usage: setsecurehookforbidden(function)", 2) end
+        forbidden[f] = true
+    end
+    mark(hooksecurefunc)
+    mark(setsecurehookforbidden)
 end
 
 -- Script handlers get the later clients' arguments: ClassicAPI calls a handler as
@@ -116,15 +154,18 @@ local function patch_scripts(methods)
         methods.HookScript = function(self, script, hook)
             local ok, prev = pcall(self.GetScript, self, script)
             if not ok then prev = nil end
+            -- The extrinsic binding: SetScript's path, and true (3.80.2's HookScript).
             if type(prev) ~= "function" then
-                return self:SetScript(script, hook)
+                self:SetScript(script, hook)
+                return true
             end
             -- A handler set in XML or by a 1.12 addon reads the globals; one set through
             -- SetScript here takes the arguments. Calling it with them suits both.
-            return self:SetScript(script, function(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)
+            self:SetScript(script, function(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)
                 prev(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)
                 return hook(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)
             end)
+            return true
         end
     end
 end

@@ -37,6 +37,33 @@ impl crate::script::live::LiveQuery for SpellRadiusNow {
     type Answer = f32;
 }
 
+/// `UnitCombatReach`: the unit object's `UNIT_FIELD_COMBATREACH`; `None` when it is not held.
+pub struct UnitReachNow(pub u64);
+
+impl crate::script::live::LiveQuery for UnitReachNow {
+    type Answer = Option<f32>;
+}
+
+/// `C_QuestLog.GetQuestDialogInfo`'s cells beside the texts: the giver, the panel (0 greeting,
+/// 1 detail, 2 progress, 3 reward), the panel's quest, the reward spell and the three item lists
+/// as `(itemID, count)`; `None` with no giver.
+pub struct QuestDialogNow;
+
+#[derive(Clone, Debug, Default)]
+pub struct QuestDialog {
+    pub giver: u64,
+    pub panel: u8,
+    pub quest: u32,
+    pub reward_spell: u32,
+    pub rewards: Vec<(u32, u32)>,
+    pub choices: Vec<(u32, u32)>,
+    pub required: Vec<(u32, u32)>,
+}
+
+impl crate::script::live::LiveQuery for QuestDialogNow {
+    type Answer = Option<QuestDialog>;
+}
+
 /// `Expansion::kCurrentExpansionLevel` and `kMaxPlayerLevel`.
 const EXPANSION_LEVEL: i64 = 0;
 const MAX_PLAYER_LEVEL: i64 = 60;
@@ -167,6 +194,89 @@ fn ns(lua: &Lua, name: &str) -> mlua::Result<mlua::Table> {
 }
 
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+    // __classicapi_item_target() -> wantsItem, spellID: the targeting word's item half
+    // (`TargetingWantsItem`) and the spell awaiting its target, 0 for none.
+    lua.globals().set(
+        "__classicapi_item_target",
+        lua.create_function(|lua, ()| {
+            let wants = {
+                let model = lua.app_data_ref::<crate::script::Model>().expect("model app_data");
+                crate::script::cursor::targeting_wants(lua, &model).item
+            };
+            let spell = crate::script::action::cast_view(lua).targeting.unwrap_or(0);
+            Ok((wants, spell))
+        })?,
+    )?;
+    // __classicapi_enchant_spell(spellID) -> class, subClassMask, invTypeMask | nil: the spell's
+    // item requirement when it has an ENCHANT_ITEM (53) or ENCHANT_ITEM_TEMPORARY (54) effect.
+    lua.globals().set(
+        "__classicapi_enchant_spell",
+        lua.create_function(|_, spell: u32| {
+            Ok(match row(spell).filter(|r| r.effects.iter().any(|&e| e == 53 || e == 54)) {
+                Some(r) => MultiValue::from_vec(vec![
+                    Value::Integer(i64::from(r.equipped.0)),
+                    Value::Integer(i64::from(r.equipped.1)),
+                    Value::Integer(i64::from(r.equipped.2)),
+                ]),
+                None => MultiValue::from_vec(vec![Value::Nil]),
+            })
+        })?,
+    )?;
+    // __classicapi_pick_item(bag, slot): the armed item-targeting spell binds the item there, as a
+    // bag or paper-doll click while targeting does (EQUIPMENT_BAG with an inventory slot).
+    lua.globals().set(
+        "__classicapi_pick_item",
+        lua.create_function(|lua, (bag, slot): (i64, u32)| {
+            let bag = if bag == -100 { crate::script::EQUIPMENT_BAG } else { bag };
+            crate::script::calls::submit(
+                lua,
+                crate::script::ScriptCall::PickItem(crate::script::ItemPick { bag, slot, may_cast: true }),
+            )
+        })?,
+    )?;
+    // __classicapi_quest_dialog() -> table | nil: QuestDialogNow's cells.
+    lua.globals().set(
+        "__classicapi_quest_dialog",
+        lua.create_function(|lua, ()| {
+            let Some(d) = crate::script::live::ask(lua, &QuestDialogNow).flatten() else { return Ok(Value::Nil) };
+            let t = lua.create_table()?;
+            t.set("giver", format!("0x{:08X}{:08X}", d.giver >> 32, d.giver as u32))?;
+            t.set("panel", d.panel)?;
+            t.set("quest", d.quest)?;
+            t.set("rewardSpell", d.reward_spell)?;
+            let list = |rows: &[(u32, u32)]| -> mlua::Result<mlua::Table> {
+                let out = lua.create_table()?;
+                for &(id, count) in rows.iter().filter(|r| r.0 != 0) {
+                    let r = lua.create_table()?;
+                    r.set("id", id)?;
+                    r.set("count", count)?;
+                    out.raw_push(r)?;
+                }
+                Ok(out)
+            };
+            t.set("rewards", list(&d.rewards)?)?;
+            t.set("choices", list(&d.choices)?)?;
+            t.set("required", list(&d.required)?)?;
+            Ok(Value::Table(t))
+        })?,
+    )?;
+    // UnitCombatReach(unit) -> yards (unit/CombatReach.cpp); nil when the unit does not exist.
+    lua.globals().set(
+        "UnitCombatReach",
+        lua.create_function(|lua, unit: Value| {
+            let token = match &unit {
+                Value::String(s) => s.to_string_lossy(),
+                Value::Integer(_) | Value::Number(_) => lua.coerce_string(unit.clone())?.map(|s| s.to_string_lossy()).unwrap_or_default(),
+                _ => return Err(mlua::Error::RuntimeError("Usage: UnitCombatReach(\"unit\")".into())),
+            };
+            let guid = {
+                let model = lua.app_data_ref::<crate::script::Model>().expect("model app_data");
+                crate::script::unit::guid_of(lua, &model, &token).ok().flatten()
+            };
+            let Some(guid) = guid.filter(|&g| g != 0) else { return Ok(None) };
+            Ok(crate::script::live::ask(lua, &UnitReachNow(guid)).flatten().map(f64::from))
+        })?,
+    )?;
     let g = lua.globals();
     let c_spell = ns(lua, "C_Spell")?;
     let c_book = ns(lua, "C_SpellBook")?;

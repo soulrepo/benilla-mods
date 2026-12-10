@@ -5,7 +5,8 @@
 --
 -- Order: Hearthstone, gear (by the slot it goes into, then subtype, best quality first), then
 -- consumables, reagents, trade goods, quest items, the rest best quality first; junk fills from
--- the far end. Within a group: class, subclass, name, fuller stacks first.
+-- the far end. Within a group: class, subclass, name, fuller stacks first, then more charges left
+-- first (the tooltip's "N Charges" count).
 -- Locked items, items still loading and specialty bags (quivers, ammo, soul, herb bags) stay put.
 
 local C = C_Container or {}
@@ -71,7 +72,9 @@ local function scan(bags)
                     local id = id_of(link)
                     local class, sub, invtype, _, max, quality = __classicapi_item_class(id)
                     local name = GetItemInfo(id)
-                    local it = { link = link, id = id, count = count or 1, cell = cell }
+                    local charges = __classicapi_bag_charges(bag, slot) or 0
+                    local it = { link = link, id = id, count = count or 1, cell = cell,
+                        charges = charges < 0 and -charges or charges }
                     if locked or not class or not name then
                         it.pinned = true
                     else
@@ -80,7 +83,7 @@ local function scan(bags)
                         it.cat = category(id, class, it.quality)
                         it.rank = SLOT_RANK[invtype or 0] or 99
                     end
-                    it.key = link .. "#" .. it.count
+                    it.key = link .. "#" .. it.count .. "#" .. it.charges
                     cell.item = it
                     table.insert(items, it)
                 end
@@ -105,6 +108,7 @@ local function precedes(a, b)
     if gear and a.quality ~= b.quality then return a.quality > b.quality end
     if a.name ~= b.name then return a.name < b.name end
     if a.count ~= b.count then return a.count > b.count end
+    if a.charges ~= b.charges then return a.charges > b.charges end
     if a.id ~= b.id then return a.id < b.id end
     return a.link < b.link
 end

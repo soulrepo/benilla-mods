@@ -166,10 +166,10 @@ end
 
 function CallbackRegistryMixin:TriggerEvent(event, ...)
     if type(event) ~= "string" then
-        error("CallbackRegistryMixin:TriggerEvent: the event must be a string", 2)
+        error("CallbackRegistryMixin:TriggerEvent 'event' requires string type.", 0)
     end
     if not self.isUndefinedEventAllowed and not (self.Event and self.Event[event]) then
-        error(string.format("CallbackRegistryMixin:TriggerEvent: '%s' is not one of this registry's events", event), 2)
+        error(string.format("CallbackRegistryMixin:TriggerEvent event '%s' doesn't exist.", event), 0)
     end
     local depth = (self.executingEvents[event] or 0) + 1
     self.executingEvents[event] = depth

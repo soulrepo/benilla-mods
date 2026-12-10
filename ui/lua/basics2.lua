@@ -310,7 +310,6 @@ function UnitCreatureTypeID(unit)
     return t and CREATURE_TYPES[t] or nil
 end
 
-function UnitCombatReach(unit) return field(unit, "combatReach") end
 function UnitCreatedBySpell(unit) return field(unit, "createdBySpell") end
 function UnitSpellHaste(unit)
     local m = field(unit, "modCastSpeed")
@@ -401,3 +400,50 @@ C_Container.GetContainerItemEquipmentSetInfo = C_Container.GetContainerItemEquip
         if table.getn(names) == 0 then return false end
         return true, table.concat(names, PLAYER_LIST_DELIMITER or ", ")
     end
+
+-- UnitInBattleground([unit[, partyIndex]]) -> raid index | nil (pvp/Battleground.cpp): the unit's
+-- place in the raid while the map is a battleground; only the home group (index 1) has one.
+function UnitInBattleground(unit, partyIndex)
+    if unit ~= nil and type(unit) ~= "string" and type(unit) ~= "number" then
+        error("Usage: local result = UnitInBattleground([unit, partyIndex])", 2)
+    end
+    if partyIndex ~= nil and type(partyIndex) ~= "number" then
+        error("Usage: local result = UnitInBattleground([unit, partyIndex])", 2)
+    end
+    if partyIndex ~= nil and math.floor(partyIndex) ~= 1 then return nil end
+    local guid = unit and UnitGUID(tostring(unit))
+    if not guid then return nil end
+    local _, kind = IsInInstance()
+    if kind ~= "pvp" then return nil end
+    for i = 1, GetNumRaidMembers() do
+        if UnitGUID("raid" .. i) == guid then return i end
+    end
+    return nil
+end
+
+-- GetFontInfo(font or name) -> {height, outline, color, shadow} (font/Info.cpp): a Font object's
+-- paint as GetFont, GetTextColor and the shadow getters read it; nil for an unknown name.
+function GetFontInfo(font)
+    local t = type(font)
+    if t == "string" then
+        font = __classicapi_font(font)
+        if not font then return nil end
+    elseif t == "table" then
+        if not (font.GetObjectType and font:GetObjectType() == "Font") then return end
+    else
+        error("Usage: GetFontInfo(font or name);", 2)
+    end
+    local _, height, flags = font:GetFont()
+    local r, g, b, a = font:GetTextColor()
+    local info = {
+        height = math.floor(height or 0),
+        outline = flags or "",
+        color = { r = r or 1, g = g or 1, b = b or 1, a = a or 1 },
+    }
+    local x, y = font:GetShadowOffset()
+    if (x or 0) ~= 0 or (y or 0) ~= 0 then
+        local sr, sg, sb, sa = font:GetShadowColor()
+        info.shadow = { x = x, y = y, color = { r = sr or 0, g = sg or 0, b = sb or 0, a = sa or 1 } }
+    end
+    return info
+end

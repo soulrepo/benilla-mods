@@ -64,19 +64,28 @@ do
     tm.GetHorizTile = tm.GetHorizTile or function(self) return self.__horizTile or false end
     tm.SetVertTile = tm.SetVertTile or function(self, on) self.__vertTile = on end
     tm.GetVertTile = tm.GetVertTile or function(self) return self.__vertTile or false end
-    -- Button:Set*Atlas(name): the state texture, from the atlas.
+    -- Button:Set*Atlas(atlas[, blendMode]) (frame/StateAtlas.cpp): the atlas is required; a name
+    -- no atlas has changes nothing. Else the state setter takes the atlas's file, making the
+    -- state texture if there is none (the highlight one with blendMode), and the atlas is set on
+    -- it.
     local probe_button = CreateFrame("Button")
     probe_button:Hide()
     local bm = getmetatable(probe_button).__index
     for _, state in ipairs({ "Normal", "Pushed", "Highlight", "Disabled" }) do
         local s = state
-        bm["Set" .. s .. "Atlas"] = function(self, name)
-            local tex = self["Get" .. s .. "Texture"] and self["Get" .. s .. "Texture"](self)
-            if not tex then
-                self["Set" .. s .. "Texture"](self, "Interface\\Buttons\\WHITE8X8")
-                tex = self["Get" .. s .. "Texture"](self)
+        local usage = s == "Highlight" and "Usage: self:SetHighlightAtlas(atlas [, blendMode])"
+            or "Usage: self:Set" .. s .. "Atlas(atlas)"
+        bm["Set" .. s .. "Atlas"] = function(self, name, blendMode)
+            if type(name) ~= "string" and type(name) ~= "number" then error(usage, 2) end
+            local a = atlases[string.lower(tostring(name))]
+            if not a then return end
+            if s == "Highlight" then
+                self:SetHighlightTexture(a.file, blendMode)
+            else
+                self["Set" .. s .. "Texture"](self, a.file)
             end
-            if tex then set_atlas(tex, name) end
+            local tex = self["Get" .. s .. "Texture"] and self["Get" .. s .. "Texture"](self)
+            if tex then set_atlas(tex, a.elementName) end
         end
     end
     bm.SetEnabled = function(self, on) if on then self:Enable() else self:Disable() end end
@@ -543,6 +552,14 @@ do
     P.GetAddOnMetric = P.GetAddOnMetric or function() return 0 end
     P.GetApplicationMetric = P.GetApplicationMetric or function() return 0 end
     P.GetOverallMetric = P.GetOverallMetric or function() return 0 end
+    -- No per-addon script timing here, so the profiler reports itself off and every metric 0.
+    P.GetTopKAddOnsForMetric = P.GetTopKAddOnsForMetric or function() return {} end
+    P.GetTicksPerSecond = P.GetTicksPerSecond or function() return 1000000 end
+    Enum = Enum or {}
+    Enum.AddOnProfilerMetric = Enum.AddOnProfilerMetric or { SessionAverageTime = 0,
+        RecentAverageTime = 1, EncounterAverageTime = 2, LastTime = 3, PeakTime = 4,
+        CountTimeOver1Ms = 5, CountTimeOver5Ms = 6, CountTimeOver10Ms = 7, CountTimeOver50Ms = 8,
+        CountTimeOver100Ms = 9, CountTimeOver500Ms = 10, CountTimeOver1000Ms = 11 }
 end
 
 -- C_AddOns.GetAddOnMetadata(addon, field): the TOC field; "Group" defaults to the addon this one

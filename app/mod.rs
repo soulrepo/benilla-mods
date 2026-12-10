@@ -24,6 +24,7 @@ mod spellinfo;
 mod usable;
 mod charcvars;
 mod stats;
+mod sysinfo;
 
 pub(crate) use spellinfo::ClassicapiLive;
 
@@ -54,6 +55,7 @@ pub(crate) fn build(app: &mut App) {
     charcvars::build(app);
     stats::build(app);
     questlinks::build(app);
+    sysinfo::build(app);
     lockout::build(app);
     auras::build(app);
 }
@@ -95,6 +97,11 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
                         d.effect_base_points[i].saturating_add(d.effect_base_dice[i]),
                     )
                 }),
+                equipped: (
+                    d.equipped_item_class,
+                    d.equipped_item_subclass_mask,
+                    d.equipped_item_inventory_type_mask,
+                ),
             };
             (id, row)
         })

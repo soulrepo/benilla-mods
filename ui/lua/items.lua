@@ -700,3 +700,99 @@ function I.GetItemStatDelta(item1, item2, t)
     local stats = __classicapi_item_stats(id1, sfx1, id2, sfx2)
     if stats then return fill(t, stats) end
 end
+
+-- The spell waiting for an item (spell/TargetItem.cpp): SpellCanTargetItem, SpellTargetItem,
+-- C_Spell.TargetSpellIsEnchanting / GetTargetSpellID, C_Item.DoesItemMatchTargetEnchantingSpell,
+-- and UPDATE_SPELL_TARGET_ITEM_CONTEXT / ENCHANT_SPELL_SELECTED when that spell changes.
+local function target_spell()
+    local wants, spell = __classicapi_item_target()
+    return wants, spell or 0
+end
+local function enchanting()
+    local wants, spell = target_spell()
+    if not wants then return nil end
+    local cls, sub, inv = __classicapi_enchant_spell(spell)
+    if cls then return cls, sub, inv end
+end
+local function bit_set(mask, n) return math.mod(math.floor(mask / 2 ^ n), 2) == 1 end
+function SpellCanTargetItem() return (target_spell()) and true or false end
+function C_Spell.GetTargetSpellID()
+    local wants, spell = target_spell()
+    return spell
+end
+function C_Spell.TargetSpellIsEnchanting() return enchanting() ~= nil end
+function I.DoesItemMatchTargetEnchantingSpell(loc)
+    if not is_location(loc) then
+        error("Usage: C_Item.DoesItemMatchTargetEnchantingSpell(itemLocation)", 2)
+    end
+    local cls, sub, inv = enchanting()
+    if not cls then return false end
+    local id = location_item_id(loc)
+    if id <= 0 then return false end
+    -- A missing record answers 0 for every field, as the engine's lookups do.
+    local r = record(id) or { flags = 0, classID = 0, subClassID = 0, inventoryType = 0 }
+    if bit_set(r.flags, 13) then return false end -- ITEM_FLAG_CHARTER
+    if sub ~= 0 then
+        if r.classID ~= cls or not bit_set(sub, math.mod(r.subClassID, 32)) then return false end
+    end
+    if inv ~= 0 and not bit_set(inv, math.mod(r.inventoryType, 32)) then return false end
+    return true
+end
+function SpellTargetItem(item)
+    if not target_spell() then return end
+    if type(item) ~= "number" and type(item) ~= "string" then
+        error('Usage: SpellTargetItem(itemID|"name"|"itemlink")', 2)
+    end
+    local id = item_id(item)
+    local name = not (id and id > 0) and item or nil
+    local function matches(link)
+        if not link then return false end
+        if id and id > 0 then return item_id(link) == id end
+        local _, _, n = string.find(link, "%[(.-)%]")
+        return n and string.lower(n) == string.lower(name)
+    end
+    for s = 1, 19 do
+        if matches(GetInventoryItemLink("player", s)) then return __classicapi_pick_item(-100, s) end
+    end
+    for b = 0, 4 do
+        for s = 1, GetContainerNumSlots(b) or 0 do
+            if matches(GetContainerItemLink(b, s)) then return __classicapi_pick_item(b, s) end
+        end
+    end
+end
+do
+    local seen = 0
+    local f = CreateFrame("Frame")
+    f:SetScript("OnUpdate", function()
+        local wants, spell = target_spell()
+        if not wants then spell = 0 elseif spell == 0 then return end
+        if spell == seen then return end
+        seen = spell
+        __classicapi_fire("UPDATE_SPELL_TARGET_ITEM_CONTEXT")
+        if enchanting() then __classicapi_fire("ENCHANT_SPELL_SELECTED") end
+    end)
+end
+
+-- C_QuestLog.GetQuestDialogInfo() -> table | nil (quest/Dialog.cpp): the open questgiver panel,
+-- with only the fields its panel carries.
+local PANEL_TEXT = { [0] = "GetGreetingText", "GetQuestText", "GetProgressText", "GetRewardText" }
+function C_QuestLog.GetQuestDialogInfo()
+    local d = __classicapi_quest_dialog()
+    if not d then return nil end
+    local t = { questGiverGUID = d.giver, panelType = d.panel, text = getglobal(PANEL_TEXT[d.panel])() }
+    if d.panel == 0 then return t end
+    t.questID = d.quest
+    t.title = GetTitleText()
+    t.requiredMoney = GetQuestMoneyToGet()
+    if d.panel == 1 then t.objectives = GetObjectiveText() end
+    if d.panel == 1 or d.panel == 3 then
+        t.rewardMoney = GetRewardMoney()
+        t.rewardSpellID = d.rewardSpell
+        t.rewardItems = d.rewards
+        t.choiceItems = d.choices
+    else
+        t.requiredItems = d.required
+        t.isCompletable = IsQuestCompletable() and true or false
+    end
+    return t
+end

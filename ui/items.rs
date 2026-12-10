@@ -174,6 +174,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             r.set("classID", t.class)?;
             r.set("subClassID", t.subclass)?;
             r.set("bonding", t.bonding)?;
+            r.set("flags", t.flags)?;
             r.set("icon", t.icon.clone())?;
             // `FindOnUseSpellIDInRecord`: the first "Use:" spell.
             let on_use = t.spell_lines.iter().find(|l| l.trigger == TRIGGER_ON_USE && l.spell_id > 0);
@@ -286,6 +287,18 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, (bag, slot): (i64, u32)| {
             let model = lua.app_data_ref::<Model>().expect("model app_data");
             Ok(crate::script::held::bag_slot(lua, &model, bag, slot).and_then(|s| guid_string(s.guid)))
+        })?,
+    )?;
+    // __classicapi_bag_charges(bag, slot) -> charges, count | nil: `ITEM_FIELD_SPELL_CHARGES[0]`
+    // as stored (negative when the item is used up as they run out) and the stack size.
+    lua.globals().set(
+        "__classicapi_bag_charges",
+        lua.create_function(|lua, (bag, slot): (i64, u32)| {
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            Ok(match crate::script::held::bag_slot(lua, &model, bag, slot).filter(|s| s.item_id != 0) {
+                Some(s) => (Some(s.spell_charges[0]), Some(s.count.max(1))),
+                None => (None, None),
+            })
         })?,
     )?;
     // __classicapi_guid_ok(s) -> whether s parses as an item GUID (`Guid::Parse`), nonzero.

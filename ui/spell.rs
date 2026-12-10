@@ -37,6 +37,8 @@ pub struct SpellRow {
     /// Each effect's `(EffectApplyAuraName, EffectMiscValue, EffectBasePoints + EffectBaseDice)`:
     /// the fixed-die value `GetItemStats` folds an equip aura in at (`ui/stats.rs`).
     pub auras: [(u32, i32, i32); 3],
+    /// `EquippedItemClass` (-1 none), `EquippedItemSubClassMask`, `EquippedItemInventoryTypeMask`.
+    pub equipped: (i32, u32, u32),
 }
 
 struct Table {

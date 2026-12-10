@@ -56,6 +56,11 @@ const CARNAGE_WINDOW: f64 = 0.5;
 const SPELLMOD_DURATION: u8 = 1;
 const SPELL_EFFECT_SCHOOL_DAMAGE: u32 = 2;
 const SPELL_EFFECT_TRIGGER_SPELL: u32 = 64;
+/// `SPELL_AURA_ADD_TARGET_TRIGGER`: a talent passive whose holder's affected spells cast
+/// `EffectTriggerSpell` on each unit they hit (Improved Scorch 11095 → Fire Vulnerability 22959,
+/// Shadow Weaving 15257 → 15258, Frostbite 11071 → 12494).
+const SPELL_AURA_ADD_TARGET_TRIGGER: u32 = 109;
+const SPELL_EFFECT_APPLY_AURA_ID: u32 = 6;
 const SPELL_EFFECT_APPLY_AREA_AURA_PARTY: u32 = 35;
 const SPELL_ATTR_EX3_ALWAYS_HIT: u32 = 0x0004_0000;
 const SPELLFAMILY_WARLOCK: u32 = 5;
@@ -101,6 +106,9 @@ struct Entry {
     slot: Option<usize>,
     /// `Kind`: harmful, from the slot the aura was seated in; `None` seen only in a spell-go.
     harmful: Option<bool>,
+    /// `casterFromArm`: the caster came from a triggered-aura arm, not a spell-go, so the next
+    /// application decides it again ([`Source::store_from_application`]).
+    caster_from_arm: bool,
 }
 
 /// One out-of-range group member's last aura array (`GroupSnapshot`).
@@ -360,6 +368,7 @@ impl Source {
                 let e = &mut self.entries[i];
                 e.stamp = now;
                 e.caster = caster;
+                e.caster_from_arm = false;
                 e.expiration = expiration;
                 e.duration_ms = duration_ms;
                 let e = *e;
@@ -376,6 +385,7 @@ impl Source {
                     stamp: now,
                     slot: None,
                     harmful: None,
+                    caster_from_arm: false,
                 });
                 self.entries.len() - 1
             }
@@ -396,6 +406,7 @@ impl Source {
         duration_ms: u32,
         slot: Option<usize>,
         harmful: Option<bool>,
+        caster_from_arm: bool,
         now: f64,
     ) {
         if target == 0 || spell == 0 {
@@ -410,7 +421,7 @@ impl Source {
             at = self.find_sole(target, spell);
         }
         let Some(i) = at else {
-            self.entries.push(Entry { target, caster, spell, expiration, duration_ms, stamp: now, slot, harmful });
+            self.entries.push(Entry { target, caster, spell, expiration, duration_ms, stamp: now, slot, harmful, caster_from_arm });
             let i = self.entries.len() - 1;
             self.consume_pending_mods(ctx, i, now);
             return;
@@ -427,13 +438,17 @@ impl Source {
         }
         // An armed server edit is the newer truth, and adopts the entry.
         let Some(i) = self.consume_pending_mods(ctx, i, now) else { return };
+        // A spell-go owns the entry, its caster and talented timing; an arm's caster does not: the
+        // server keeps one holder of such an aura per target, so another caster's proc replaces
+        // ours in the same slot and the client sees only a stack change.
         let e = &mut self.entries[i];
-        if e.caster != 0 {
+        if e.caster != 0 && !e.caster_from_arm {
             return;
         }
-        if caster != 0 {
+        if caster != 0 || e.caster_from_arm {
             e.caster = caster;
         }
+        e.caster_from_arm = caster_from_arm;
         e.expiration = expiration;
         e.duration_ms = duration_ms;
     }
@@ -1064,7 +1079,7 @@ impl Source {
                 continue;
             }
             let expiration = now + f64::from(base) * 0.001;
-            self.store_from_application(ctx, guid, u32::from(id), 0, expiration, base, None, Some(slot >= BUFF_COUNT), now);
+            self.store_from_application(ctx, guid, u32::from(id), 0, expiration, base, None, Some(slot >= BUFF_COUNT), false, now);
         }
         self.groups.insert(guid, GroupSnapshot { touch: now, ids: *arr });
     }
@@ -1284,6 +1299,12 @@ fn spell_go(In(ev): In<benilla_protocol::SessionEvent>, w: Env) {
                 src.arm_triggered_applications(ctx, mods, &knows, t, spell_id, now);
             }
         }
+        // Target-trigger talents (Improved Scorch → Fire Vulnerability): the player's hit units
+        // may get the talent's aura, cast with no spell-go. Before the aura gate: Scorch applies
+        // no aura of its own.
+        if caster == ctx.me {
+            arm_target_triggers(src, ctx, w, d, &targets, now);
+        }
         // The units the cast's auras land on: the hit list, or the caster itself.
         let aura_targets = if targets.is_empty() { vec![caster] } else { targets };
         // A totem's aura is its owner's.
@@ -1326,6 +1347,72 @@ fn spell_go(In(ev): In<benilla_protocol::SessionEvent>, w: Env) {
             src.store_from_cast(ctx, t, spell_id, aura_caster, expiration, ms, now);
         }
     });
+}
+
+/// `ArmTargetTriggers`: the server's `Spell::HandleAddTargetTriggerAuras` walk for the local
+/// player's cast. Each known talent effect 109 whose family matches the cast and whose affect mask
+/// (`EffectItemType`, the server's `GetSpellAffectMask` fallback) overlaps the cast's family flags
+/// arms the hit units; the application that follows consumes the arm and names the player. The
+/// chance roll is the server's: an arm only says the aura may come.
+///
+/// At a 100% effect (Improved Scorch 3/3, Shadow Weaving 5/5) there is no roll, so a hit
+/// refreshes the player's bound copy to full duration (`RefreshCertainTrigger`): at max stacks no
+/// packet carries that refresh, and no arm is left, so a replacing caster's copy cannot take it.
+fn arm_target_triggers(src: &mut Source, ctx: &Ctx, w: &Env, cast: Option<&SpellDisplay>, targets: &[u64], now: f64) {
+    if cast.is_none() || targets.is_empty() {
+        return;
+    }
+    let Some(actions) = w.actions.as_deref() else { return };
+    for &known in &actions.spells {
+        let Some(talent) = ctx.record(known) else { continue };
+        for i in 0..3 {
+            let aura = talent.effect_trigger_spell[i];
+            if talent.effects[i] != SPELL_EFFECT_APPLY_AURA_ID
+                || talent.effect_apply_aura[i] != SPELL_AURA_ADD_TARGET_TRIGGER
+                || aura == 0
+            {
+                continue;
+            }
+            if !fit_to_family(cast, talent.spell_family, u64::from(talent.effect_item_type[i])) {
+                continue;
+            }
+            let Some(ad) = ctx.record(aura) else { continue };
+            if !applies_aura(Some(ad)) {
+                continue;
+            }
+            // `TriggerChance`: BasePoints + BaseDice for a rank with no die roll.
+            let certain = talent.effect_die_sides[i] <= 1
+                && talent.effect_base_points[i].saturating_add(talent.effect_base_dice[i]) >= 100;
+            for &t in targets {
+                let at_max = certain && refresh_certain_trigger(src, ctx, w, t, aura, ad, now);
+                if !at_max {
+                    src.arm_triggered_aura(t, aura, ctx.me, now);
+                }
+            }
+        }
+    }
+}
+
+/// `RefreshCertainTrigger`: the player's bound copy on `victim` back to full duration; true when
+/// it is at max stacks (or does not stack), where no packet follows.
+fn refresh_certain_trigger(src: &mut Source, ctx: &Ctx, w: &Env, victim: u64, aura: u32, ad: &SpellDisplay, now: f64) -> bool {
+    let Some(i) = src.find_by_caster(victim, aura, ctx.me) else { return false };
+    let Some(slot) = src.entries[i].slot else { return false };
+    let Some(live) = w.objects.store(victim).map(super::Desc::of) else { return false };
+    if live.spell[slot] != aura {
+        return false;
+    }
+    let ms = duration_ms(ctx, w.mods.as_deref(), ad, true);
+    if ms == 0 {
+        return false;
+    }
+    let e = &mut src.entries[i];
+    e.duration_ms = ms;
+    e.expiration = now + f64::from(ms) * 0.001;
+    e.stamp = now;
+    let e = *e;
+    src.signal_entry_refreshed(&e);
+    ad.stack_amount <= 1 || u32::from(live.stacks[slot]) >= ad.stack_amount
 }
 
 /// `CastDurationMs`: a finisher's combo-scaled duration, else the base path.
@@ -1439,8 +1526,10 @@ fn stamp_application(src: &mut Source, ctx: &Ctx, w: &Env, guid: u64, spell: u32
             ms = (player_base * pct as u32 / 100).max(1);
         }
     }
+    let mut caster_from_arm = false;
     if caster == 0 {
         caster = src.consume_triggered_aura(guid, spell, now);
+        caster_from_arm = caster != 0;
         if caster != 0 {
             ms = duration_ms(ctx, mods, d, caster == ctx.me);
         }
@@ -1461,7 +1550,7 @@ fn stamp_application(src: &mut Source, ctx: &Ctx, w: &Env, guid: u64, spell: u32
     }
     let expiration = if ms > 0 { now + f64::from(ms) * 0.001 } else { 0.0 };
     let harmful = w.objects.store(guid).map_or(slot >= BUFF_COUNT, |s| super::is_slot_harmful(&super::Desc::of(s), slot));
-    src.store_from_application(ctx, guid, spell, caster, expiration, ms, Some(slot), Some(harmful), now);
+    src.store_from_application(ctx, guid, spell, caster, expiration, ms, Some(slot), Some(harmful), caster_from_arm, now);
 }
 
 /// `JudgementRefresh`: a white swing that dealt damage refreshes the attacker's judgements.

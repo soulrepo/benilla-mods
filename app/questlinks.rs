@@ -32,12 +32,36 @@ fn rec(t: &benilla_protocol::messages::QuestTemplate, tags: Option<&crate::ui_qu
     }
     for o in &t.objectives {
         if o.item_id != 0 && o.item_count != 0 {
-            let text = if o.creature_or_go == 0 { o.text.clone() } else { String::new() };
-            requirements.push(("item", o.item_id, o.item_count, text));
+            // Item objectives have no text of their own (the `+0x14DC` texts are NPC/GO slots').
+            requirements.push(("item", o.item_id, o.item_count, String::new()));
         }
+    }
+    // `Script_GetQuestLogLeaderBoard` (0x4e0110)'s walk: the event line, each NPC/GO slot, each
+    // item slot that is not the source item (`0x4e04fa`), then reputation.
+    let mut leaderboards = Vec::new();
+    if !t.end_text.is_empty() {
+        leaderboards.push(None);
+    }
+    for o in &t.objectives {
+        if o.creature_or_go != 0 {
+            leaderboards.push(Some(if o.creature_or_go & GO_BIT != 0 {
+                ("object", o.creature_or_go & !GO_BIT)
+            } else {
+                ("monster", o.creature_or_go)
+            }));
+        }
+    }
+    for o in &t.objectives {
+        if (o.item_id as i32) > 0 && o.item_id != t.src_item_id {
+            leaderboards.push(Some(("item", o.item_id)));
+        }
+    }
+    if t.rep_objective_faction != 0 {
+        leaderboards.push(None);
     }
     QuestRec {
         title: t.title.clone(),
+        leaderboards,
         level: t.level,
         tag: tags.and_then(|tags| tags.0.resolve(t.quest_type)).map(str::to_string),
         reward_money,

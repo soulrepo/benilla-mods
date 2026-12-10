@@ -32,6 +32,8 @@ pub(crate) struct ClassicapiLive<'w, 's> {
     ranges: RangeUnits<'w, 's>,
     auras: super::auras::AuraBookLive<'w, 's>,
     usable: super::usable::UsableLive<'w, 's>,
+    quest: Option<Res<'w, crate::ui_quest::QuestGiver>>,
+    names: Option<Res<'w, crate::names::NameCache>>,
 }
 
 impl crate::script_calls::live::LiveFamily for ClassicapiLive<'_, '_> {
@@ -41,10 +43,48 @@ impl crate::script_calls::live::LiveFamily for ClassicapiLive<'_, '_> {
             || ask.answer(|q: &SpellUsableNow| self.usable.answer(q))
             || ask.answer(|q: &SpellHasRangeNow| self.has_range(q.0))
             || ask.answer(|q: &SpellRadiusNow| self.radius(q.0, q.1))
+            || ask.answer(|q: &benilla_ui::script::octo_mods::classicapi::sysinfo::PlayerCachedNow| {
+                Some(self.names.as_deref().is_some_and(|n| {
+                    n.resolve_player(q.0, Ask::Read).is_some_and(|s| !s.is_empty())
+                }))
+            })
+            || ask.answer(|_: &benilla_ui::script::octo_mods::classicapi::spellchecks::QuestDialogNow| {
+                Some(self.quest_dialog())
+            })
+            || ask.answer(|q: &benilla_ui::script::octo_mods::classicapi::spellchecks::UnitReachNow| {
+                Some(self.objects.store(q.0).map(|s| s.0.unit_combat_reach()))
+            })
     }
 }
 
 impl ClassicapiLive<'_, '_> {
+    /// The open questgiver panel's cells (`Quest::Dialog`): nothing with no giver.
+    fn quest_dialog(&self) -> Option<benilla_ui::script::octo_mods::classicapi::spellchecks::QuestDialog> {
+        use benilla_ui::script::QuestPanel;
+        let giver = self.quest.as_deref()?;
+        let guid = giver.npc.filter(|&g| g != 0)?;
+        let cells = &giver.cells;
+        let panel = match cells.state.panel {
+            QuestPanel::Greeting => 0,
+            QuestPanel::Detail => 1,
+            QuestPanel::Progress => 2,
+            QuestPanel::Reward => 3,
+        };
+        if panel != 0 && cells.quest == 0 {
+            return None;
+        }
+        let rows = |l: &[benilla_protocol::messages::QuestRewardItem]| l.iter().map(|r| (r.item_id, r.count)).collect();
+        Some(benilla_ui::script::octo_mods::classicapi::spellchecks::QuestDialog {
+            giver: guid,
+            panel,
+            quest: if panel == 0 { 0 } else { cells.quest },
+            reward_spell: cells.reward_spell,
+            rewards: rows(&cells.rewards),
+            choices: rows(&cells.choices),
+            required: rows(&cells.required),
+        })
+    }
+
     /// `EngineHasRange`: the player caster's min/max with a null target, either off zero. No
     /// caster zeroes both, which reads as rangeless.
     fn has_range(&self, spell: u32) -> Option<bool> {

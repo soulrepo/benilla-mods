@@ -1,0 +1,36 @@
+From 81e1bc9739fb753038a77f58c21c1fedf2d932f2 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:36:09 +0100
+Subject: [PATCH] octo/classicapi: list the named fonts for GetFonts
+
+ClassicAPI 1.24's font/Info.cpp walks the font hash for GetFonts; Fonts::named_fonts gives the
+named fonts in the order they were made.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/font.rs | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/crates/benilla-ui/src/script/font.rs b/crates/benilla-ui/src/script/font.rs
+index f778e80e9..068a6174b 100644
+--- a/crates/benilla-ui/src/script/font.rs
++++ b/crates/benilla-ui/src/script/font.rs
+@@ -149,6 +149,15 @@ impl Fonts {
+         self.by_handle.get(&handle).copied()
+     }
+ 
++    /// benilla-octo (ClassicAPI `GetFonts`): every named font in the order it was made, as the
++    /// font hash's list walks them.
++    pub(crate) fn named_fonts(&self) -> impl Iterator<Item = (FontId, &str)> {
++        self.nodes
++            .iter()
++            .enumerate()
++            .filter_map(|(i, n)| n.name.as_deref().map(|name| (FontId(i as u32), name)))
++    }
++
+     /// The block of the named font `name`.
+     pub(crate) fn block_of(&self, name: &str) -> Option<&FontObject> {
+         self.id(name).map(|id| &self.get(id).block)
+-- 
+2.56.1
+

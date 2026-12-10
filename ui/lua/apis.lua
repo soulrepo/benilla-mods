@@ -75,7 +75,16 @@ def(C, "GetContainerItemInfo", function(bag, slot)
         isBound = false,
     }
 end)
-def(C, "GetContainerItemCharges", function() return 0 end)
+-- The uses left (container/Charges.cpp): a charged item's charges times its stack, else its stack;
+-- nil for an empty slot.
+def(C, "GetContainerItemCharges", function(bag, slot)
+    if type(bag) ~= "number" or type(slot) ~= "number" then
+        error("Usage: C_Container.GetContainerItemCharges(containerIndex, slotIndex)", 2)
+    end
+    local charges, count = __classicapi_bag_charges(bag, slot)
+    if not charges then return nil end
+    return count * (charges < 0 and -charges or 1)
+end)
 def(C, "IsContainerItemOpenable", function() return false, false end)
 def(C, "GetContainerNumSlots", GetContainerNumSlots)
 def(C, "GetContainerItemLink", GetContainerItemLink)

@@ -279,3 +279,80 @@ test("C_Item: GUIDs, locks; C_Container durability", {
         end
     end,
 })
+
+-- UnitCombatReach (unit/CombatReach.cpp); SetRaidTarget out of a group (unit/RaidTargetSet.cpp).
+test("UnitCombatReach; SetRaidTarget solo", {
+    function(c)
+        local r = UnitCombatReach("player")
+        info("reach", r)
+        check("the player's reach", type(r) == "number" and r > 0)
+        check_eq("no such unit", UnitCombatReach("party1"), nil)
+        check("a bad unit raises", not pcall(UnitCombatReach))
+        c.fired = 0
+        c.f = CreateFrame("Frame")
+        c.f:RegisterEvent("RAID_TARGET_UPDATE")
+        c.f:SetScript("OnEvent", function() c.fired = c.fired + 1 end)
+        SetRaidTarget("player", 3)
+    end,
+    wait(0.5),
+    function(c)
+        check_eq("marked on this client", GetRaidTargetIndex("player"), 3)
+        check("RAID_TARGET_UPDATE", c.fired > 0)
+        SetRaidTarget("player", 0)
+    end,
+    wait(0.5),
+    function(c)
+        check_eq("cleared", GetRaidTargetIndex("player"), nil)
+        c.f:UnregisterAllEvents()
+    end,
+})
+
+-- The spell waiting for an item (spell/TargetItem.cpp): a Rough Sharpening Stone's temporary
+-- enchant wants a weapon.
+test("SpellCanTargetItem, the enchant target context", {
+    function(c)
+        check_eq("nothing waiting", SpellCanTargetItem(), false)
+        check_eq("no target spell", C_Spell.GetTargetSpellID(), 0)
+        check_eq("not enchanting", C_Spell.TargetSpellIsEnchanting(), false)
+        check_eq("no match without a spell", C_Item.DoesItemMatchTargetEnchantingSpell({ equipmentSlotIndex = 16 }), false)
+        c.ctx, c.sel = 0, 0
+        c.f = CreateFrame("Frame")
+        c.f:RegisterEvent("UPDATE_SPELL_TARGET_ITEM_CONTEXT")
+        c.f:RegisterEvent("ENCHANT_SPELL_SELECTED")
+        c.f:SetScript("OnEvent", function()
+            if event == "ENCHANT_SPELL_SELECTED" then c.sel = c.sel + 1 else c.ctx = c.ctx + 1 end
+        end)
+        gm(".additem 2862 1")
+    end,
+    until_(function(c)
+        for b = 0, 4 do
+            for s = 1, GetContainerNumSlots(b) do
+                if string.find(GetContainerItemLink(b, s) or "", "item:2862:") then c.b, c.s = b, s; return true end
+            end
+        end
+    end, 5, "the stone"),
+    function(c) UseContainerItem(c.b, c.s) end,
+    wait(0.5),
+    function(c)
+        check_eq("an item wanted", SpellCanTargetItem(), true)
+        info("target spell", C_Spell.GetTargetSpellID(), "main hand", GetInventoryItemLink("player", 16))
+        check("a target spell", C_Spell.GetTargetSpellID() > 0)
+        check_eq("enchanting", C_Spell.TargetSpellIsEnchanting(), true)
+        check("context fired", c.ctx > 0)
+        check("enchant selected fired", c.sel > 0)
+        local hb, hs = c.b, c.s
+        check_eq("the stone itself does not match", C_Item.DoesItemMatchTargetEnchantingSpell({ bagID = hb, slotIndex = hs }), false)
+        if GetInventoryItemLink("player", 16) then
+            info("main hand matches", C_Item.DoesItemMatchTargetEnchantingSpell({ equipmentSlotIndex = 16 }))
+        end
+        c.ctx = 0
+        SpellStopTargeting()
+    end,
+    wait(0.5),
+    function(c)
+        check_eq("nothing waiting again", SpellCanTargetItem(), false)
+        check("context fired on the stop", c.ctx > 0)
+        c.f:UnregisterAllEvents()
+        gm(".destroyitem 2862")
+    end,
+})

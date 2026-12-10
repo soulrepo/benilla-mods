@@ -104,3 +104,17 @@ do
         if inLog then return inLog(id) end
     end
 end
+
+-- GetQuestLogLeaderBoardID(objectiveIndex[, questIndex]) -> id, kind (quest/LeaderBoard.cpp):
+-- the leaderboard's creature, object or item; nothing for the event or reputation line.
+function GetQuestLogLeaderBoardID(obj, questIndex)
+    if type(obj) ~= "number" then
+        error("Usage: GetQuestLogLeaderBoardID(objectiveIndex [, questIndex])", 2)
+    end
+    obj = math.floor(obj)
+    if obj < 1 then return end
+    local row = type(questIndex) == "number" and questIndex or GetQuestLogSelection()
+    local id = row and row > 0 and C_QuestLog.GetQuestIDForLogIndex(row)
+    if not id or id <= 0 then return end
+    return __classicapi_leaderboard(id, obj)
+end

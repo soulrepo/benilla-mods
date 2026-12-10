@@ -16,6 +16,7 @@ pub mod spell;
 pub mod spellchecks;
 pub mod items;
 pub mod stats;
+pub mod sysinfo;
 pub mod units2;
 
 use mlua::{Lua, MultiValue, Value};
@@ -139,6 +140,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "CLASSICAPI_TOTEM", "QUEST_QUERY_COMPLETE", "CLASSICAPI_SCHOOL_LOCK", "PLAYER_TOTEM_UPDATE", "EQUIPMENT_SETS_CHANGED", "EQUIPMENT_SWAP_PENDING", "EQUIPMENT_SWAP_FINISHED",
         "DAMAGE_METER_COMBAT_SESSION_UPDATED", "DAMAGE_METER_CURRENT_SESSION_UPDATED", "DAMAGE_METER_RESET",
         "UNIT_AURA_DELTA", "INVENTORY_SEARCH_UPDATE", "BAG_SLOT_FLAGS_UPDATED", "BANK_BAG_SLOT_FLAGS_UPDATED",
+        "UPDATE_SPELL_TARGET_ITEM_CONTEXT", "ENCHANT_SPELL_SELECTED", "PLAYER_DATA_LOAD_RESULT",
     ]);
     let g = lua.globals();
     // __classicapi_fire(event, ...): raise an event to the frames registered for it, from the Lua
@@ -177,6 +179,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     player::install(lua)?;
     units2::install(lua)?;
     links::install(lua)?;
+    sysinfo::install(lua)?;
     // __classicapi_item_class(itemID) -> classID, subClassID, inventoryType, itemLevel, maxCount,
     // quality, off the item template cache; asks
     // for an uncached one, as GetItemInfo does.
