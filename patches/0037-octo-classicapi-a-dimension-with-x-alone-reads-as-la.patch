@@ -1,0 +1,80 @@
+From aefca7e2e027b50c6e04bee8e17cb92d070be5f7 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 15:43:50 +0100
+Subject: [PATCH] octo/classicapi: a dimension with x alone reads as later
+ clients read it (xml/Dimension.cpp)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/loader/level_tests.rs | 16 ++++++----------
+ crates/benilla-ui/src/loader/mod.rs         |  7 +++++++
+ 2 files changed, 13 insertions(+), 10 deletions(-)
+
+diff --git a/crates/benilla-ui/src/loader/level_tests.rs b/crates/benilla-ui/src/loader/level_tests.rs
+index 95deeceeb..bb5994330 100644
+--- a/crates/benilla-ui/src/loader/level_tests.rs
++++ b/crates/benilla-ui/src/loader/level_tests.rs
+@@ -1363,11 +1363,8 @@ fn the_xml_length_readers_read_the_first_child_only() {
+     s.resolve();
+     let got = |code: &str| s.eval::<Vec<f32>>(&format!("return {{{code}}}")).unwrap();
+     let size = |f: &str| got(&format!("{f}:GetWidth(), {f}:GetHeight()"));
+-    assert_eq!(
+-        size("LenNoY"),
+-        [100.0, 100.0],
+-        "no child, no y: nothing set"
+-    );
++    // octo/classicapi (`xml/Dimension.cpp`): x alone reads as later clients read it.
++    assert_eq!(size("LenNoY"), [10.0, 0.0], "no child, no y: x and a 0 y");
+     assert_eq!(size("LenHalf"), [50.0, 0.0], "both axes, the missing one 0");
+     assert_eq!(
+         size("LenBogus"),
+@@ -1392,9 +1389,7 @@ fn the_xml_length_readers_read_the_first_child_only() {
+         "a FontHeight keeps its own val past a refused child"
+     );
+     for line in [
+-        r#"No "x" or "y" attributes in element: Size"#,
+         "Unknown child node in Size element: Bogus",
+-        r#"No "x" or "y" attributes in element: Offset"#,
+         r#"No "right", "left", "top", or "bottom" attributes in element: HitRectInsets"#,
+         "Unknown child node in FontHeight element: Bogus",
+         r#"No "val" attribute in element: FontHeight"#,
+@@ -1617,14 +1612,15 @@ fn a_skipped_anchor_reads_no_offset() {
+     ));
+     assert!(has_line(&report, "Frame anchored to itself: SkipHost"));
+     assert_eq!(offset_lines(&report), 0, "{:?}", report.status.lines());
+-    // The same Offset on an anchor that applies is read, and logged.
++    // The same Offset on an anchor that applies is read, and logged once its `x` alone is not
++    // enough: octo/classicapi (`xml/Dimension.cpp`) takes `x` without `y`.
+     let applied = load_str(
+         &s,
+         r#"<Ui><Frame name="SkipApplied">
+-            <Anchors><Anchor point="TOP"><Offset x="1"/></Anchor></Anchors>
++            <Anchors><Anchor point="TOP"><Offset y=""/></Anchor></Anchors>
+         </Frame></Ui>"#,
+     );
+-    assert_eq!(offset_lines(&applied), 1);
++    assert_eq!(offset_lines(&applied), 0, "y present: the stock read, no line");
+ }
+ 
+ /// `<HitRectInsets>`, `<ResizeBounds>` (the frame's child loop, `0x769b27`-`0x769d22`), an
+diff --git a/crates/benilla-ui/src/loader/mod.rs b/crates/benilla-ui/src/loader/mod.rs
+index 743357e6d..85dee95a2 100644
+--- a/crates/benilla-ui/src/loader/mod.rs
++++ b/crates/benilla-ui/src/loader/mod.rs
+@@ -1245,6 +1245,13 @@ impl Loader<'_> {
+     /// `<PushedTextOffset>` or a resize bound, gated on `y` (`0x8714e8`).
+     pub(super) fn dimension(&mut self, el: &Element) -> XmlLength<2> {
+         let missing = r#"No "x" or "y" attributes in element: "#;
++        // octo/classicapi (`xml/Dimension.cpp`): a node with a non-empty `x`, no `y` and no child
++        // reads as later clients read it, `x` and a 0 `y`, accepted and unwarned
++        // (`<Size x="18"/>`, `<Anchor point="LEFT" x="2"/>`).
++        if el.attr("x").is_some_and(|x| !x.is_empty()) && el.attr("y").is_none() && el.children.is_empty() {
++            let x = xml_float_attr(el, "x").unwrap_or(0.0);
++            return XmlLength { v: [Len::Script(x), Len::Script(0.0)], ok: true };
++        }
+         self.xml_length(
+             el,
+             ["x", "y"],
+-- 
+2.56.1
+

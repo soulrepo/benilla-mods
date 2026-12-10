@@ -321,6 +321,19 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(Some(t))
         })?,
     )?;
+    // __classicapi_is_trade_spell(spellID): the record carries SPELL_ATTR_TRADESPELL (0x20), a
+    // profession recipe (SetHyperlink's enchant: links, tooltip/Hyperlink.cpp).
+    lua.globals().set(
+        "__classicapi_is_trade_spell",
+        lua.create_function(|_, id: Value| {
+            let id = match id {
+                Value::Integer(i) => u32::try_from(i).unwrap_or(0),
+                Value::Number(n) if n > 0.0 => n as u32,
+                _ => 0,
+            };
+            Ok(row(id).is_some_and(|r| r.attributes & 0x20 != 0))
+        })?,
+    )?;
     c.set(
         "IsMountSpell",
         lua.create_function(|lua, spell: Value| Ok(c_row(lua, &spell).is_some_and(|(_, r)| r.mount)))?,

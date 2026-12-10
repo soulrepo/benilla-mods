@@ -359,8 +359,10 @@ do
             __classicapi_spell_tooltip(self, math.floor(id), isPet and true or false, showSubtext and true or false)
         end
         -- SetHyperlink(link): a full chat link or its payload; besides 1.12's item: and enchant:
-        -- it shows spell: (SetSpellByID, with the rank) and quest: (title, then objectives, off
-        -- the quest cache, which a miss asks for). Any other type raises "Unknown link type".
+        -- it shows spell: (SetSpellByID, with the rank), enchant: of a trade-skill recipe (the
+        -- same spell tooltip, as tooltip/Hyperlink.cpp does: the engine's enchant: takes only
+        -- Enchanting's craft spells) and quest: (title, then objectives, off the quest cache, which
+        -- a miss asks for). Any other type raises "Unknown link type".
         local stock_link = methods.SetHyperlink
         if type(stock_link) == "function" then
             methods.SetHyperlink = function(self, link)
@@ -372,6 +374,10 @@ do
                         spell = tonumber(spell)
                         if spell < 0 then spell = 0 end
                         return __classicapi_spell_tooltip(self, spell, false, true)
+                    end
+                    local _, _, enchant = string.find(link, "^[Ee][Nn][Cc][Hh][Aa][Nn][Tt]:(%-?%d+)")
+                    if enchant and __classicapi_is_trade_spell(tonumber(enchant)) then
+                        return __classicapi_spell_tooltip(self, tonumber(enchant), false, true)
                     end
                     local _, _, quest = string.find(link, "^quest:(%-?%d+)")
                     if quest then
