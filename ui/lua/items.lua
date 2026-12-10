@@ -416,8 +416,9 @@ end
 __classicapi_item_filtered = item_filtered
 
 -- The bag slot flags (container/SlotFlags.cpp): one word of Enum.BagSlotFlags bits per bag slot
--- (bags 1-4) and bank bag slot (5-10), in the bagSlotFlags1-4 / bankBagSlotFlags1-6 cvars. This
--- client keeps cvars per account, not per character as upstream's are.
+-- (bags 1-4) and bank bag slot (5-10), in the bagSlotFlags1-4 / bankBagSlotFlags1-6 character
+-- cvars (app/charcvars.rs keeps them in the character's config-cache, as upstream's
+-- cvar/Character.cpp does).
 local ALL_FLAGS = 0x3FF
 local function flag_cvar(bag)
     if bag >= 1 and bag <= 4 then return "bagSlotFlags" .. bag end
@@ -619,3 +620,32 @@ function I.LockItemByGUID(guid)
     if g then __classicapi_set_lock(g, true) end
 end
 function I.UnlockAllItems() __classicapi_unlock_all() end
+
+-- C_Item.GetItemClassInfo / GetItemSubClassInfo (item/TypeInfo.cpp), the globals' twins.
+I.GetItemClassInfo = __classicapi_item_class_info
+I.GetItemSubClassInfo = __classicapi_item_subclass_info
+
+-- Enum.InventoryType, Enum.ItemClass, Enum.ItemQuality (item/TypeInfo.cpp).
+Enum = Enum or {}
+Enum.InventoryType = Enum.InventoryType or {
+    IndexNonEquipType = 0, IndexHeadType = 1, IndexNeckType = 2, IndexShoulderType = 3,
+    IndexBodyType = 4, IndexChestType = 5, IndexWaistType = 6, IndexLegsType = 7,
+    IndexFeetType = 8, IndexWristType = 9, IndexHandType = 10, IndexFingerType = 11,
+    IndexTrinketType = 12, IndexWeaponType = 13, IndexShieldType = 14, IndexRangedType = 15,
+    IndexCloakType = 16, Index2HweaponType = 17, IndexBagType = 18, IndexTabardType = 19,
+    IndexRobeType = 20, IndexWeaponmainhandType = 21, IndexWeaponoffhandType = 22,
+    IndexHoldableType = 23, IndexAmmoType = 24, IndexThrownType = 25, IndexRangedrightType = 26,
+    IndexQuiverType = 27, IndexRelicType = 28, IndexProfessionToolType = 29,
+    IndexProfessionGearType = 30, IndexEquipablespellOffensiveType = 31,
+    IndexEquipablespellUtilityType = 32, IndexEquipablespellDefensiveType = 33,
+    IndexEquipablespellWeaponType = 34,
+}
+Enum.ItemClass = Enum.ItemClass or {
+    Consumable = 0, Container = 1, Weapon = 2, Gem = 3, Armor = 4, Reagent = 5, Projectile = 6,
+    Tradegoods = 7, ItemEnhancement = 8, Recipe = 9, CurrencyTokenObsolete = 10, Quiver = 11,
+    Questitem = 12, Key = 13, PermanentObsolete = 14, Miscellaneous = 15, Glyph = 16,
+    Battlepet = 17, WoWToken = 18, Profession = 19,
+}
+Enum.ItemQuality = Enum.ItemQuality or {
+    Poor = 0, Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Artifact = 6,
+}

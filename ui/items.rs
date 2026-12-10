@@ -15,7 +15,37 @@ const INVTYPE_THROWN: u32 = 25;
 
 /// `C_Container.AutoStoreItem`'s crossings between the bank and the bags, `(bag, slot)` 1-based,
 /// for the app to send as `CMSG_AUTOSTORE_BANK_ITEM` (which takes its direction from the source).
+/// The character cvars (upstream's `CVar::Character::Register`), `(name, default)`: kept in the
+/// character's account-data section 1, not in the config file (`app/charcvars.rs`).
+pub const CHAR_CVARS: &[(&str, &str)] = &[
+    ("bagSlotFlags1", "0"),
+    ("bagSlotFlags2", "0"),
+    ("bagSlotFlags3", "0"),
+    ("bagSlotFlags4", "0"),
+    ("bankBagSlotFlags1", "0"),
+    ("bankBagSlotFlags2", "0"),
+    ("bankBagSlotFlags3", "0"),
+    ("bankBagSlotFlags4", "0"),
+    ("bankBagSlotFlags5", "0"),
+    ("bankBagSlotFlags6", "0"),
+];
+/// Set when a VM installs this module: its registration pass, which applies the saved values.
+pub static CHAR_CVARS_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub static BANK_STORES: Mutex<Vec<(i64, u32)>> = Mutex::new(Vec::new());
+
+/// `ItemClass.dbc`'s names by class, and `ItemSubClass.dbc`'s (verbose first) by (class,
+/// subclass), seated once by the mod's `app/mod.rs`.
+static CLASS_NAMES: OnceLock<HashMap<u32, String>> = OnceLock::new();
+static SUBCLASS_NAMES: OnceLock<HashMap<(u32, u32), String>> = OnceLock::new();
+
+pub fn set_class_names(classes: HashMap<u32, String>, subclasses: HashMap<(u32, u32), String>) {
+    let _ = CLASS_NAMES.set(classes);
+    let _ = SUBCLASS_NAMES.set(subclasses);
+}
+
+/// `ITEMSUBCLASS_FLAG_USES_INVTYPE`: the armor materials, shown by slot rather than subclass.
+const USES_INVTYPE: u32 = 0x200;
 
 static SUBCLASS_FLAGS: OnceLock<HashMap<(u32, u32), u32>> = OnceLock::new();
 
@@ -100,7 +130,18 @@ fn bag_family_mask(raw: u32, class: u32, subclass: u32) -> u32 {
     if id == 0 || id > 32 { 0 } else { 1 << (id - 1) }
 }
 
+/// A Lua number argument, as `lua_isnumber` takes it (a numeric string too), truncated.
+fn num(v: &Value) -> Option<i64> {
+    match v {
+        Value::Integer(i) => Some(*i),
+        Value::Number(n) => Some(*n as i64),
+        Value::String(s) => s.to_string_lossy().trim().parse::<f64>().ok().map(|n| n as i64),
+        _ => None,
+    }
+}
+
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+    CHAR_CVARS_LOADED.store(true, std::sync::atomic::Ordering::Relaxed);
     // __classicapi_item_record(itemID[, warm]) -> table | nil: the cached template, or nil (and,
     // with `warm`, the template asked for, as `Item::Data::WarmCache`).
     lua.globals().set(
@@ -286,6 +327,39 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
+    // GetItemClassInfo(classID) -> className, nil for an unknown class (item/TypeInfo.cpp).
+    let class_info = lua.create_function(|_, class: Value| {
+        let Some(class) = num(&class) else {
+            return Err(mlua::Error::RuntimeError("Usage: GetItemClassInfo(classID)".into()));
+        };
+        Ok(CLASS_NAMES
+            .get()
+            .and_then(|m| m.get(&(class as u32)))
+            .filter(|n| !n.is_empty())
+            .cloned())
+    })?;
+    // GetItemSubClassInfo(classID, subClassID) -> subClassName, subClassUsesInvType; nil for a
+    // pair with no row.
+    let subclass_info = lua.create_function(|lua, (class, sub): (Value, Value)| {
+        let (Some(class), Some(sub)) = (num(&class), num(&sub)) else {
+            return Err(mlua::Error::RuntimeError(
+                "Usage: C_Item.GetItemSubClassInfo(classID, subClassID)".into(),
+            ));
+        };
+        let key = (class as u32, sub as u32);
+        let Some(name) = SUBCLASS_NAMES.get().and_then(|m| m.get(&key)) else {
+            return Ok(mlua::MultiValue::from_vec(vec![Value::Nil]));
+        };
+        let flags = SUBCLASS_FLAGS.get().and_then(|m| m.get(&key)).copied().unwrap_or(0);
+        Ok(mlua::MultiValue::from_vec(vec![
+            Value::String(lua.create_string(name)?),
+            Value::Boolean(flags & USES_INVTYPE != 0),
+        ]))
+    })?;
+    lua.globals().set("GetItemClassInfo", class_info.clone())?;
+    lua.globals().set("GetItemSubClassInfo", subclass_info.clone())?;
+    lua.globals().set("__classicapi_item_class_info", class_info)?;
+    lua.globals().set("__classicapi_item_subclass_info", subclass_info)?;
     // __classicapi_search_fold(text, locale): the bag search's case and accent folding.
     lua.globals().set(
         "__classicapi_search_fold",

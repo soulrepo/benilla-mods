@@ -176,3 +176,23 @@ test("C_Item template readers", { function()
     check("GetItemIcon at its slot", type(C_Item.GetItemIcon(loc)) == "string", C_Item.GetItemIcon(loc))
     check_eq("IsItemDataCached at its slot", C_Item.IsItemDataCached(loc), true)
 end })
+
+-- GetItemClassInfo / GetItemSubClassInfo (item/TypeInfo.cpp).
+test("C_Item: class and subclass info", {
+    function()
+        check_eq("Weapon", GetItemClassInfo(2), "Weapon")
+        check_eq("C_Item's twin", C_Item.GetItemClassInfo(4), "Armor")
+        check_eq("an unknown class", GetItemClassInfo(99), nil)
+        local name, inv = GetItemSubClassInfo(4, 1)
+        check_eq("cloth", name, "Cloth")
+        check_eq("cloth shows by slot", inv, true)
+        name, inv = C_Item.GetItemSubClassInfo(2, 7)
+        info("2/7", name, inv)
+        check("a sword name", name and string.find(name, "Sword") ~= nil)
+        check_eq("swords show by subclass", inv, false)
+        check_eq("no row", GetItemSubClassInfo(2, 99), nil)
+        check_eq("Enum.ItemClass", Enum.ItemClass.Weapon, 2)
+        check_eq("Enum.InventoryType", Enum.InventoryType.IndexBagType, 18)
+        check_eq("CLASSIC_API_VERSION", CLASSIC_API_VERSION, 12405)
+    end,
+})

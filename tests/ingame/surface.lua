@@ -311,7 +311,7 @@ local UPSTREAM = {
 }
 
 -- The count the port reached when this floor was set: raise it as the port grows.
-local FLOOR = 518 -- 518 of 917 after durability, repair cost, item GUIDs and locks
+local FLOOR = 522 -- 522 of 917 after the item class info
 
 -- A global, or a field of nested globals ("C_Spell.GetSpellInfo").
 local function lookup(name)

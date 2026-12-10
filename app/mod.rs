@@ -22,6 +22,7 @@ mod questlinks;
 mod lockout;
 mod spellinfo;
 mod usable;
+mod charcvars;
 
 pub(crate) use spellinfo::ClassicapiLive;
 
@@ -49,6 +50,7 @@ pub(crate) fn build(app: &mut App) {
     factions::build(app);
     cursor_cast::build(app);
     quests::build(app);
+    charcvars::build(app);
     questlinks::build(app);
     lockout::build(app);
     auras::build(app);
@@ -93,11 +95,26 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
 }
 
 /// Hand the bag search `ItemSubClass.dbc`'s `Flags`, once.
-fn seat_subclass_flags(sub: Option<Res<crate::ui_items::ItemSubClasses>>, mut done: Local<bool>) {
+fn seat_subclass_flags(
+    sub: Option<Res<crate::ui_items::ItemSubClasses>>,
+    classes: Option<Res<crate::ui_items::ItemClasses>>,
+    mut done: Local<bool>,
+) {
     if *done {
         return;
     }
-    let Some(sub) = sub else { return };
+    let (Some(sub), Some(classes)) = (sub, classes) else { return };
+    let class_names = (0..=20u32)
+        .filter_map(|c| classes.0.name(c).map(|n| (c, n.to_string())))
+        .collect();
+    let sub_names = (0..=20u32)
+        .flat_map(|class| sub.0.subclasses_of(class).into_iter().map(move |s| (class, s)))
+        .map(|(class, s)| {
+            let name = sub.0.name(class, s).or(sub.0.display_name(class, s)).unwrap_or("");
+            ((class, s), name.to_string())
+        })
+        .collect();
+    benilla_ui::script::octo_mods::classicapi::items::set_class_names(class_names, sub_names);
     let flags = (0..=20u32)
         .flat_map(|class| sub.0.subclasses_of(class).into_iter().map(move |s| (class, s)))
         .map(|(class, s)| ((class, s), sub.0.flags(class, s)))
