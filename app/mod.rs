@@ -21,6 +21,7 @@ mod quests;
 mod questlinks;
 mod lockout;
 mod spellinfo;
+mod usable;
 
 pub(crate) use spellinfo::ClassicapiLive;
 
@@ -74,6 +75,15 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
                 school_mask: 1 << d.school.min(6),
                 power: (d.power_type, d.mana_cost, d.mana_cost_pct),
                 mount: d.effect_apply_aura.contains(&78),
+                effects: d.effects,
+                targets_a: d.effect_implicit_target_a,
+                targets_b: d.effect_implicit_target_b,
+                levels: (d.spell_level, d.base_level, d.max_level),
+                base_radius: d
+                    .effect_radius_index
+                    .iter()
+                    .filter_map(|&i| spells.radii.get(i).map(|r| r.radius))
+                    .reduce(f32::max),
             };
             (id, row)
         })

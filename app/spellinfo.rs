@@ -6,6 +6,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use benilla_ui::script::octo_mods::classicapi::spell::{SpellInfoLive, SpellInfoNow};
+use benilla_ui::script::octo_mods::classicapi::spellchecks::{SpellHasRangeNow, SpellRadiusNow, SpellUsableNow};
 
 use crate::net::{NetCommands, ObjectStore, Objects, SelfPlayer};
 use crate::query_cache::Ask;
@@ -30,16 +31,41 @@ pub(crate) struct ClassicapiLive<'w, 's> {
     me: Query<'w, 's, &'static ObjectStore, With<SelfPlayer>>,
     ranges: RangeUnits<'w, 's>,
     auras: super::auras::AuraBookLive<'w, 's>,
+    usable: super::usable::UsableLive<'w, 's>,
 }
 
 impl crate::script_calls::live::LiveFamily for ClassicapiLive<'_, '_> {
     fn answer(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         ask.answer(|q: &SpellInfoNow| self.spell_info(q.spell, q.pet))
             || ask.answer(|q: &benilla_ui::script::octo_mods::classicapi::auras::AurasNow| self.auras.answer(q))
+            || ask.answer(|q: &SpellUsableNow| self.usable.answer(q))
+            || ask.answer(|q: &SpellHasRangeNow| self.has_range(q.0))
+            || ask.answer(|q: &SpellRadiusNow| self.radius(q.0, q.1))
     }
 }
 
 impl ClassicapiLive<'_, '_> {
+    /// `EngineHasRange`: the player caster's min/max with a null target, either off zero. No
+    /// caster zeroes both, which reads as rangeless.
+    fn has_range(&self, spell: u32) -> Option<bool> {
+        let spells = self.spells.as_deref()?;
+        let mods = self.mods.as_deref()?;
+        let d = spells.catalog.get(spell)?;
+        self.me.single().ok()?;
+        let targets = benilla_formats::RangeTargets { target: None, attack_target: self.ranges.caster_attack_target() };
+        let (min, max) = mods
+            .min_max_range(d, spells.ranges.get(d.range_index), self.ranges.caster(), targets)
+            .unwrap_or((0.0, 0.0));
+        let eps = 2f32.powi(-22);
+        Some(!(min.abs() < eps) || !(max.abs() < eps))
+    }
+
+    /// `Spell::Mod::Apply(record, SPELLMOD_OP_RADIUS, base)`: the player's radius modifiers.
+    fn radius(&self, spell: u32, base: f32) -> Option<f32> {
+        let d = self.spells.as_deref()?.catalog.get(spell)?;
+        Some(self.mods.as_deref()?.apply_float(d, crate::spell::OP_RADIUS, base))
+    }
+
     fn spell_info(&self, spell: u32, pet: bool) -> Option<SpellInfoLive> {
         let spells = self.spells.as_deref()?;
         let mods = self.mods.as_deref()?;

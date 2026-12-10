@@ -62,3 +62,117 @@ test("C_Spell: info table, name, texture, link", { function()
     check_eq("C_Spell.GetSpellLink gives one", count(C_Spell.GetSpellLink(FB1)), 1)
     check_eq("C_Spell.GetSpellLink", C_Spell.GetSpellLink(FB1), link)
 end })
+
+-- IsUsableSpell and C_Spell.IsSpellUsable (spell/Usable.cpp): the engine's usability walk on a
+-- known spell, nothing for one the player does not know.
+test("IsUsableSpell", { function()
+    local usable, nomana = IsUsableSpell(FB11)
+    check_eq("a known spell at full mana", usable, 1)
+    check_eq("its noMana", nomana, nil)
+    check_eq("two values", count(IsUsableSpell(FB11)), 2)
+    local slot = FindSpellBookSlotByID(FB11)
+    check_eq("by book slot", IsUsableSpell(slot, "spell"), 1)
+    check_eq("a spell not known (Heroic Strike)", IsUsableSpell(78), nil)
+    check("a non-number raises", not pcall(IsUsableSpell, "Frostbolt"))
+    local ok, low = C_Spell.IsSpellUsable("Frostbolt")
+    check("C_Spell.IsSpellUsable by name", ok == true and low == false, { ok, low })
+    check_eq("C_Spell.IsSpellUsable of a spell not known", C_Spell.IsSpellUsable(78), false)
+end })
+
+-- IsHarmfulSpell / IsHelpfulSpell (spell/Info.cpp): by the effects' implicit targets.
+test("IsHarmfulSpell, IsHelpfulSpell", { function()
+    check_eq("Frostbolt is harmful", IsHarmfulSpell(FB1), true)
+    check_eq("Frostbolt is not helpful", IsHelpfulSpell(FB1), false)
+    check_eq("Arcane Intellect is helpful", IsHelpfulSpell(1459), true)
+    check_eq("Arcane Intellect is not harmful", IsHarmfulSpell(1459), false)
+    check_eq("by name", IsHarmfulSpell("Frostbolt"), true)
+    check_eq("C_Spell.IsSpellHarmful", C_Spell.IsSpellHarmful(FB1), true)
+    check_eq("C_Spell.IsSpellHelpful", C_Spell.IsSpellHelpful(1459), true)
+    check_eq("no spell", IsHarmfulSpell(0), false)
+end })
+
+-- SpellHasRange (spell/HasRange.cpp) and GetSpellRadius (spell/Radius.cpp).
+test("SpellHasRange, GetSpellRadius", { function()
+    check_eq("Frostbolt has range", C_Spell.SpellHasRange(FB1), true)
+    check_eq("Arcane Explosion has none", C_Spell.SpellHasRange(1449), false)
+    check_eq("by book slot", SpellHasRange(FindSpellBookSlotByID(FB11), "spell"), true)
+    check_eq("a non-number slot", SpellHasRange("x"), false)
+    local base, modified = C_Spell.GetSpellRadius(1449)
+    check_eq("Arcane Explosion's radius", base, 10)
+    check("its modified radius", type(modified) == "number" and modified >= base, modified)
+    check_eq("Frostbolt has no radius", count(C_Spell.GetSpellRadius(FB1)), 0)
+end })
+
+-- The level readers (spell/Level.cpp).
+test("GetSpellRequiredTargetLevel, GetSpellLevelInfo", { function()
+    check_eq("Arcane Intellect rank 5 (level 56)", GetSpellRequiredTargetLevel(10157), 46)
+    check_eq("Arcane Intellect rank 1", GetSpellRequiredTargetLevel(1459), 0)
+    check_eq("Frostbolt, not an aura", C_Spell.GetSpellRequiredTargetLevel(FB11), 0)
+    check_eq("no spell", GetSpellRequiredTargetLevel(0), nil)
+    local spell, base = C_Spell.GetSpellLevelInfo(FB1)
+    check("Frostbolt rank 1 is level 4", spell == 4 and base == 4, { spell, base })
+    check_eq("C_SpellBook.GetSpellLevelLearned", C_SpellBook.GetSpellLevelLearned(FB1), 4)
+end })
+
+-- The spellbook slot tests (spell/SlotTests.cpp).
+test("IsAttackSpell, IsConsumableSpell", { function()
+    check_eq("Attack", IsAttackSpell("Attack"), true)
+    check_eq("Frostbolt", IsAttackSpell("Frostbolt"), false)
+    check_eq("Frostbolt with a rank", IsAttackSpell("Frostbolt", "Rank 1"), false)
+    check_eq("a name not in the book: nothing", count(IsAttackSpell("No Such Spell")), 0)
+    check("a table raises", not pcall(IsAttackSpell, {}))
+    check_eq("Arcane Brilliance takes Arcane Powder", IsConsumableSpell(23028), true)
+    check_eq("Frostbolt takes nothing", IsConsumableSpell(FB1), false)
+end })
+
+-- The expansion checks (expansion/Level.cpp).
+test("Expansion levels", { function()
+    check_eq("GetExpansionLevel", GetExpansionLevel(), 0)
+    check_eq("GetAccountExpansionLevel", GetAccountExpansionLevel(), 0)
+    check_eq("GetClassicExpansionLevel", GetClassicExpansionLevel(), 0)
+    check_eq("GetMaxPlayerLevel", GetMaxPlayerLevel(), 60)
+    check_eq("ClassicExpansionAtLeast(0)", ClassicExpansionAtLeast(0), true)
+    check_eq("ClassicExpansionAtLeast(1)", ClassicExpansionAtLeast(1), false)
+    check_eq("ClassicExpansionAtMost(0)", ClassicExpansionAtMost(0), true)
+    check("a non-number raises", not pcall(ClassicExpansionAtMost))
+end })
+
+-- IsHelpfulItem / IsHarmfulItem (item/Spell.cpp) and IsCurrentItem (item/Current.cpp).
+test("IsHelpfulItem, IsHarmfulItem, IsCurrentItem", { function()
+    local hs = 6948
+    check_eq("the Hearthstone is not harmful", IsHarmfulItem(hs), nil)
+    local helpful = IsHelpfulItem(hs)
+    check("IsHelpfulItem answers 1 or nil", helpful == 1 or helpful == nil, helpful)
+    check_eq("not casting it", IsCurrentItem(hs), nil)
+    check_eq("an item with no use", IsHelpfulItem(0), nil)
+end })
+
+-- The C_Item template readers (item/*.cpp), on the Hearthstone the rig carries.
+test("C_Item template readers", { function()
+    local hs = 6948
+    C_Item.RequestLoadItemDataByID(hs)
+    need("the Hearthstone's template", GetItemInfo(hs) ~= nil)
+    check_eq("GetItemMaxStackSizeByID", C_Item.GetItemMaxStackSizeByID(hs), 1)
+    check_eq("GetItemSellPriceByID", C_Item.GetItemSellPriceByID("item:6948"), 0)
+    local name, spell = C_Item.GetItemSpell(hs)
+    check("GetItemSpell", name == "Hearthstone" and spell == 8690, { name, spell })
+    check_eq("IsEquippableItem", C_Item.IsEquippableItem(hs), false)
+    check_eq("IsConsumableItem", C_Item.IsConsumableItem(hs), false)
+    check_eq("GetItemIDForItemInfo of a link", C_Item.GetItemIDForItemInfo("|Hitem:6948:0:0:0|h"), hs)
+    check_eq("GetItemIDForItemInfo of a name", C_Item.GetItemIDForItemInfo("Hearthstone"), nil)
+    check_eq("GetItemSetIDByID", C_Item.GetItemSetIDByID(hs), nil)
+    check_eq("GetItemInventorySlotKey(1)", C_Item.GetItemInventorySlotKey(1), "INVTYPE_HEAD")
+    check_eq("GetItemInventorySlotInfo(1)", C_Item.GetItemInventorySlotInfo(1), INVTYPE_HEAD)
+    check_eq("GetItemInventorySlotKey(0)", C_Item.GetItemInventorySlotKey(0), nil)
+    check("a non-location raises", not pcall(C_Item.GetItemMaxStackSize, 5))
+    local link
+    for s = 1, 19 do link = link or GetInventoryItemLink("player", s) end
+    need("an equipped item", link ~= nil)
+    local slot
+    for s = 1, 19 do if not slot and GetInventoryItemLink("player", s) then slot = s end end
+    local loc = ItemLocation:CreateFromEquipmentSlot(slot)
+    check_eq("an equipped item is equippable", C_Item.IsEquippableItem(link), true)
+    check_eq("GetItemMaxStackSize at its slot", C_Item.GetItemMaxStackSize(loc), 1)
+    check("GetItemIcon at its slot", type(C_Item.GetItemIcon(loc)) == "string", C_Item.GetItemIcon(loc))
+    check_eq("IsItemDataCached at its slot", C_Item.IsItemDataCached(loc), true)
+end })

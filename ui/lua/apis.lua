@@ -327,7 +327,6 @@ def(S, "CancelSpellByID", function(id)
         end
     end
 end)
-def(S, "IsSpellUsable", function() return false, false end)
 def(S, "GetSpellEffectInfo", function() return nil end)
 
 -- ── C_CurveUtil ──────────────────────────────────────────────────────────────────────────────

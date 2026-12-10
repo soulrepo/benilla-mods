@@ -25,6 +25,15 @@ pub struct SpellRow {
     pub power: (u32, u32, u32),
     /// Applies `SPELL_AURA_MOUNTED` (78): a mount.
     pub mount: bool,
+    /// `Effect[3]`.
+    pub effects: [u32; 3],
+    /// `EffectImplicitTargetA[3]` / `EffectImplicitTargetB[3]`.
+    pub targets_a: [u32; 3],
+    pub targets_b: [u32; 3],
+    /// `SpellLevel`, `BaseLevel`, `MaxLevel`.
+    pub levels: (u32, u32, u32),
+    /// The largest `SpellRadius.dbc` radius of the three effects; `None` with no radius.
+    pub base_radius: Option<f32>,
 }
 
 struct Table {
@@ -38,7 +47,7 @@ pub fn set_spells(rows: HashMap<u32, SpellRow>) {
     let _ = SPELLS.set(Table { rows });
 }
 
-fn row(id: u32) -> Option<&'static SpellRow> {
+pub(super) fn row(id: u32) -> Option<&'static SpellRow> {
     SPELLS.get()?.rows.get(&id)
 }
 
@@ -149,13 +158,13 @@ fn atoi(s: &[u8]) -> i64 {
 }
 
 /// A spell id as an `int`: 0 for anything not in 1..=i32::MAX.
-fn as_id(n: i64) -> u32 {
+pub(super) fn as_id(n: i64) -> u32 {
     u32::try_from(n).ok().filter(|&n| n <= i32::MAX as u32).unwrap_or(0)
 }
 
 /// `Spell::Arg::NameToSpellID` (`0x4b3bc0`): the spell the books know by `name`, `Name(Rank N)`
 /// or a bare name for the highest rank, with the book it is in; 0 for none.
-fn name_to_spell(lua: &Lua, name: &[u8]) -> (u32, bool) {
+pub(super) fn name_to_spell(lua: &Lua, name: &[u8]) -> (u32, bool) {
     if name.is_empty() {
         return (0, false);
     }
@@ -173,7 +182,7 @@ fn name_to_spell(lua: &Lua, name: &[u8]) -> (u32, bool) {
 /// `Spell::Arg::ResolveSpellID`, the `C_Spell` argument: a number is the id, a string holding
 /// `spell:` the number after it, a string starting with a positive number that number, any other
 /// string a name in the books.
-fn resolve_spell_id(lua: &Lua, v: &Value) -> u32 {
+pub(super) fn resolve_spell_id(lua: &Lua, v: &Value) -> u32 {
     if let Some(n) = crate::script::binding_abi::is_number(lua, v.clone()) {
         return if n.is_finite() { as_id(n as i64) } else { 0 };
     }
@@ -199,7 +208,7 @@ fn spell_id_from_link(s: &[u8]) -> u32 {
 }
 
 /// The book slot `slot` (1-based) of the player's book, or the pet's.
-fn book_slot_id(lua: &Lua, slot: i64, pet: bool) -> u32 {
+pub(super) fn book_slot_id(lua: &Lua, slot: i64, pet: bool) -> u32 {
     let Some(i) = slot.checked_sub(1).and_then(|i| usize::try_from(i).ok()) else { return 0 };
     let Some(model) = lua.app_data_ref::<crate::script::Model>() else { return 0 };
     if pet {
@@ -213,7 +222,7 @@ fn book_slot_id(lua: &Lua, slot: i64, pet: bool) -> u32 {
 /// a string is a link or a name in the books, a number with a string after it a book slot
 /// (`"pet"` the pet's), a number alone the id. Anything else raises. Answers the id (0 for none)
 /// and whether the pet is the caster, which only the slot form sets.
-fn resolve_info_args(lua: &Lua, a1: &Value, a2: &Value, usage: &str) -> mlua::Result<(u32, bool)> {
+pub(super) fn resolve_info_args(lua: &Lua, a1: &Value, a2: &Value, usage: &str) -> mlua::Result<(u32, bool)> {
     if let Value::String(s) = a1 {
         let b = s.as_bytes();
         let from_link = spell_id_from_link(&b);

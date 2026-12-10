@@ -418,26 +418,50 @@ GetItemInfoInstant = GetItemInfoInstant or C_Item.GetItemInfoInstant
 
 -- IsDressableItem(item) -> 1 | nil (item/Dressable.cpp, 4.3.4's Script_IsDressableItem): the item,
 -- or the item a recipe makes, can be equipped. `item` is an ID, a link or a carried item's name.
-if not IsDressableItem then
-    local function dressable_id(item)
-        local id = item_id(item)
-        if id or type(item) ~= "string" then return id end
-        for bag = 0, 4 do
-            for slot = 1, GetContainerNumSlots(bag) do
-                local link = GetContainerItemLink(bag, slot)
-                local _, _, lid, name = link and string.find(link, "item:(%d+).-%[(.-)%]")
-                if name == item then return tonumber(lid) end
-            end
-        end
-        for slot = 0, 19 do
-            local link = GetInventoryItemLink("player", slot)
+-- Item::Location::IDForArg: an ID, a link, or the name of a carried, or equipped item.
+local function carried_item_id(item)
+    local id = item_id(item)
+    if id or type(item) ~= "string" then return id end
+    for bag = 0, 4 do
+        for slot = 1, GetContainerNumSlots(bag) do
+            local link = GetContainerItemLink(bag, slot)
             local _, _, lid, name = link and string.find(link, "item:(%d+).-%[(.-)%]")
             if name == item then return tonumber(lid) end
         end
     end
+    for slot = 0, 19 do
+        local link = GetInventoryItemLink("player", slot)
+        local _, _, lid, name = link and string.find(link, "item:(%d+).-%[(.-)%]")
+        if name == item then return tonumber(lid) end
+    end
+end
+if not IsDressableItem then
     function IsDressableItem(item)
-        local id = dressable_id(item)
+        local id = carried_item_id(item)
         if id and id > 0 and __classicapi_is_dressable(id) then return 1 end
+        return nil
+    end
+end
+
+-- IsHelpfulItem(item) / IsHarmfulItem(item) -> 1 | nil (item/Spell.cpp): the item's "Use:" spell
+-- aims at a friend / an enemy, by the classifier behind IsHelpfulSpell. Uncached: nil.
+local function use_spell_test(item, test)
+    local id = carried_item_id(item)
+    local spell = id and id > 0 and __classicapi_item_use_spell(id)
+    if spell and test(spell) then return 1 end
+    return nil
+end
+if not IsHelpfulItem then
+    function IsHelpfulItem(item) return use_spell_test(item, __classicapi_is_helpful) end
+end
+if not IsHarmfulItem then
+    function IsHarmfulItem(item) return use_spell_test(item, __classicapi_is_harmful) end
+end
+-- IsCurrentItem(item) -> 1 | nil (item/Current.cpp): the in-flight cast came from this item.
+if not IsCurrentItem then
+    function IsCurrentItem(item)
+        local id = carried_item_id(item)
+        if id and id > 0 and __classicapi_cast_item() == id then return 1 end
         return nil
     end
 end

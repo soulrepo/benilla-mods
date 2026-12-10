@@ -13,6 +13,8 @@ pub mod message_frame;
 pub mod player;
 pub mod soft;
 pub mod spell;
+pub mod spellchecks;
+pub mod items;
 pub mod units2;
 
 use mlua::{Lua, MultiValue, Value};
@@ -24,6 +26,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("lua51.lua", include_str!("lua/lua51.lua")),
     ("strings.lua", include_str!("lua/strings.lua")),
     ("namespaces.lua", include_str!("lua/namespaces.lua")),
+    ("items.lua", include_str!("lua/items.lua")),
     ("capi_data.lua", include_str!("lua/capi_data.lua")),
     ("capi_enums.lua", include_str!("lua/capi_enums.lua")),
     ("ref_enums.lua", include_str!("lua/ref_enums.lua")),
@@ -159,6 +162,8 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
     spell::install(lua)?;
+    spellchecks::install(lua)?;
+    items::install(lua)?;
     creature::install(lua)?;
     auras::install(lua)?;
     aura_rules::install(lua)?;
