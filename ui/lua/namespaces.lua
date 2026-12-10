@@ -415,3 +415,29 @@ C_Item.GetItemInfoInstant = C_Item.GetItemInfoInstant or function(item)
     return id, itemType, subType, equipLoc, icon, class, sub
 end
 GetItemInfoInstant = GetItemInfoInstant or C_Item.GetItemInfoInstant
+
+-- IsDressableItem(item) -> 1 | nil (item/Dressable.cpp, 4.3.4's Script_IsDressableItem): the item,
+-- or the item a recipe makes, can be equipped. `item` is an ID, a link or a carried item's name.
+if not IsDressableItem then
+    local function dressable_id(item)
+        local id = item_id(item)
+        if id or type(item) ~= "string" then return id end
+        for bag = 0, 4 do
+            for slot = 1, GetContainerNumSlots(bag) do
+                local link = GetContainerItemLink(bag, slot)
+                local _, _, lid, name = link and string.find(link, "item:(%d+).-%[(.-)%]")
+                if name == item then return tonumber(lid) end
+            end
+        end
+        for slot = 0, 19 do
+            local link = GetInventoryItemLink("player", slot)
+            local _, _, lid, name = link and string.find(link, "item:(%d+).-%[(.-)%]")
+            if name == item then return tonumber(lid) end
+        end
+    end
+    function IsDressableItem(item)
+        local id = dressable_id(item)
+        if id and id > 0 and __classicapi_is_dressable(id) then return 1 end
+        return nil
+    end
+end

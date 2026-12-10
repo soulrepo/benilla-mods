@@ -111,3 +111,16 @@ test("UNIT_AURA_DELTA: added, then removed", {
         check("the removed list names the instance added", found, { ids = ids, id = c.id })
     end,
 })
+
+-- IsDressableItem (item/Dressable.cpp): an equipped item is, the Hearthstone is not; the dressing
+-- room's DressUpItemLink runs on it.
+test("IsDressableItem", { function()
+    local link
+    for s = 1, 19 do link = link or GetInventoryItemLink("player", s) end
+    need("an equipped item", link ~= nil)
+    local _, _, id = string.find(link, "item:(%d+)")
+    check_eq("by ID", IsDressableItem(tonumber(id)), 1)
+    check_eq("by link", IsDressableItem(link), 1)
+    check_eq("the Hearthstone", IsDressableItem(6948), nil)
+    check("DressUpItemLink runs", (pcall(DressUpItemLink, link)))
+end })

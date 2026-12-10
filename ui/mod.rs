@@ -194,6 +194,20 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             }
         })?,
     )?;
+    // __classicapi_is_dressable(itemID) -> bool: item/Dressable.cpp's test off the template cache,
+    // no load fired (an uncached item is not dressable): an inventory type, or a recipe block
+    // (learn spell → create item) whose product has one.
+    g.set(
+        "__classicapi_is_dressable",
+        lua.create_function(|lua, id: u32| {
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            let equippable = |id: u32| model.item_templates.get(&id).is_some_and(|t| t.inventory_type != 0);
+            Ok(model.item_templates.get(&id).is_some_and(|t| {
+                t.inventory_type != 0
+                    || t.spell_lines.iter().filter_map(|l| l.recipe.as_ref()).any(|r| equippable(r.product))
+            }))
+        })?,
+    )?;
     // __classicapi_propagate_motion(frame, on): the core's motion propagation set.
     g.set(
         "__classicapi_propagate_motion",
