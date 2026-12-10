@@ -232,3 +232,50 @@ test("C_Container: SwapItems, AutoStoreItem", {
         check("still carried", hs_at() ~= nil)
     end,
 })
+
+-- C_Item GUIDs and locks (item/GUID.cpp, GetItemLocation.cpp, Lock.cpp); container durability
+-- and repair cost (container/Durability.cpp, RepairCost.cpp).
+test("C_Item: GUIDs, locks; C_Container durability", {
+    function(c)
+        local b, s = hs_at()
+        need("the Hearthstone in a bag", b ~= nil)
+        local loc = ItemLocation:CreateFromBagAndSlot(b, s)
+        local g = C_Item.GetItemGUID(loc)
+        info("guid", g)
+        check("a GUID string", type(g) == "string" and string.len(g) == 18 and string.sub(g, 1, 2) == "0x")
+        check_eq("in inventory", C_Item.IsItemGUIDInInventory(g), true)
+        check_eq("lowercase too", C_Item.IsItemGUIDInInventory(string.lower(g)), true)
+        check_eq("a bad GUID", C_Item.IsItemGUIDInInventory("0x1"), false)
+        local back = C_Item.GetItemLocation(g)
+        check("located back", back and back:IsBagAndSlot())
+        if back then
+            local bb, bs = back:GetBagAndSlot()
+            check_eq("same slot", bb * 100 + bs, b * 100 + s)
+        end
+        check_eq("an empty slot's GUID", C_Item.GetItemGUID({ bagID = 0, slotIndex = 99 }), nil)
+        local worn = C_Item.GetItemGUID({ equipmentSlotIndex = 5 }) or C_Item.GetItemGUID({ equipmentSlotIndex = 7 })
+        if worn then check_eq("worn counts", C_Item.IsItemGUIDInInventory(worn), true) end
+        check_eq("unlocked", C_Item.IsLocked(loc), false)
+        C_Item.LockItem(loc)
+        check_eq("locked", C_Item.IsLocked(loc), true)
+        check("the bag reads it locked", select(3, GetContainerItemInfo(b, s)))
+        C_Item.UnlockItem(loc)
+        check_eq("unlocked again", C_Item.IsLocked(g), false)
+        C_Item.LockItemByGUID(g)
+        check_eq("locked by GUID", C_Item.IsLocked(loc), true)
+        C_Item.UnlockAllItems()
+        check_eq("all unlocked", C_Item.IsLocked(loc), false)
+        check_eq("no durability", select("#", C_Container.GetContainerItemDurability(b, s)), 0)
+        check_eq("nothing to repair", C_Container.GetContainerItemRepairCost(b, s), 0)
+        for bag = 0, 4 do
+            for slot = 1, GetContainerNumSlots(bag) do
+                local cur, max = C_Container.GetContainerItemDurability(bag, slot)
+                if max then
+                    info("durability", bag, slot, cur, max)
+                    check("current within max", cur >= 0 and cur <= max)
+                    check("a cost", C_Container.GetContainerItemRepairCost(bag, slot) >= 0)
+                end
+            end
+        end
+    end,
+})

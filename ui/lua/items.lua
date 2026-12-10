@@ -13,8 +13,40 @@ local function item_id(item)
     return tonumber(id) or tonumber(item)
 end
 
--- Item::Location::IsLocationArg: a table naming an equipment slot or a bag slot.
+-- Item::Location::FindLocationByGUID: where the player holds the item with that GUID string now:
+-- worn (bags and bank bag slots included), in the bags, on the keyring, or in an open bank.
+local function bank_open() return GetContainerNumSlots(-1) and GetContainerNumSlots(-1) > 0 end
+local function find_guid(guid)
+    for s = 1, 23 do
+        if __classicapi_equip_guid(s) == guid then return "equip", s end
+    end
+    local bags = { 0, 1, 2, 3, 4, -2 }
+    if bank_open() then
+        for s = 64, 69 do
+            if __classicapi_equip_guid(s) == guid then return "equip", s end
+        end
+        for _, b in ipairs({ -1, 5, 6, 7, 8, 9, 10 }) do table.insert(bags, b) end
+    end
+    for _, b in ipairs(bags) do
+        for s = 1, GetContainerNumSlots(b) or 0 do
+            if __classicapi_bag_guid(b, s) == guid then return "bag", b, s end
+        end
+    end
+end
+local function norm_guid(s)
+    if not __classicapi_guid_ok(s) then return nil end
+    local hex = string.upper(string.sub(s, 3))
+    if string.len(hex) == 8 then hex = "00000000" .. hex end
+    return "0x" .. hex
+end
+
+-- Item::Location::IsLocationArg: a table naming an equipment slot or a bag slot, or an item GUID.
 local function location_parts(loc)
+    if type(loc) == "string" then
+        local g = norm_guid(loc)
+        if g then return find_guid(g) end
+        return nil
+    end
     if type(loc) ~= "table" then return nil end
     if loc.GetEquipmentSlot and loc:GetEquipmentSlot() then return "equip", loc:GetEquipmentSlot() end
     if loc.GetBagAndSlot then
@@ -24,7 +56,9 @@ local function location_parts(loc)
     if loc.equipmentSlotIndex then return "equip", loc.equipmentSlotIndex end
     if loc.bagID and loc.slotIndex then return "bag", loc.bagID, loc.slotIndex end
 end
-local function is_location(loc) return location_parts(loc) ~= nil end
+local function is_location(loc)
+    return type(loc) == "string" or location_parts(loc) ~= nil
+end
 
 -- The item ID at a location (Item::Location::Resolve -> Item::ID::FromCGItem), 0 for an empty slot.
 local function location_item_id(loc)
@@ -500,3 +534,88 @@ function C.AutoStoreItem(sb, ss, db)
     __classicapi_autostore(sb, ss, db, cross and true or false)
     return true
 end
+
+-- GetContainerItemDurability(bag, slot) -> current, maximum (container/Durability.cpp).
+function C.GetContainerItemDurability(bag, slot)
+    number_args("Usage: C_Container.GetContainerItemDurability(containerIndex, slotIndex)", 2, bag, slot)
+    slot = math.floor(slot)
+    if slot < 1 then return end
+    return __classicapi_bag_durability(math.floor(bag), slot)
+end
+
+-- GetContainerItemRepairCost(bag, slot) -> copper (container/RepairCost.cpp): 0 for an empty slot
+-- or nothing to repair; the merchant discount only while a merchant window is open.
+function C.GetContainerItemRepairCost(bag, slot)
+    number_args("Usage: C_Container.GetContainerItemRepairCost(containerIndex, slotIndex)", 2, bag, slot)
+    slot = math.floor(slot)
+    if slot < 1 then return 0 end
+    return __classicapi_bag_repair_cost(math.floor(bag), slot)
+end
+
+-- The item object's GUID string at a location (Item::Location::Resolve -> Object::Guid).
+local function location_guid(loc)
+    if type(loc) == "string" then return norm_guid(loc) and find_guid(norm_guid(loc)) and norm_guid(loc) end
+    local kind, a, b = location_parts(loc)
+    if kind == "equip" then return __classicapi_equip_guid(math.floor(a)) end
+    if kind == "bag" then return __classicapi_bag_guid(math.floor(a), math.floor(b)) end
+end
+
+-- GetItemGUID(itemLocation) -> "0xHHHHHHHHLLLLLLLL" (item/GUID.cpp); nil for an empty slot.
+function I.GetItemGUID(loc)
+    if not is_location(loc) then error("Usage: C_Item.GetItemGUID(itemLocation)", 2) end
+    return location_guid(loc)
+end
+
+-- IsItemGUIDInInventory(itemGUID): worn (slots 1-19) or in bags 0-4; never the bank.
+function I.IsItemGUIDInInventory(guid)
+    if type(guid) ~= "string" and type(guid) ~= "number" then
+        error('Usage: C_Item.IsItemGUIDInInventory("itemGUID")', 2)
+    end
+    local g = norm_guid(tostring(guid))
+    if not g then return false end
+    for s = 1, 19 do
+        if __classicapi_equip_guid(s) == g then return true end
+    end
+    for b = 0, 4 do
+        for s = 1, GetContainerNumSlots(b) or 0 do
+            if __classicapi_bag_guid(b, s) == g then return true end
+        end
+    end
+    return false
+end
+
+-- GetItemLocation(itemGUID) -> ItemLocation (item/GetItemLocation.cpp); nil when not held there.
+function I.GetItemLocation(guid)
+    if type(guid) ~= "string" then error("Usage: C_Item.GetItemLocation(itemGUID)", 2) end
+    local g = norm_guid(guid)
+    if not g then return nil end
+    local kind, a, b = find_guid(g)
+    if kind == "equip" then return ItemLocation:CreateFromEquipmentSlot(a) end
+    if kind == "bag" then return ItemLocation:CreateFromBagAndSlot(a, b) end
+end
+
+-- IsLocked / LockItem / UnlockItem / LockItemByGUID / UnlockAllItems (item/Lock.cpp): the
+-- client's own item lock, a UI hint the server knows nothing of.
+function I.IsLocked(loc)
+    if not is_location(loc) then return false end
+    local g = location_guid(loc)
+    return g ~= nil and __classicapi_is_locked(g)
+end
+function I.LockItem(loc)
+    if not is_location(loc) then error("Usage: C_Item.LockItem(itemLocation)", 2) end
+    local g = location_guid(loc)
+    if g then __classicapi_set_lock(g, true) end
+end
+function I.UnlockItem(loc)
+    if not is_location(loc) then error("Usage: C_Item.UnlockItem(itemLocation)", 2) end
+    local g = location_guid(loc)
+    if g then __classicapi_set_lock(g, false) end
+end
+function I.LockItemByGUID(guid)
+    if type(guid) ~= "string" and type(guid) ~= "number" then
+        error("Usage: C_Item.LockItemByGUID(itemGUID)", 2)
+    end
+    local g = norm_guid(tostring(guid))
+    if g then __classicapi_set_lock(g, true) end
+end
+function I.UnlockAllItems() __classicapi_unlock_all() end

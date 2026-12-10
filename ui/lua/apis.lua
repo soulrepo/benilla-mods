@@ -542,17 +542,23 @@ do
         local _, _, _, _, _, _, _, equipLoc = GetItemInfo(id)
         return equipLoc
     end
-    function M:GetItemGUID() return nil end
-    function M:IsItemLocked()
-        local loc = self.itemLocation
-        if loc and loc:IsBagAndSlot() then
-            local _, _, locked = GetContainerItemInfo(loc:GetBagAndSlot())
-            return locked and true or false
-        end
-        return false
+    function M:GetItemGUID()
+        if self.itemGUID then return self.itemGUID end
+        if self.itemLocation then return C_Item.GetItemGUID(self.itemLocation) end
     end
-    function M:LockItem() end
-    function M:UnlockItem() end
+    local function in_control(self)
+        local loc = self.itemLocation
+        return loc and (loc:IsBagAndSlot() or loc:IsEquipmentSlot()) and C_Item.DoesItemExist(loc)
+    end
+    function M:IsItemLocked()
+        return in_control(self) and C_Item.IsLocked(self.itemLocation) or false
+    end
+    function M:LockItem()
+        if in_control(self) then C_Item.LockItem(self.itemLocation) end
+    end
+    function M:UnlockItem()
+        if in_control(self) then C_Item.UnlockItem(self.itemLocation) end
+    end
     function M:GetStaticBackingItem() return self:GetItemID() end
     function M:ContinueOnItemLoad(callback)
         if self:IsItemDataCached() then return callback() end

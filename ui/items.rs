@@ -186,6 +186,106 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
+    // __classicapi_bag_durability(bag, slot) -> current, maximum: nothing for an empty slot or an
+    // item without durability (`Item::Durability::PushDurabilityForItem`).
+    lua.globals().set(
+        "__classicapi_bag_durability",
+        lua.create_function(|lua, (bag, slot): (i64, u32)| {
+            let d = {
+                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                crate::script::held::bag_slot(lua, &model, bag, slot).and_then(|s| s.durability)
+            };
+            Ok(match d {
+                Some((cur, max)) if max > 0 => mlua::MultiValue::from_vec(vec![
+                    Value::Integer(i64::from(cur)),
+                    Value::Integer(i64::from(max)),
+                ]),
+                _ => mlua::MultiValue::new(),
+            })
+        })?,
+    )?;
+    // __classicapi_bag_repair_cost(bag, slot): the item's repair cost in copper, after the open
+    // vendor's discount (the engine's `0x4faf30`); 0 for nothing to repair.
+    lua.globals().set(
+        "__classicapi_bag_repair_cost",
+        lua.create_function(|lua, (bag, slot): (i64, u32)| {
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            Ok(crate::script::merchant::repair_cost_at(lua, &model, bag, slot))
+        })?,
+    )?;
+    // Item GUIDs as upstream's `Guid::FormatAsString` writes them and `Guid::Parse` reads them.
+    fn guid_string(guid: u64) -> Option<String> {
+        (guid != 0).then(|| format!("0x{:08X}{:08X}", guid >> 32, guid as u32))
+    }
+    fn parse_guid(s: &mlua::String) -> Option<u64> {
+        let s = s.to_string_lossy();
+        let hex = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X"))?;
+        if !(hex.len() == 8 || hex.len() == 16) || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        u64::from_str_radix(hex, 16).ok()
+    }
+    // __classicapi_equip_guid(invSlot) / __classicapi_bag_guid(bag, slot): the item object's GUID
+    // string at a slot, nil for an empty one (bank slots only while a banker is open).
+    lua.globals().set(
+        "__classicapi_equip_guid",
+        lua.create_function(|lua, slot: i64| {
+            let Ok(slot) = usize::try_from(slot) else { return Ok(None) };
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            Ok(crate::script::char_stats::own_inv_view(lua, &model, slot).and_then(|v| guid_string(v.guid)))
+        })?,
+    )?;
+    lua.globals().set(
+        "__classicapi_bag_guid",
+        lua.create_function(|lua, (bag, slot): (i64, u32)| {
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            Ok(crate::script::held::bag_slot(lua, &model, bag, slot).and_then(|s| guid_string(s.guid)))
+        })?,
+    )?;
+    // __classicapi_guid_ok(s) -> whether s parses as an item GUID (`Guid::Parse`), nonzero.
+    lua.globals().set(
+        "__classicapi_guid_ok",
+        lua.create_function(|_, s: Value| {
+            Ok(matches!(s, Value::String(ref s) if parse_guid(s).is_some_and(|g| g != 0)))
+        })?,
+    )?;
+    // __classicapi_is_locked(guid) / __classicapi_set_lock(guid, locked): the client's own item
+    // lock (`item+0x314` bit 0), setting it as `LockItem`/`UnlockItem` do, ITEM_LOCK_CHANGED included.
+    lua.globals().set(
+        "__classicapi_is_locked",
+        lua.create_function(|lua, s: mlua::String| {
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            Ok(parse_guid(&s).is_some_and(|g| crate::script::cursor::item_locked(&model, g)))
+        })?,
+    )?;
+    lua.globals().set(
+        "__classicapi_set_lock",
+        lua.create_function(|lua, (s, locked): (mlua::String, bool)| {
+            let Some(guid) = parse_guid(&s).filter(|&g| g != 0) else { return Ok(()) };
+            crate::script::tick::verb(lua, |model| {
+                if locked {
+                    crate::script::cursor::lock_item(model, guid)
+                } else {
+                    crate::script::cursor::unlock_item(model, guid)
+                }
+            });
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_unlock_all(): the engine's unlock-all sweep, one ITEM_LOCK_CHANGED at its end.
+    lua.globals().set(
+        "__classicapi_unlock_all",
+        lua.create_function(|lua, ()| {
+            crate::script::tick::verb(lua, |model| {
+                let guids: Vec<u64> = model.item_locks.iter().copied().collect();
+                for guid in guids {
+                    model.set_item_lock(guid, false);
+                }
+                crate::script::cursor::raise_lock_changed(model);
+            });
+            Ok(())
+        })?,
+    )?;
     // __classicapi_search_fold(text, locale): the bag search's case and accent folding.
     lua.globals().set(
         "__classicapi_search_fold",
