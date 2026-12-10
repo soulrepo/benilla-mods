@@ -1,0 +1,49 @@
+From c05bde88b67665cbc3b0bdbb412ae60ae64898ff Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:55:01 +0100
+Subject: [PATCH] octo/classicapi: SpellDisplay's icon id, for the caster
+ cache's icon-matched rules
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-formats/src/spells/display.rs | 4 ++++
+ crates/benilla-formats/src/spells/mod.rs     | 1 +
+ 2 files changed, 5 insertions(+)
+
+diff --git a/crates/benilla-formats/src/spells/display.rs b/crates/benilla-formats/src/spells/display.rs
+index e1f029692..5a332f16d 100644
+--- a/crates/benilla-formats/src/spells/display.rs
++++ b/crates/benilla-formats/src/spells/display.rs
+@@ -151,6 +151,9 @@ pub struct SpellDisplay {
+     /// `ActiveIconID` (column 118) as stored: nonzero makes a second press cancel the spell's
+     /// live aura. The client tests the id, not the texture (`0x4e55f0`, `0x4b36f0`).
+     pub active_icon_id: u32,
++    /// `SpellIconID`, the row of [`Self::icon`] (octo/classicapi: its caster cache's rules name
++    /// an aura by it).
++    pub icon_id: u32,
+     /// `Description` (the block at column 138): the tooltip body, its `$` tokens unsubstituted.
+     pub description: Option<String>,
+     /// `AuraDescription` (the block at column 147): the buff or debuff icon's tooltip.
+@@ -281,6 +284,7 @@ impl Default for SpellDisplay {
+             stance_bar_order: 0,
+             active_icon: None,
+             active_icon_id: 0,
++            icon_id: 0,
+             description: None,
+             aura_description: None,
+             duration_index: 0,
+diff --git a/crates/benilla-formats/src/spells/mod.rs b/crates/benilla-formats/src/spells/mod.rs
+index 027b87305..f03acb2af 100644
+--- a/crates/benilla-formats/src/spells/mod.rs
++++ b/crates/benilla-formats/src/spells/mod.rs
+@@ -667,6 +667,7 @@ pub fn load_spell_catalog(chain: &mut Chain) -> Result<SpellCatalog> {
+                 }),
+                 stance_bar_order: u32_at(r, COL_STANCE_BAR_ORDER).unwrap_or(0) as i32,
+                 active_icon_id: u32_at(r, COL_ACTIVE_ICON_ID).unwrap_or(0),
++                icon_id: u32_at(r, COL_ICON_ID).unwrap_or(0),
+                 active_icon: u32_at(r, COL_ACTIVE_ICON_ID)
+                     .filter(|&i| i != 0)
+                     .and_then(|i| icons.get(&i).cloned()),
+-- 
+2.56.1
+

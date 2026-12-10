@@ -124,8 +124,6 @@ do
     L.GetPlayerInfo = L.GetPlayerInfo or function() return nil end
     L.Clear = L.Clear or function() end
     ns("C_GossipInfo")
-    local A = ns("C_UnitAuras")
-    A.RegisterAuraDurationModifierByTrigger = A.RegisterAuraDurationModifierByTrigger or function() end
 end
 
 -- ── The CVars the DLL registers (generated from its CVar::*::Register calls) ─────────────────

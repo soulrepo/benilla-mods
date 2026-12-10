@@ -45,11 +45,10 @@ test("C_Container.GetContainerItemID", { function()
     end
 end })
 
--- Arcane Intellect on me, cast fresh. The port's aura readers are not upstream's yet (aura/Data.cpp,
--- Source.cpp: the exact duration, the caster cache, UnitAura's 16 values): those are reported, not
--- checked.
+-- Arcane Intellect on me, cast fresh: the exact duration and caster from the cast (aura/Source.cpp),
+-- the 16 positional values, an instance ID.
 test("C_UnitAuras: an aura's table and its positional values", {
-    refresh(), gm_at("player", ".unaura 10157"),
+    refresh(), gm_at("player", ".unaura 10157", ".unaura 23028"),
     function() CastSpellByName("Arcane Intellect", 1) return 1 end,
     function()
         local index, data
@@ -68,8 +67,47 @@ test("C_UnitAuras: an aura's table and its positional values", {
         local name, _, _, _, dur, _, src, _, _, id = C_UnitAuras.UnitAura("player", index, "HELPFUL")
         check("UnitAura: name and spellId", name == "Arcane Intellect" and id == 10157, { name, id })
         check_eq("an index past the auras", C_UnitAuras.GetAuraDataByIndex("player", 40, "HELPFUL"), nil)
-        info("not ported yet: duration", data.duration, "(upstream 1800), sourceUnit", data.sourceUnit,
-            "(upstream player), UnitAura values", count(C_UnitAuras.UnitAura("player", index, "HELPFUL")),
-            "(upstream 16), GetPlayerAuraBySpellID", type(C_UnitAuras.GetPlayerAuraBySpellID))
+        check_eq("duration", data.duration, 1800)
+        check_eq("sourceUnit", data.sourceUnit, "player")
+        check_eq("UnitAura's values", count(C_UnitAuras.UnitAura("player", index, "HELPFUL")), 16)
+        check("auraInstanceID", type(data.auraInstanceID) == "number" and data.auraInstanceID > 0, data.auraInstanceID)
+        local again = C_UnitAuras.GetAuraDataByAuraInstanceID("player", data.auraInstanceID)
+        check("GetAuraDataByAuraInstanceID", again and again.spellId == 10157, again)
+        local mine = C_UnitAuras.GetPlayerAuraBySpellID(10157)
+        check("GetPlayerAuraBySpellID", mine and mine.auraInstanceID == data.auraInstanceID, mine)
+    end,
+})
+
+-- UNIT_AURA_DELTA (aura/Delta.cpp): an aura cast on me arrives as added, its removal as removed,
+-- the same instance ID both times.
+test("UNIT_AURA_DELTA: added, then removed", {
+    refresh(), gm_at("player", ".unaura 10157", ".unaura 23028"),
+    function() listen("UNIT_AURA_DELTA") return 0.5 end,
+    mark(),
+    function() CastSpellByName("Arcane Intellect", 1) end,
+    expect("add", "UNIT_AURA_DELTA", function(a)
+        return a[1] == "player" and type(a[2]) == "table" and a[2].addedAuraInstanceIDs ~= nil
+    end, 3),
+    function(c)
+        need("an added delta for player", c.add ~= nil)
+        local info = c.add.args[2]
+        local data = C_UnitAuras.GetPlayerAuraBySpellID(10157)
+        need("Arcane Intellect is on me", data ~= nil)
+        c.id = data.auraInstanceID
+        -- The info table is reused across fires: what it held then is read now, so test the
+        -- current aura's id is the one now listed.
+        check_eq("isFullUpdate", info.isFullUpdate, false)
+    end,
+    mark("t2"),
+    gm_at("player", ".unaura 10157", ".unaura 23028"),
+    expect("rem", "UNIT_AURA_DELTA", function(a)
+        return a[1] == "player" and type(a[2]) == "table" and a[2].removedAuraInstanceIDs ~= nil
+    end, 3, "t2"),
+    function(c)
+        need("a removed delta for player", c.rem ~= nil)
+        local ids = c.rem.args[2].removedAuraInstanceIDs
+        local found
+        for _, id in ipairs(ids) do if id == c.id then found = true end end
+        check("the removed list names the instance added", found, { ids = ids, id = c.id })
     end,
 })

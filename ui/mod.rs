@@ -3,6 +3,7 @@
 //! DLL. grom's benilla-octo `script/compat/classic_api/` is the reference.
 
 pub mod auras;
+pub mod aura_rules;
 pub mod combatfile;
 pub mod creature;
 pub mod encoding;
@@ -133,6 +134,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "PLAYER_SOFT_INTERACT_CHANGED", "PLAYER_SOFT_ENEMY_CHANGED", "PLAYER_SOFT_FRIEND_CHANGED",
         "CLASSICAPI_TOTEM", "QUEST_QUERY_COMPLETE", "CLASSICAPI_SCHOOL_LOCK", "PLAYER_TOTEM_UPDATE", "EQUIPMENT_SETS_CHANGED", "EQUIPMENT_SWAP_PENDING", "EQUIPMENT_SWAP_FINISHED",
         "DAMAGE_METER_COMBAT_SESSION_UPDATED", "DAMAGE_METER_CURRENT_SESSION_UPDATED", "DAMAGE_METER_RESET",
+        "UNIT_AURA_DELTA",
     ]);
     let g = lua.globals();
     // __classicapi_fire(event, ...): raise an event to the frames registered for it, from the Lua
@@ -159,6 +161,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     spell::install(lua)?;
     creature::install(lua)?;
     auras::install(lua)?;
+    aura_rules::install(lua)?;
     message_frame::install(lua)?;
     loot::install(lua)?;
     encoding::install(lua)?;

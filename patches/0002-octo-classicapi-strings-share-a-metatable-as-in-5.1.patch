@@ -1,4 +1,4 @@
-From b9aff773122cd8328e4f589612ac57a0ab84ad22 Mon Sep 17 00:00:00 2001
+From 01c2d1a3e3724ef0e30ffdee373965e11e5866a5 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 10:48:15 +0100
 Subject: [PATCH] octo/classicapi: strings share a metatable, as in 5.1
@@ -15,7 +15,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 20 insertions(+)
 
 diff --git a/crates/benilla-lua/src/heap.rs b/crates/benilla-lua/src/heap.rs
-index 0e1f38d3f..e384f3ac8 100644
+index c42b2093f..60335e60a 100644
 --- a/crates/benilla-lua/src/heap.rs
 +++ b/crates/benilla-lua/src/heap.rs
 @@ -461,6 +461,9 @@ pub struct Heap {
@@ -75,10 +75,10 @@ index b0d1b67f6..582b03e43 100644
      let mt = vm.arg(nargs, 1);
      let t = vm.check_table(nargs, 1)?;
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index 8fe921720..a3ad5f10e 100644
+index 3c16f15dd..0ebf299be 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
-@@ -2389,6 +2389,9 @@ impl Vm {
+@@ -2439,6 +2439,9 @@ impl Vm {
          // The generic `for` fast path compares against it by identity: a freed `next` whose id
          // a new function took would step a table without calling that function.
          roots.push(self.builtin_next);

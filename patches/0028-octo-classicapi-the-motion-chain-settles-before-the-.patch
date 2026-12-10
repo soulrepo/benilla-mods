@@ -1,4 +1,4 @@
-From b2b0c3ca8a2f821fe946e771005fde74a3d55374 Mon Sep 17 00:00:00 2001
+From bfabed6b554e16322096953137074925d0d02670 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 20:37:23 +0100
 Subject: [PATCH] octo/classicapi: the motion chain settles before the
@@ -10,10 +10,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 56 insertions(+), 51 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/pointer.rs b/crates/benilla-ui/src/script/pointer.rs
-index 4bea45f0d..d4d485844 100644
+index ddb14dc87..9cce954b5 100644
 --- a/crates/benilla-ui/src/script/pointer.rs
 +++ b/crates/benilla-ui/src/script/pointer.rs
-@@ -297,70 +297,75 @@ impl UiScript {
+@@ -337,70 +337,75 @@ impl UiScript {
          }
          // The old frame's leave, its class's engine half included ([`super::mouseover::leave`]),
          // runs before the new frame's enter (`0x766229`, then `0x766239`).

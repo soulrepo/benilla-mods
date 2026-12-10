@@ -1,0 +1,49 @@
+From 560e72f9c5813820bbf626a79b8ffcb0d375ca9a Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:55:01 +0100
+Subject: [PATCH] octo/classicapi: an observer of sent world packets, for
+ CMSG_CAST_SPELL captures
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-protocol/src/world/mod.rs        |  2 +-
+ crates/benilla-protocol/src/world/writer/mod.rs | 11 ++++++++++-
+ 2 files changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/crates/benilla-protocol/src/world/mod.rs b/crates/benilla-protocol/src/world/mod.rs
+index 8ad4d598d..e1617bfa8 100644
+--- a/crates/benilla-protocol/src/world/mod.rs
++++ b/crates/benilla-protocol/src/world/mod.rs
+@@ -23,7 +23,7 @@ pub use reader::WorldReader;
+ pub use session::{WorldAuthReject, WorldConnectEvent, WorldSession};
+ pub use traffic::LinkTraffic;
+ 
+-pub use writer::WorldWriter;
++pub use writer::{WorldWriter, OCTO_SENT};
+ 
+ /// The stock `mangosd` port, for probes that dial the world server without a realm list.
+ pub const WORLD_PORT: u16 = 8085;
+diff --git a/crates/benilla-protocol/src/world/writer/mod.rs b/crates/benilla-protocol/src/world/writer/mod.rs
+index 20f08ce42..d7f02ef0a 100644
+--- a/crates/benilla-protocol/src/world/writer/mod.rs
++++ b/crates/benilla-protocol/src/world/writer/mod.rs
+@@ -79,6 +79,15 @@ impl WorldWriter {
+             &self.traffic,
+             opcode,
+             body,
+-        )
++        )?;
++        if let Some(observe) = OCTO_SENT.get() {
++            observe(opcode, body);
++        }
++        Ok(())
+     }
+ }
++
++/// octo/classicapi: an observer of every world packet the client sent, opcode and body, called on
++/// the writer's thread once the packet is out (ClassicAPI's `Net::SendObserver`, which its aura
++/// cache reads `CMSG_CAST_SPELL` through). Set once.
++pub static OCTO_SENT: std::sync::OnceLock<fn(u16, &[u8])> = std::sync::OnceLock::new();
+-- 
+2.56.1
+

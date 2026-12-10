@@ -1,0 +1,36 @@
+From 54de02eee9de5cf2c23743ac5d3f4c42e6a78893 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:55:01 +0100
+Subject: [PATCH] octo/classicapi: ScriptValue::Registry, an event arg held in
+ the VM registry (UNIT_AURA_DELTA's info)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/types.rs | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/crates/benilla-ui/src/script/types.rs b/crates/benilla-ui/src/script/types.rs
+index aebf3cd98..a94bafc6d 100644
+--- a/crates/benilla-ui/src/script/types.rs
++++ b/crates/benilla-ui/src/script/types.rs
+@@ -14,6 +14,9 @@ pub enum ScriptValue {
+     Str(String),
+     /// benilla-octo (SuperWoW): a frame, as its Lua object (`CREATE_CHATBUBBLE`'s `%e`).
+     Frame(crate::widget::FrameHandle),
++    /// octo/classicapi: a value the VM's registry holds under this name, passed as it is, such as
++    /// `UNIT_AURA_DELTA`'s reused info table.
++    Registry(&'static str),
+ }
+ 
+ impl ScriptValue {
+@@ -28,6 +31,7 @@ impl ScriptValue {
+                 let id = lua.app_data_mut::<super::Model>().expect("model app_data").frame_id(h);
+                 Value::Table(super::object::frame_wrapper(lua, id)?)
+             }
++            ScriptValue::Registry(key) => lua.named_registry_value::<Value>(key)?,
+         })
+     }
+ }
+-- 
+2.56.1
+

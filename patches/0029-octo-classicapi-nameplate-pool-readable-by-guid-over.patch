@@ -1,4 +1,4 @@
-From ac88a3d68190edb419376ca1e9c513263ee6296d Mon Sep 17 00:00:00 2001
+From d543fdf64cf20b5129fa89f19253534b47e80d65 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 21:56:09 +0100
 Subject: [PATCH] octo/classicapi: nameplate pool readable by guid; override
@@ -88,10 +88,10 @@ index bf649faa4..336d59594 100644
  
      /// The live table as `(command, chords)`: every declared command in registration order, then
 diff --git a/crates/benilla-ui/src/script/nameplate.rs b/crates/benilla-ui/src/script/nameplate.rs
-index 14998a609..82b32dd7e 100644
+index 9c1938f3c..5b322947e 100644
 --- a/crates/benilla-ui/src/script/nameplate.rs
 +++ b/crates/benilla-ui/src/script/nameplate.rs
-@@ -251,6 +251,17 @@ impl NamePlates {
+@@ -256,6 +256,17 @@ impl NamePlates {
          self.by_frame.keys().copied()
      }
  
@@ -107,8 +107,8 @@ index 14998a609..82b32dd7e 100644
 +    }
 +
      /// Whether the `0x7cba30` veto refuses `frame`: only a plate, only while the veto stands.
-     pub(crate) fn vetoes(&self, frame: FrameHandle) -> bool {
-         self.hit_test_vetoed && self.by_frame.contains_key(&frame)
+     pub(crate) fn is_vetoed(&self) -> bool {
+         self.hit_test_vetoed
 -- 
 2.56.1
 

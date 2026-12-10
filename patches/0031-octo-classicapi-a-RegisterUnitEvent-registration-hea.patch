@@ -1,4 +1,4 @@
-From 41a9ed1626453d70f9b5bd172790f7e9d5b9a157 Mon Sep 17 00:00:00 2001
+From 838055049d67eb17d38bda64efa0a5f2c7dec514 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 16:30:37 +0100
 Subject: [PATCH] octo/classicapi: a RegisterUnitEvent registration hears only
@@ -10,7 +10,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 18 insertions(+)
 
 diff --git a/crates/benilla-ui/src/script/tick.rs b/crates/benilla-ui/src/script/tick.rs
-index ce99c021d..f9aff07ba 100644
+index 134e2d54a..4b964c2e4 100644
 --- a/crates/benilla-ui/src/script/tick.rs
 +++ b/crates/benilla-ui/src/script/tick.rs
 @@ -339,6 +339,18 @@ pub(crate) fn fire_event_into(lua: &Lua, event: &str, args: Vec<ScriptValue>) {
@@ -32,7 +32,7 @@ index ce99c021d..f9aff07ba 100644
          if let Err(e) = event::fire_event_handler(lua, id, &args) {
              model_mut().record_lua_error(&e);
          }
-@@ -703,3 +715,9 @@ mod tests {
+@@ -713,3 +725,9 @@ mod tests {
          assert_eq!(heard::take(&s), ["CURSOR_UPDATE"]);
      }
  }

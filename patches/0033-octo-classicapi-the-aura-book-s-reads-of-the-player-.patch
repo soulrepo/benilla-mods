@@ -1,0 +1,112 @@
+From a06f097da085c8914985d7022b28072c98880f95 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:55:01 +0100
+Subject: [PATCH] octo/classicapi: the aura book's reads of the player aura
+ cache, raid filter and stamp clock
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_aura.rs | 28 ++++++++++++++--------------
+ 1 file changed, 14 insertions(+), 14 deletions(-)
+
+diff --git a/crates/benilla-app/src/ui_aura.rs b/crates/benilla-app/src/ui_aura.rs
+index 95c626f34..e0b34e9d2 100644
+--- a/crates/benilla-app/src/ui_aura.rs
++++ b/crates/benilla-app/src/ui_aura.rs
+@@ -82,11 +82,11 @@ impl AuraDurations {
+ 
+ /// A record of the player's cache (`0xbc6040`), made by `BuildBuffRecord 0x4e44b0` when its aura
+ /// enters: the position persists, and only the stack count refreshes.
+-struct CachedAura {
+-    slot: u8,
+-    spell_id: u32,
++pub(crate) struct CachedAura {
++    pub(crate) slot: u8,
++    pub(crate) spell_id: u32,
+     /// The `AURAFLAGS` nibble and the `AURALEVELS` byte as the record was made (`+0xa`, `+0x8`).
+-    flags: u8,
++    pub(crate) flags: u8,
+     level: u8,
+     stacks: u8,
+ }
+@@ -94,7 +94,7 @@ struct CachedAura {
+ /// The player's aura cache: buffs and debuffs interleaved, in insertion order.
+ #[derive(Resource, Default)]
+ pub(crate) struct PlayerAuraCache {
+-    auras: Vec<CachedAura>,
++    pub(crate) auras: Vec<CachedAura>,
+ }
+ 
+ /// Adds the aura trace and the session end's teardown of the aura state.
+@@ -274,7 +274,7 @@ struct AuraInput {
+ /// `PLAYER_FIELD_BYTES2` byte 1 is set, the shift's count taken mod 32 and its low byte tested
+ /// (`0x5198a8`-`0x5198b6`). `vision` is that byte, `None` with no active player (`0x51989a`). A
+ /// spell the catalog lacks keeps the display filter's deviation and shows.
+-fn vision_hides(catalog: Option<&SpellCatalog>, spell_id: u32, vision: Option<u8>) -> bool {
++pub(crate) fn vision_hides(catalog: Option<&SpellCatalog>, spell_id: u32, vision: Option<u8>) -> bool {
+     let need = catalog
+         .and_then(|c| c.get(spell_id))
+         .map_or(0, |d| d.required_aura_vision);
+@@ -525,19 +525,19 @@ impl AuraListRead for UnitAuraSource<'_> {
+ /// `0x534fec`): a buff the player could cast (`0x4b3870`), a debuff the player can dispel
+ /// (`0x4b3920`). Read off the player's book and the pet's as they stand at the call.
+ #[derive(Clone, Copy, Default)]
+-struct RaidFilter<'a> {
++pub(crate) struct RaidFilter<'a> {
+     /// The player's known spells, the bits at `[0xb710fc]` that every learn sets (`0x4b2603`), and
+     /// the dispel list `0xb71118` the learns append ([`crate::ui_action::PlayerActions::dispels`]).
+-    book: Option<&'a crate::ui_action::PlayerActions>,
++    pub(crate) book: Option<&'a crate::ui_action::PlayerActions>,
+     /// The pet bar, whose book `0xb6f098` `0x4b3870` scans when the player does not know the spell
+     /// (`0x4b38a0`).
+-    pet: Option<&'a crate::ui_pet::PetBar>,
++    pub(crate) pet: Option<&'a crate::ui_pet::PetBar>,
+ }
+ 
+ impl RaidFilter<'_> {
+     /// Whether `spell_id` is in the pet's book: a bar word's spell that passes the book's add gate
+     /// (`0x4b2f90`, `ui_pet_book`), while the bar is up.
+-    fn in_pet_book(&self, catalog: Option<&SpellCatalog>, spell_id: u32) -> bool {
++    pub(crate) fn in_pet_book(&self, catalog: Option<&SpellCatalog>, spell_id: u32) -> bool {
+         self.pet.filter(|pet| pet.has_bar()).is_some_and(|pet| {
+             pet.spells.spells.iter().any(|e| {
+                 e.action() == spell_id
+@@ -549,7 +549,7 @@ impl RaidFilter<'_> {
+     }
+ 
+     /// The verdict on the aura in `slot`: the buff test on the first 32, the debuff test after.
+-    fn keeps(&self, catalog: Option<&SpellCatalog>, slot: u8, spell_id: u32) -> bool {
++    pub(crate) fn keeps(&self, catalog: Option<&SpellCatalog>, slot: u8, spell_id: u32) -> bool {
+         let Some(d) = catalog.and_then(|c| c.get(spell_id)) else {
+             // Both tests read the row, which the walks require first (`0x519669`, `0x4b38ca`).
+             return false;
+@@ -604,7 +604,7 @@ const SPELL_ATTR_EX_IS_CHANNELED: u32 = 0x4;
+ /// the record's stale value (`0x4e4533`, `0x4e4550` skip the write); this answers from the joined
+ /// expiry, because a stale value is no mechanism to reproduce. `None` is that miss: the call reads
+ /// the expiry ([`AuraState::until_cancelled_unknown`]).
+-fn until_cancelled(
++pub(crate) fn until_cancelled(
+     display: Option<&benilla_formats::SpellDisplay>,
+     duration_row: Option<&benilla_formats::SpellDuration>,
+     cancelable: bool,
+@@ -631,7 +631,7 @@ fn until_cancelled(
+ /// Deviation: on other units' rows an id the catalog lacks stays visible, because every wire id is
+ /// a real spell and failing closed would blank every aura on a catalog failure; the reference
+ /// skips one there (`[0xc0d78c]`), though its player cache inserts one, as here.
+-fn shown_in_aura_ui(catalog: Option<&SpellCatalog>, spell_id: u32) -> bool {
++pub(crate) fn shown_in_aura_ui(catalog: Option<&SpellCatalog>, spell_id: u32) -> bool {
+     catalog
+         .and_then(|c| c.get(spell_id))
+         .is_none_or(|d| !d.hidden_from_aura_bar() && !d.tracking_aura())
+@@ -972,7 +972,7 @@ impl crate::script_calls::live::LiveFamily for AuraLive<'_, '_> {
+ /// The stamps' clock, in seconds, at `at`: the paced clock steps with the wall clock it stands
+ /// at ([`benilla_world::frame_pace::FrameStep`]), so its reading at an earlier step's instant is
+ /// its reading now less the time between.
+-fn stamp_clock_at(step: &benilla_world::frame_pace::FrameStep, at: std::time::Instant) -> f64 {
++pub(crate) fn stamp_clock_at(step: &benilla_world::frame_pace::FrameStep, at: std::time::Instant) -> f64 {
+     let now = step.elapsed_secs_f64();
+     match step.at.checked_duration_since(at) {
+         Some(behind) => now - behind.as_secs_f64(),
+-- 
+2.56.1
+

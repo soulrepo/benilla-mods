@@ -29,11 +29,13 @@ pub(crate) struct ClassicapiLive<'w, 's> {
     objects: Objects<'w, 's>,
     me: Query<'w, 's, &'static ObjectStore, With<SelfPlayer>>,
     ranges: RangeUnits<'w, 's>,
+    auras: super::auras::AuraBookLive<'w, 's>,
 }
 
 impl crate::script_calls::live::LiveFamily for ClassicapiLive<'_, '_> {
     fn answer(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         ask.answer(|q: &SpellInfoNow| self.spell_info(q.spell, q.pet))
+            || ask.answer(|q: &benilla_ui::script::octo_mods::classicapi::auras::AurasNow| self.auras.answer(q))
     }
 }
 

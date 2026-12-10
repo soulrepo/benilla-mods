@@ -1,4 +1,4 @@
-From 6c1c6c261832af26cf72af1dba54f68e39a1cbfd Mon Sep 17 00:00:00 2001
+From f878390880c0257896ca6be1c1081c2c3ec5f952 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 18:32:56 +0100
 Subject: [PATCH] octo/classicapi: the nameplate CVars choose which minions,
@@ -11,7 +11,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 88 insertions(+), 4 deletions(-)
 
 diff --git a/crates/benilla-app/src/vplates.rs b/crates/benilla-app/src/vplates.rs
-index 4ce156255..fa068f102 100644
+index 8cecef2b2..172b64c81 100644
 --- a/crates/benilla-app/src/vplates.rs
 +++ b/crates/benilla-app/src/vplates.rs
 @@ -139,12 +139,58 @@ const DIM_ALPHA: u8 = 178;
