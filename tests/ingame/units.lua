@@ -124,3 +124,30 @@ test("IsDressableItem", { function()
     check_eq("the Hearthstone", IsDressableItem(6948), nil)
     check("DressUpItemLink runs", (pcall(DressUpItemLink, link)))
 end })
+
+-- C_Container's bag readers (container/FreeSlots.cpp, HasItem.cpp, QuestInfo.cpp, Hearthstone.cpp).
+test("C_Container: free slots, items, hearthstone", { function()
+    local free, family = C_Container.GetContainerNumFreeSlots(0)
+    check("the backpack's free slots", type(free) == "number" and free >= 0 and free <= 16, free)
+    check_eq("the backpack's family", family, 0)
+    local list = C_Container.GetContainerFreeSlots(0)
+    check("GetContainerFreeSlots lists them", type(list) == "table" and table.getn(list) == free, list)
+    check_eq("the bank away from a banker: only 0", select("#", C_Container.GetContainerNumFreeSlots(-1)), 1)
+    check_eq("no such bag: nothing", C_Container.GetContainerFreeSlots(11), nil)
+    check("CalculateTotalNumberOfFreeBagSlots", C_Container.CalculateTotalNumberOfFreeBagSlots() >= free)
+    check_eq("PlayerHasHearthstone", C_Container.PlayerHasHearthstone(), HEARTHSTONE)
+    local bag, slot
+    for b = 0, 4 do
+        for s = 1, GetContainerNumSlots(b) do
+            if not bag and string.find(GetContainerItemLink(b, s) or "", "item:6948:") then bag, slot = b, s end
+        end
+    end
+    need("the Hearthstone in a bag", bag ~= nil)
+    check_eq("HasContainerItem", C_Container.HasContainerItem(bag, slot), true)
+    local q = C_Container.GetContainerItemQuestInfo(bag, slot)
+    check("GetContainerItemQuestInfo", type(q) == "table" and q.isQuestItem == false and q.isActive == false
+        and q.questID == nil, q)
+    check("a non-number raises", not pcall(C_Container.HasContainerItem, "x", 1))
+    check_eq("C_Item.GetItemFamily of the Hearthstone", C_Item.GetItemFamily(HEARTHSTONE), 0)
+    check("SetBagPortraitTexture", type(C_Container.SetBagPortraitTexture) == "function")
+end })

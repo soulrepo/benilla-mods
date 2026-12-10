@@ -1,0 +1,43 @@
+From 65ab8c371515bd562ab5f9ecd7804a8a833aea31 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 18:25:35 +0100
+Subject: [PATCH] octo/classicapi: the item template view carries BagFamily
+
+ClassicAPI's bag readers (C_Container.GetContainerNumFreeSlots, C_Item.GetItemFamily) read
+the template's bag family.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_items/feed.rs    | 1 +
+ crates/benilla-ui/src/script/item_stats.rs | 3 +++
+ 2 files changed, 4 insertions(+)
+
+diff --git a/crates/benilla-app/src/ui_items/feed.rs b/crates/benilla-app/src/ui_items/feed.rs
+index 6a4c9aff9..19b3d4dcf 100644
+--- a/crates/benilla-app/src/ui_items/feed.rs
++++ b/crates/benilla-app/src/ui_items/feed.rs
+@@ -267,6 +267,7 @@ fn open_view(
+             .and_then(|d| d.icon.clone()),
+         start_quest: t.start_quest,
+         container_slots: t.container_slots,
++        bag_family: t.bag_family,
+         stats: t.stats.clone(),
+         damages: t.damages.iter().map(|d| (d.min, d.max, d.school)).collect(),
+         delay_ms: t.delay_ms,
+diff --git a/crates/benilla-ui/src/script/item_stats.rs b/crates/benilla-ui/src/script/item_stats.rs
+index 19b14c0ea..df38bf16e 100644
+--- a/crates/benilla-ui/src/script/item_stats.rs
++++ b/crates/benilla-ui/src/script/item_stats.rs
+@@ -53,6 +53,9 @@ pub struct ItemTemplateView {
+     pub stackable: u32,
+     pub start_quest: u32,
+     pub container_slots: u32,
++    /// benilla-octo: `BagFamily`, the raw `ItemBagFamily.dbc` id (0 for none), for ClassicAPI's
++    /// bag readers.
++    pub bag_family: u32,
+     /// `(ItemModType, value)` in wire order, the `ITEM_MOD_*` lines.
+     pub stats: Vec<(u32, i32)>,
+     /// `(min, max, school)` in wire order.
+-- 
+2.56.1
+

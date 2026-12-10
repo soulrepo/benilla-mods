@@ -10,6 +10,21 @@ const TRIGGER_ON_USE: u32 = 0;
 const INVTYPE_AMMO: u32 = 24;
 const INVTYPE_THROWN: u32 = 25;
 
+/// `Item::BagFamily::BitmaskForRecord`: the `BagFamily` id, or for a stock bag that shipped it
+/// empty the id its class and subclass name, as a bit (`1 << (id - 1)`; 0 for none).
+fn bag_family_mask(raw: u32, class: u32, subclass: u32) -> u32 {
+    let id = match (raw, class, subclass) {
+        (0, 1, 1) => 3, // Soul Bag: Soul Shards
+        (0, 1, 2) => 6, // Herb Bag: Herbs
+        (0, 1, 3) => 7, // Enchanting Bag: Enchanting Supplies
+        (0, 1, 4) => 8, // Engineering Bag: Engineering Supplies
+        (0, 11, 2) => 1, // Quiver: Arrows
+        (0, 11, 3) => 2, // Ammo Pouch: Bullets
+        (raw, _, _) => raw,
+    };
+    if id == 0 || id > 32 { 0 } else { 1 << (id - 1) }
+}
+
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     // __classicapi_item_record(itemID[, warm]) -> table | nil: the cached template, or nil (and,
     // with `warm`, the template asked for, as `Item::Data::WarmCache`).
@@ -51,6 +66,8 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
                     })
                 });
             r.set("consumable", consumable)?;
+            r.set("bagFamily", bag_family_mask(t.bag_family, t.class, t.subclass))?;
+            r.set("startQuest", t.start_quest)?;
             Ok(Value::Table(r))
         })?,
     )?;

@@ -180,3 +180,138 @@ function I.GetItemInventorySlotInfo(slot)
     local text = getglobal(key)
     return type(text) == "string" and text or key
 end
+
+-- GetItemFamily(itemInfo): the bag family bitmask (item/Info.cpp).
+function I.GetItemFamily(item)
+    local r = record(item_id(item), true)
+    if r then return r.bagFamily end
+end
+
+-- ── C_Container (container/*.cpp) ─────────────────────────────────────────────────────────────
+local C = C_Container
+
+-- The bank is a container only at a banker (Item::Location::BankerOpen).
+local banker_open = false
+do
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("BANKFRAME_OPENED")
+    f:RegisterEvent("BANKFRAME_CLOSED")
+    f:SetScript("OnEvent", function() banker_open = event == "BANKFRAME_OPENED" end)
+end
+
+-- Container::Bag::ViewFor: (slots, family) for a container that is there, nil for one that is not
+-- (the keyring, an empty bag slot, the bank away from a banker).
+local function bag_view(bag)
+    if bag == 0 then return GetContainerNumSlots(0), 0 end
+    if bag == -1 then
+        if not banker_open then return nil end
+        return GetContainerNumSlots(-1), 0
+    end
+    if bag < 1 or bag > 10 then return nil end
+    local slots = GetContainerNumSlots(bag)
+    if not slots or slots <= 0 then return nil end
+    local link = GetInventoryItemLink("player", ContainerIDToInventoryID(bag))
+    local r = record(link and item_id(link))
+    return slots, r and r.bagFamily or 0
+end
+
+local function number_args(usage, n, ...)
+    for i = 1, n do
+        if type(arg[i]) ~= "number" and not tonumber(arg[i]) then error(usage, 3) end
+    end
+end
+
+-- GetContainerNumFreeSlots(bagID) -> numFreeSlots, bagFamily; only 0 for a container not there.
+function C.GetContainerNumFreeSlots(bag)
+    number_args("Usage: C_Container.GetContainerNumFreeSlots(bagID)", 1, bag)
+    bag = math.floor(tonumber(bag))
+    local slots, family = bag_view(bag)
+    if not slots then return 0 end
+    local free = 0
+    for s = 1, slots do
+        if not GetContainerItemLink(bag, s) then free = free + 1 end
+    end
+    return free, family
+end
+
+-- GetContainerFreeSlots(bagID) -> { slot, ... }; nothing for a container not there.
+function C.GetContainerFreeSlots(bag)
+    number_args("Usage: C_Container.GetContainerFreeSlots(bagID)", 1, bag)
+    bag = math.floor(tonumber(bag))
+    local slots = bag_view(bag)
+    if not slots then return end
+    local t = {}
+    for s = 1, slots do
+        if not GetContainerItemLink(bag, s) then table.insert(t, s) end
+    end
+    return t
+end
+
+-- CalculateTotalNumberOfFreeBagSlots(): the free slots of the general-purpose bags 0-4.
+function C.CalculateTotalNumberOfFreeBagSlots()
+    local total = 0
+    for bag = 0, 4 do
+        local free, family = C.GetContainerNumFreeSlots(bag)
+        if family == 0 then total = total + free end
+    end
+    return total
+end
+
+-- HasContainerItem(bagIndex, slotIndex).
+function C.HasContainerItem(bag, slot)
+    number_args("Usage: C_Container.HasContainerItem(bagIndex, slotIndex)", 2, bag, slot)
+    return GetContainerItemLink(math.floor(tonumber(bag)), math.floor(tonumber(slot))) ~= nil
+end
+
+-- GetContainerItemQuestInfo(bag, slot) -> { isQuestItem, questID?, isActive }.
+local function on_quest(quest)
+    if not quest then return false end
+    for i = 1, GetNumQuestLogEntries() do
+        local _, _, _, header = GetQuestLogTitle(i)
+        if not header then
+            local id = GetQuestIDForLogIndex and GetQuestIDForLogIndex(i)
+                or (C_QuestLog.GetQuestIDForLogIndex and C_QuestLog.GetQuestIDForLogIndex(i))
+            if id == quest then return true end
+        end
+    end
+    return false
+end
+function C.GetContainerItemQuestInfo(bag, slot)
+    number_args("Usage: C_Container.GetContainerItemQuestInfo(containerIndex, slotIndex)", 2, bag, slot)
+    local link = GetContainerItemLink(math.floor(tonumber(bag)), math.floor(tonumber(slot)))
+    local r = link and record(item_id(link), true)
+    local info = { isQuestItem = r ~= nil and r.classID == 12, isActive = false }
+    if r and r.startQuest > 0 then
+        info.questID = r.startQuest
+        info.isActive = on_quest(r.startQuest)
+    end
+    return info
+end
+
+-- PlayerHasHearthstone() -> itemID: the Hearthstone, or any item whose use spell is its spell.
+local function find_hearthstone()
+    for bag = 0, 4 do
+        for slot = 1, GetContainerNumSlots(bag) do
+            local id = item_id(GetContainerItemLink(bag, slot))
+            if id and id > 0 then
+                local r = id ~= 6948 and record(id)
+                if id == 6948 or (r and r.useSpell == 8690) then return id, bag, slot end
+            end
+        end
+    end
+end
+function C.PlayerHasHearthstone()
+    return (find_hearthstone())
+end
+-- UseHearthstone() -> true when one was found and used.
+function C.UseHearthstone()
+    local id, bag, slot = find_hearthstone()
+    if not id then return false end
+    UseContainerItem(bag, slot)
+    return true
+end
+
+-- SetBagPortraitTexture(texture, bagID): 1.12's own SetBagPortaitTexture, under the later
+-- spelling too (container/Portrait.cpp registers the engine function under both).
+SetBagPortraitTexture = SetBagPortraitTexture or SetBagPortaitTexture
+C.SetBagPortraitTexture = SetBagPortraitTexture
