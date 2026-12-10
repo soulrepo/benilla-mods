@@ -15,6 +15,7 @@ pub mod soft;
 pub mod spell;
 pub mod spellchecks;
 pub mod items;
+pub mod stats;
 pub mod units2;
 
 use mlua::{Lua, MultiValue, Value};
@@ -164,6 +165,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     spell::install(lua)?;
     spellchecks::install(lua)?;
     items::install(lua)?;
+    stats::install(lua)?;
     creature::install(lua)?;
     auras::install(lua)?;
     aura_rules::install(lua)?;

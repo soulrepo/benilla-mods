@@ -23,6 +23,7 @@ mod lockout;
 mod spellinfo;
 mod usable;
 mod charcvars;
+mod stats;
 
 pub(crate) use spellinfo::ClassicapiLive;
 
@@ -51,6 +52,7 @@ pub(crate) fn build(app: &mut App) {
     cursor_cast::build(app);
     quests::build(app);
     charcvars::build(app);
+    stats::build(app);
     questlinks::build(app);
     lockout::build(app);
     auras::build(app);
@@ -86,6 +88,13 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
                     .iter()
                     .filter_map(|&i| spells.radii.get(i).map(|r| r.radius))
                     .reduce(f32::max),
+                auras: std::array::from_fn(|i| {
+                    (
+                        d.effect_apply_aura[i],
+                        d.effect_misc_value[i],
+                        d.effect_base_points[i].saturating_add(d.effect_base_dice[i]),
+                    )
+                }),
             };
             (id, row)
         })

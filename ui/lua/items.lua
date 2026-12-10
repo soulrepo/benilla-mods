@@ -182,6 +182,18 @@ function I.IsItemDataCached(loc)
     if id <= 0 then error("Usage: local isCached = C_Item.IsItemDataCached(itemLocation)", 2) end
     return record(id) ~= nil
 end
+-- IsItemDataCachedByID / RequestLoadItemDataByID (item/Data.cpp): the template cache itself; a
+-- request asks the server for a template not yet cached, which 1.12's GetItemInfo never does.
+function I.IsItemDataCachedByID(item)
+    local id = item_id(item)
+    if not id then error("Usage: local isCached = C_Item.IsItemDataCachedByID(itemInfo)", 2) end
+    return record(id) ~= nil
+end
+function I.RequestLoadItemDataByID(item)
+    local id = item_id(item)
+    if not id then error("Usage: C_Item.RequestLoadItemDataByID(itemInfo)", 2) end
+    record(id, true)
+end
 function I.RequestLoadItemData(loc)
     local id = is_location(loc) and location_item_id(loc) or 0
     if id <= 0 then error("Usage: C_Item.RequestLoadItemData(itemLocation)", 2) end
@@ -649,3 +661,42 @@ Enum.ItemClass = Enum.ItemClass or {
 Enum.ItemQuality = Enum.ItemQuality or {
     Poor = 0, Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Artifact = 6,
 }
+
+-- C_Item.GetItemStats(item[, statTable]) / GetItemStatDelta(item1, item2[, statTable])
+-- (item/Stats.cpp): a link (its random suffix counts), an item string or an item ID. A passed
+-- table is filled and returned, not cleared first. Nothing when an item is not cached.
+local function item_and_suffix(item)
+    if type(item) == "number" then return math.floor(item), 0 end
+    if type(item) ~= "string" then return nil end
+    local _, _, id, rest = string.find(item, "item:(%-?%d+)(.*)")
+    if id then
+        local _, _, sfx = string.find(rest, "^:%-?%d*:(%-?%d+)")
+        return tonumber(id), tonumber(sfx) or 0
+    end
+    local n = tonumber(item)
+    if n then return math.floor(n), 0 end
+    local link = select(2, GetItemInfo(item))
+    if link then return item_and_suffix(link) end
+end
+local function fill(dst, src)
+    if type(dst) ~= "table" then return src end
+    for k, v in pairs(src) do dst[k] = v end
+    return dst
+end
+function I.GetItemStats(item, t)
+    local id, sfx = item_and_suffix(item)
+    if not id or id <= 0 or (t ~= nil and type(t) ~= "table") then
+        error("Usage: C_Item.GetItemStats(itemLink[, statTable])", 2)
+    end
+    local stats = __classicapi_item_stats(id, sfx)
+    if stats then return fill(t, stats) end
+end
+function I.GetItemStatDelta(item1, item2, t)
+    local id1, sfx1 = item_and_suffix(item1)
+    local id2, sfx2 = item_and_suffix(item2)
+    if not id1 or id1 <= 0 or not id2 or id2 <= 0 or (t ~= nil and type(t) ~= "table") then
+        error("Usage: C_Item.GetItemStatDelta(itemLink1, itemLink2[, statTable])", 2)
+    end
+    local stats = __classicapi_item_stats(id1, sfx1, id2, sfx2)
+    if stats then return fill(t, stats) end
+end

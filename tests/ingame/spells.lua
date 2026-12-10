@@ -196,3 +196,32 @@ test("C_Item: class and subclass info", {
         check_eq("CLASSIC_API_VERSION", CLASSIC_API_VERSION, 12405)
     end,
 })
+
+-- C_Item.GetItemStats / GetItemStatDelta (item/Stats.cpp): Lionheart Helm carries stat slots,
+-- armor and two on-equip spells (+2% crit, +2% hit).
+test("C_Item: GetItemStats, GetItemStatDelta", {
+    function() C_Item.RequestLoadItemDataByID(12640); C_Item.RequestLoadItemDataByID(25) end,
+    until_(function() return C_Item.IsItemDataCachedByID(12640) and C_Item.IsItemDataCachedByID(25) end, 5, "the templates"),
+    function()
+        local s = C_Item.GetItemStats(12640)
+        show(s)
+        check("a table", type(s) == "table")
+        if not s then return end
+        check("strength", (s.ITEM_MOD_STRENGTH_SHORT or 0) > 0)
+        check("armor", (s.RESISTANCE0_NAME or 0) > 0)
+        check_eq("melee crit from the equip spell", s.ITEM_MOD_CRIT_MELEE_RATING, 2)
+        check_eq("melee hit from the equip spell", s.ITEM_MOD_HIT_MELEE_RATING, 2)
+        check_eq("no zero entries", s.ITEM_MOD_MANA_SHORT, nil)
+        local link = select(2, GetItemInfo(12640))
+        local t = { keep = 1 }
+        check("a link and a passed table", C_Item.GetItemStats(link, t) == t and t.keep == 1 and t.RESISTANCE0_NAME == s.RESISTANCE0_NAME)
+        local w = C_Item.GetItemStats(25)
+        check("a weapon's DPS", w and (w.ITEM_MOD_DAMAGE_PER_SECOND_SHORT or 0) > 0)
+        local d = C_Item.GetItemStatDelta(12640, 12640)
+        check("no delta with itself", d and next(d) == nil)
+        d = C_Item.GetItemStatDelta(25, 12640)
+        check("the delta's sign", d and d.ITEM_MOD_STRENGTH_SHORT == -s.ITEM_MOD_STRENGTH_SHORT)
+        check_eq("uncached", C_Item.GetItemStats(19999), nil)
+        check("a bad item raises", not pcall(C_Item.GetItemStats, {}))
+    end,
+})

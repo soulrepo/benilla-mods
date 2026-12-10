@@ -34,6 +34,9 @@ pub struct SpellRow {
     pub levels: (u32, u32, u32),
     /// The largest `SpellRadius.dbc` radius of the three effects; `None` with no radius.
     pub base_radius: Option<f32>,
+    /// Each effect's `(EffectApplyAuraName, EffectMiscValue, EffectBasePoints + EffectBaseDice)`:
+    /// the fixed-die value `GetItemStats` folds an equip aura in at (`ui/stats.rs`).
+    pub auras: [(u32, i32, i32); 3],
 }
 
 struct Table {
