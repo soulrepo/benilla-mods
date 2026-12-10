@@ -10,7 +10,9 @@ pub(crate) fn install(lua: &mlua::Lua) -> mlua::Result<()> {
             if stock then
                 function GetAuctionSellItemInfo()
                     local name, texture, count, quality, canUse, price = stock()
-                    if not name then return name, texture, count, quality, canUse, price end
+                    -- An empty sell slot still answers a maxStack (the count, 1): the stock
+                    -- AuctionFrameAuctions OnLoad works out a deposit before any item is placed.
+                    if not name then return name, texture, count, quality, canUse, price, count or 1, nil end
                     local maxStack
                     local _, link, _, _, _, _, stack = GetItemInfo(name)
                     maxStack = stack or count or 1
