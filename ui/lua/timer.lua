@@ -7,6 +7,10 @@ local count = 0
 local nextFireAt = 1e30
 local driver -- made on the first arm: this file runs before any frame exists
 local tick
+-- The pass running now, and each timer's pass of birth: a timer armed by a callback waits for
+-- the next frame, as C_Timer.After(0, f) does in the later clients, so a callback that arms
+-- itself again (pfUI's RunNextFrame retrying LootSlot) runs once a frame instead of forever.
+local pass, ticking = 0, nil
 
 local function onError(err)
     local handler = geterrorhandler and geterrorhandler()
@@ -29,6 +33,7 @@ local function arm(seconds, callback, iterations)
         interval = interval,
         callback = callback,
         left = iterations,
+        born = ticking,
     }
     count = count + 1
     pending[count] = t
@@ -61,10 +66,15 @@ tick = function()
         return
     end
     local soonest = 1e30
+    pass = pass + 1
+    ticking = pass
     local i = 1
     while i <= count do
         local t = pending[i]
-        if t.cancelled then
+        if t.born == pass then
+            if t.fireAt < soonest then soonest = t.fireAt end
+            i = i + 1
+        elseif t.cancelled then
             pending[i] = pending[count]
             pending[count] = nil
             count = count - 1
@@ -90,6 +100,7 @@ tick = function()
             i = i + 1
         end
     end
+    ticking = nil
     nextFireAt = soonest
     if count == 0 then driver:Hide() end
 end

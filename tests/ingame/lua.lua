@@ -53,6 +53,25 @@ test("C_Timer: After, NewTimer, NewTicker, Cancel", {
     end,
 })
 
+-- A callback that arms itself with After(0) runs once a frame: pfUI's solo auto-loot retries
+-- LootSlot through RunNextFrame on LOOT_BIND_CONFIRM, which fires inside the call, and a timer
+-- armed in the pass that runs it used to run in that same pass, forever.
+test("C_Timer.After(0) from a callback waits for the next frame", {
+    function(c)
+        TT.again = 0
+        local function again()
+            TT.again = TT.again + 1
+            if TT.again < 1000 then RunNextFrame(again) end
+        end
+        RunNextFrame(again)
+    end,
+    function(c) end,
+    function(c) end,
+    function(c)
+        check("a few frames ran it a few times", TT.again >= 1 and TT.again <= 5, TT.again)
+    end,
+})
+
 test("mixins, callback registries, hooksecurefunc", { function()
     local M = { Hello = function(self) return "hi " .. self.n end }
     local o = CreateFromMixins(M)
