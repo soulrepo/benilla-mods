@@ -1,0 +1,92 @@
+From c8b92ff9bc0880dd9e527864031adb894b78bf1c Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 09:20:57 +0100
+Subject: [PATCH] octo/classicapi: a talent prerequisite's needed rank, and
+ talent_at for the mod
+
+The talent preview tests a prerequisite's planned rank against the rank it needs.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_script/shape_gate.rs | 2 ++
+ crates/benilla-app/src/ui_talent.rs            | 1 +
+ crates/benilla-ui/src/script/talent.rs         | 5 ++++-
+ crates/benilla-ui/src/script/tests/talent.rs   | 2 ++
+ 4 files changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/ui_script/shape_gate.rs b/crates/benilla-app/src/ui_script/shape_gate.rs
+index 1be23160d..11183c548 100644
+--- a/crates/benilla-app/src/ui_script/shape_gate.rs
++++ b/crates/benilla-app/src/ui_script/shape_gate.rs
+@@ -926,11 +926,13 @@ fn seed_boolean_probe_state(s: &mut benilla_ui::script::UiScript) {
+                         tier: 1,
+                         column: 1,
+                         learnable: true,
++                        required_rank: 1,
+                     },
+                     TalentPrereqView {
+                         tier: 1,
+                         column: 2,
+                         learnable: false,
++                        required_rank: 1,
+                     },
+                 ],
+                 ..Default::default()
+diff --git a/crates/benilla-app/src/ui_talent.rs b/crates/benilla-app/src/ui_talent.rs
+index d52c2e57c..038c2ee8d 100644
+--- a/crates/benilla-app/src/ui_talent.rs
++++ b/crates/benilla-app/src/ui_talent.rs
+@@ -187,6 +187,7 @@ fn talent_view(
+             tier: p.row + 1,
+             column: p.col + 1,
+             learnable,
++            required_rank: need,
+         });
+         if !learnable && rank == 0 {
+             all_met = false;
+diff --git a/crates/benilla-ui/src/script/talent.rs b/crates/benilla-ui/src/script/talent.rs
+index 2793f40f6..e52ed0e02 100644
+--- a/crates/benilla-ui/src/script/talent.rs
++++ b/crates/benilla-ui/src/script/talent.rs
+@@ -44,6 +44,9 @@ pub struct TalentPrereqView {
+     pub column: u32,
+     /// The prerequisite is learned to its required rank.
+     pub learnable: bool,
++    /// octo/classicapi: the 1-based rank the prerequisite needs, for the talent preview's
++    /// planned-rank test (`talent/Preview.cpp`).
++    pub required_rank: u32,
+ }
+ 
+ /// One talent button: `GetTalentInfo`'s source and the tooltip's context.
+@@ -204,7 +207,7 @@ fn tabs(lua: &Lua, model: &Model) -> Vec<TalentTabView> {
+ }
+ 
+ /// One talent by its 1-based (tab, index), now: the host's, else the VM's copy.
+-fn talent_at(lua: &Lua, model: &Model, tab: usize, index: usize) -> Option<TalentView> {
++pub(crate) fn talent_at(lua: &Lua, model: &Model, tab: usize, index: usize) -> Option<TalentView> {
+     let (tab, index) = (tab.checked_sub(1)?, index.checked_sub(1)?);
+     match ask(lua, &TalentAt(tab, index)) {
+         Some(live) => live,
+diff --git a/crates/benilla-ui/src/script/tests/talent.rs b/crates/benilla-ui/src/script/tests/talent.rs
+index c54c52a79..a5f602886 100644
+--- a/crates/benilla-ui/src/script/tests/talent.rs
++++ b/crates/benilla-ui/src/script/tests/talent.rs
+@@ -52,6 +52,7 @@ fn one_tab_state() -> TalentUiState {
+                         tier: 1,
+                         column: 1,
+                         learnable: false,
++                        required_rank: 1,
+                     }],
+                     display_spell: 11119,
+                     next_spell: 0,
+@@ -179,6 +180,7 @@ fn talent_flags_are_one_or_nil() {
+         tier: 1,
+         column: 2,
+         learnable: true,
++        required_rank: 1,
+     });
+     s.set_talents(state);
+     s.run(
+-- 
+2.56.1
+

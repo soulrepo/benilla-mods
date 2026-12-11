@@ -194,3 +194,45 @@ test("Item ids, enchant info, effect mechanics, attack verbs", { function()
     check_eq("StartAttack is a function", type(StartAttack), "function")
     check_eq("UseAtCursor with nothing to use", C_Item.UseAtCursor(999999), false)
 end })
+
+-- talent/Preview.cpp: the plan on the client.
+test("Talent preview", { function()
+    need("talent tabs", (GetNumTalentTabs() or 0) > 0)
+    local info = C_SpecializationInfo.GetTalentInfo({ specializationIndex = 1, talentIndex = 1 })
+    check("GetTalentInfo by index", info and info.talentID and info.tier == 1)
+    local byPos = C_SpecializationInfo.GetTalentInfo({ specializationIndex = 1, tier = info.tier, column = info.column })
+    check_eq("GetTalentInfo by tier and column", byPos and byPos.talentID, info.talentID)
+    check_eq("previewRank starts at rank", info.previewRank, info.rank)
+    check_eq("pets have none", C_SpecializationInfo.GetTalentInfo({ specializationIndex = 1, talentIndex = 1, isPet = true }), nil)
+    local fired = 0
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("PREVIEW_TALENT_POINTS_CHANGED")
+    f:SetScript("OnEvent", function() fired = fired + 1 end)
+    local free = UnitCharacterPoints("player") or 0
+    AddPreviewTalentPoints(1, 1, 1)
+    if free > 0 and info.rank < info.maxRank then
+        check_eq("one point planned", GetPreviewTalentPointsSpent(1), 1)
+        check_eq("the group total", GetGroupPreviewTalentPointsSpent(), 1)
+        check_eq("the event fired", fired, 1)
+        check_eq("previewRank moved", C_SpecializationInfo.GetTalentInfo({ specializationIndex = 1, talentIndex = 1 }).previewRank, info.rank + 1)
+        AddPreviewTalentPoints(1, 1, -1)
+        check_eq("taken back", GetPreviewTalentPointsSpent(1), 0)
+    else
+        check_eq("no free points, nothing planned", GetPreviewTalentPointsSpent(1), 0)
+        check_eq("no change, no event", fired, 0)
+    end
+    -- A tier-3 talent with nothing below it is refused.
+    for i = 1, GetNumTalents(1) do
+        local _, _, tier, _, rank = GetTalentInfo(1, i)
+        local _, _, spent = GetTalentTabInfo(1)
+        if tier == 3 and spent < 10 then
+            AddPreviewTalentPoints(1, i, 1)
+            check_eq("a locked tier refuses", GetPreviewTalentPointsSpent(1), 0)
+            break
+        end
+    end
+    ResetGroupPreviewTalentPoints()
+    check_eq("reset", GetGroupPreviewTalentPointsSpent(), 0)
+    check("usage error", not pcall(AddPreviewTalentPoints, 1))
+    f:UnregisterAllEvents()
+end })

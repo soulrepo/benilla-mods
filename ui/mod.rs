@@ -18,6 +18,7 @@ pub mod items;
 pub mod stats;
 pub mod sysinfo;
 pub mod units2;
+pub mod talents;
 
 use mlua::{Lua, MultiValue, Value};
 
@@ -58,6 +59,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("ref_duration.lua", include_str!("lua/ref_duration.lua")),
     ("ref_data.lua", include_str!("lua/ref_data.lua")),
     ("ref_group.lua", include_str!("lua/ref_group.lua")),
+    ("talents.lua", include_str!("lua/talents.lua")),
     ("ref_item.lua", include_str!("lua/ref_item.lua")),
     ("ref_container.lua", include_str!("lua/ref_container.lua")),
     ("ref_itemutil.lua", include_str!("lua/ref_itemutil.lua")),
@@ -141,6 +143,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "DAMAGE_METER_COMBAT_SESSION_UPDATED", "DAMAGE_METER_CURRENT_SESSION_UPDATED", "DAMAGE_METER_RESET",
         "UNIT_AURA_DELTA", "INVENTORY_SEARCH_UPDATE", "BAG_SLOT_FLAGS_UPDATED", "BANK_BAG_SLOT_FLAGS_UPDATED",
         "UPDATE_SPELL_TARGET_ITEM_CONTEXT", "ENCHANT_SPELL_SELECTED", "PLAYER_DATA_LOAD_RESULT",
+        "PREVIEW_TALENT_POINTS_CHANGED",
     ]);
     let g = lua.globals();
     // __classicapi_fire(event, ...): raise an event to the frames registered for it, from the Lua
@@ -180,6 +183,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     units2::install(lua)?;
     links::install(lua)?;
     sysinfo::install(lua)?;
+    talents::install(lua)?;
     // __classicapi_item_class(itemID) -> classID, subClassID, inventoryType, itemLevel, maxCount,
     // quality, off the item template cache; asks
     // for an uncached one, as GetItemInfo does.
