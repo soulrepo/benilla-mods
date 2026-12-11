@@ -51,6 +51,46 @@ function GetTradeSkillItemID(index) return item_id_of(GetTradeSkillItemLink(inde
 function GetTradeSkillReagentItemID(index, reagent) return item_id_of(GetTradeSkillReagentItemLink(index, reagent)) end
 function GetCraftReagentItemID(index, reagent) return item_id_of(GetCraftReagentItemLink(index, reagent)) end
 
+-- item/scrape: the itemID companions of the link readers (nil when there is nothing there).
+local function need_number(v, usage) if not tonumber(v) then error(usage, 3) end end
+local function need_kind(kind, usage)
+    if kind ~= "reward" and kind ~= "choice" then error(usage, 3) end
+end
+function GetMerchantItemID(index)
+    need_number(index, "Usage: GetMerchantItemID(index)")
+    return item_id_of(GetMerchantItemLink(index))
+end
+function GetLootSlotItemID(slot)
+    need_number(slot, "Usage: GetLootSlotItemID(slot)")
+    return item_id_of(GetLootSlotLink(slot))
+end
+function GetLootRollItemID(rollID)
+    need_number(rollID, "Usage: GetLootRollItemID(rollID)")
+    return item_id_of(GetLootRollItemLink(rollID))
+end
+function GetQuestLogItemID(kind, index)
+    local usage = "Usage: GetQuestLogItemID(\"reward\"|\"choice\", index)"
+    need_kind(kind, usage)
+    need_number(index, usage)
+    return item_id_of(GetQuestLogItemLink(kind, index))
+end
+function GetQuestItemID(kind, index)
+    local usage = "Usage: GetQuestItemID(\"reward\"|\"choice\", index)"
+    need_kind(kind, usage)
+    need_number(index, usage)
+    return item_id_of(GetQuestItemLink(kind, index))
+end
+-- Mail and the auction sell slot give a name; the id comes from the item cache, as the links do.
+function GetInboxItemID(mailID)
+    need_number(mailID, "Usage: GetInboxItemID(mailID)")
+    return item_id_of(GetInboxItemLink(mailID))
+end
+function GetAuctionSellItemID()
+    local name = GetAuctionSellItemInfo()
+    if not name then return nil end
+    return item_id_of((select(2, GetItemInfo(name))))
+end
+
 -- Mail attachments: 1.12 gives the item's name; the link comes from the item cache.
 function GetInboxItemLink(index)
     local name = GetInboxItem(index)

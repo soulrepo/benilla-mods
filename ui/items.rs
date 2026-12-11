@@ -144,7 +144,74 @@ fn num(v: &Value) -> Option<i64> {
     }
 }
 
+/// `SpellItemEnchantment.dbc`'s named rows: `(name, [(Effect, EffectPointsMin, EffectArg); 3])`.
+static ENCHANTS: std::sync::OnceLock<std::collections::HashMap<u32, (String, [(u32, i32, u32); 3])>> =
+    std::sync::OnceLock::new();
+
+/// Seat the enchant table (the mod's `app/mod.rs`); a second call is ignored.
+pub fn set_enchants(rows: std::collections::HashMap<u32, (String, [(u32, i32, u32); 3])>) {
+    let _ = ENCHANTS.set(rows);
+}
+
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+    // C_Item.GetEnchantInfo(enchantID) (item/EnchantInfo.cpp): the named row as
+    // { enchantID, name, effects = { {type, amount, arg}... }, spellID }, the spell the first
+    // proc/equip/use effect names; nil for an unnamed or unknown id.
+    {
+        let c_item: mlua::Table = match lua.globals().get::<Value>("C_Item")? {
+            Value::Table(t) => t,
+            _ => {
+                let t = lua.create_table()?;
+                lua.globals().set("C_Item", t.clone())?;
+                t
+            }
+        };
+        c_item.set(
+            "GetEnchantInfo",
+            lua.create_function(|lua, id: Value| {
+                let id = match id {
+                    Value::Integer(i) => i as f64,
+                    Value::Number(n) => n,
+                    Value::String(s) => match s.to_string_lossy().trim().parse::<f64>() {
+                        Ok(n) => n,
+                        Err(_) => return Ok(Value::Nil),
+                    },
+                    _ => return Ok(Value::Nil),
+                } as i64;
+                if id <= 0 {
+                    return Ok(Value::Nil);
+                }
+                let Some((name, effects)) = ENCHANTS.get().and_then(|m| m.get(&(id as u32))) else {
+                    return Ok(Value::Nil);
+                };
+                let t = lua.create_table()?;
+                t.set("enchantID", id)?;
+                t.set("name", name.as_str())?;
+                let list = lua.create_table()?;
+                let mut spell = 0u32;
+                let mut n = 0;
+                for &(kind, amount, arg) in effects {
+                    if kind == 0 {
+                        continue;
+                    }
+                    if spell == 0 && matches!(kind, 1 | 3 | 7) && arg != 0 {
+                        spell = arg;
+                    }
+                    n += 1;
+                    let e = lua.create_table()?;
+                    e.set("type", kind)?;
+                    e.set("amount", amount)?;
+                    e.set("arg", arg)?;
+                    list.raw_set(n, e)?;
+                }
+                t.set("effects", list)?;
+                if spell != 0 {
+                    t.set("spellID", spell)?;
+                }
+                Ok(Value::Table(t))
+            })?,
+        )?;
+    }
     CHAR_CVARS_LOADED.store(true, std::sync::atomic::Ordering::Relaxed);
     // __classicapi_item_record(itemID[, warm]) -> table | nil: the cached template, or nil (and,
     // with `warm`, the template asked for, as `Item::Data::WarmCache`).

@@ -29,7 +29,7 @@ mod sysinfo;
 pub(crate) use spellinfo::ClassicapiLive;
 
 pub(crate) fn build(app: &mut App) {
-    app.add_systems(Update, (seat_spell_table, seat_creature_tables, seat_subclass_flags, publish_spell_bonus, publish_facing));
+    app.add_systems(Update, (seat_spell_table, seat_creature_tables, seat_subclass_flags, seat_enchants, publish_spell_bonus, publish_facing));
     combatlog::build(app);
     // ClassicAPI's own embedded addon (!!!ClassicAPI: its Util, FrameXML, Menu and Settings Lua).
     let embed = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/classicapi/embed/AddOns"));
@@ -97,6 +97,7 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
                         d.effect_base_points[i].saturating_add(d.effect_base_dice[i]),
                     )
                 }),
+                effect_mechanics: d.effect_mechanic,
                 equipped: (
                     d.equipped_item_class,
                     d.equipped_item_subclass_mask,
@@ -111,6 +112,17 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
 }
 
 /// Hand the bag search `ItemSubClass.dbc`'s `Flags`, once.
+/// Hand `C_Item.GetEnchantInfo` the enchant rows, once, when the catalog has loaded.
+fn seat_enchants(enchants: Option<Res<crate::items::Enchants>>, mut done: Local<bool>) {
+    if *done {
+        return;
+    }
+    let Some(e) = enchants else { return };
+    let rows = e.0.iter_named().map(|(id, name, fx)| (id, (name.to_string(), fx))).collect();
+    benilla_ui::script::octo_mods::classicapi::items::set_enchants(rows);
+    *done = true;
+}
+
 fn seat_subclass_flags(
     sub: Option<Res<crate::ui_items::ItemSubClasses>>,
     classes: Option<Res<crate::ui_items::ItemClasses>>,

@@ -234,6 +234,35 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             )
         })?,
     )?;
+    // StartAttack([unit]) / StopAttack() (combat/Attack.cpp): AttackTarget's two legs without the
+    // toggle. A string naming no unit attacks as with none: the target, else the soft enemy.
+    lua.globals().set(
+        "StartAttack",
+        lua.create_function(|lua, unit: Option<mlua::String>| {
+            let passed = match unit {
+                Some(u) => {
+                    let guid: Option<mlua::String> =
+                        lua.globals().get::<mlua::Function>("UnitGUID")?.call(u).ok().flatten();
+                    guid.and_then(|g| {
+                        let g = g.to_str().ok()?;
+                        let hex = g.strip_prefix("0x").or_else(|| g.strip_prefix("0X"))?;
+                        u64::from_str_radix(hex, 16).ok()
+                    })
+                    .filter(|&g| g != 0)
+                }
+                None => None,
+            };
+            let may_pick = crate::script::protected::gate(lua, crate::script::protected::Tag::TARGET);
+            let may_cast = crate::script::protected::select_may_cast(lua);
+            crate::script::calls::submit(lua, crate::script::ScriptCall::StartAttack { passed, may_pick, may_cast })
+        })?,
+    )?;
+    lua.globals().set(
+        "StopAttack",
+        lua.create_function(|lua, _: mlua::MultiValue| {
+            crate::script::calls::submit(lua, crate::script::ScriptCall::StopAttack)
+        })?,
+    )?;
     // __classicapi_quest_dialog() -> table | nil: QuestDialogNow's cells.
     lua.globals().set(
         "__classicapi_quest_dialog",

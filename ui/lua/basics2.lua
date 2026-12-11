@@ -161,6 +161,33 @@ C_Item.UseItemByName = C_Item.UseItemByName or function(item, target)
 end
 C_Item.GetWeaponEnchantInfo = C_Item.GetWeaponEnchantInfo or GetWeaponEnchantInfo
 
+-- C_Item.UseAtCursor(item) (item/UseAtCursor.cpp): the item used, its ground reticle placed under
+-- the cursor as C_Spell.CastAtCursor's is. `item` is a location ({bagID, slotIndex} or
+-- {equipmentSlotIndex}) or an itemID, link or carried item's name. False for nothing to use.
+C_Item.UseAtCursor = function(item)
+    local bag, slot, inv
+    if type(item) == "table" then
+        if item.equipmentSlotIndex then inv = item.equipmentSlotIndex
+        elseif item.bagID and item.slotIndex then bag, slot = item.bagID, item.slotIndex end
+    else
+        local id = item_id_of(item)
+        if id then bag, slot = find_item(id)
+        elseif type(item) == "string" then bag, slot = find_by_name(item) end
+        if bag == nil and slot then inv, slot = slot, nil end
+    end
+    if inv then
+        if not GetInventoryItemLink("player", inv) then return false end
+        UseInventoryItem(inv)
+    elseif bag and slot then
+        if not GetContainerItemLink(bag, slot) then return false end
+        UseContainerItem(bag, slot)
+    else
+        return false
+    end
+    __classicapi_cast_at_cursor()
+    return true
+end
+
 local repairScan
 function GetInventoryItemRepairCost(slot)
     if not repairScan then

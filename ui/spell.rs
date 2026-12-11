@@ -39,6 +39,8 @@ pub struct SpellRow {
     pub auras: [(u32, i32, i32); 3],
     /// `EquippedItemClass` (-1 none), `EquippedItemSubClassMask`, `EquippedItemInventoryTypeMask`.
     pub equipped: (i32, u32, u32),
+    /// `EffectMechanic[3]`: each effect's `SpellMechanic.dbc` id, 0 for none.
+    pub effect_mechanics: [u32; 3],
 }
 
 struct Table {
@@ -264,6 +266,18 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     c.set(
         "GetSpellName",
         lua.create_function(|lua, spell: Value| Ok(c_row(lua, &spell).map(|(_, r)| r.name.clone())))?,
+    )?;
+    // (spell/EffectMechanic.cpp) The three effect mechanics as an array, nil for an unknown spell.
+    c.set(
+        "GetSpellEffectMechanics",
+        lua.create_function(|lua, spell: Value| {
+            let Some((_, r)) = c_row(lua, &spell) else { return Ok(None) };
+            let t = lua.create_table()?;
+            for (i, m) in r.effect_mechanics.iter().enumerate() {
+                t.raw_set(i + 1, *m)?;
+            }
+            Ok(Some(t))
+        })?,
     )?;
     c.set(
         "GetSpellSubtext",

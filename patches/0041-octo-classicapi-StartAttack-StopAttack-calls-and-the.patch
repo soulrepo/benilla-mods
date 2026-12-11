@@ -1,0 +1,211 @@
+From bfe46027aeee9e028752fc61cd0ec98bd3375d2b Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 09:11:47 +0100
+Subject: [PATCH] octo/classicapi: StartAttack/StopAttack calls and the enchant
+ rows' effects
+
+StartAttack runs AttackTarget's pick and start leg without the toggle; StopAttack the stop leg
+alone. SpellItemEnchantment's three (Effect, EffectPointsMin, EffectArg) kept for
+C_Item.GetEnchantInfo.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/creature_anim.rs    |  7 +++++
+ crates/benilla-app/src/script_calls.rs     | 32 ++++++++++++++++++++++
+ crates/benilla-app/src/ui_action/drain.rs  |  6 ++++
+ crates/benilla-formats/src/item_visuals.rs | 29 ++++++++++++++++++++
+ crates/benilla-ui/src/script/calls.rs      | 13 ++++++++-
+ 5 files changed, 86 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/creature_anim.rs b/crates/benilla-app/src/creature_anim.rs
+index e426a861b..75501e2d9 100644
+--- a/crates/benilla-app/src/creature_anim.rs
++++ b/crates/benilla-app/src/creature_anim.rs
+@@ -640,6 +640,13 @@ impl AttackSeam<'_, '_> {
+         }
+     }
+ 
++    /// octo/classicapi: [`Self::toggle`]'s start leg alone, engaged or not.
++    pub(crate) fn start_only(&mut self, target: u64) {
++        if self.start_head(StartTarget::Attackable) == StartHead::Go {
++            self.start_tail(target);
++        }
++    }
++
+     /// StartAttack (`0x5ecb70`) at `target`, which the caller selected already, so its own select
+     /// (`0x5eccaa`) is the setter's dedup ([`start_attack_local`]); a no-op before our own entity
+     /// streams in. A refused target's stop past its head, for the caller to run past its
+diff --git a/crates/benilla-app/src/script_calls.rs b/crates/benilla-app/src/script_calls.rs
+index 213aa1339..b01ca97ae 100644
+--- a/crates/benilla-app/src/script_calls.rs
++++ b/crates/benilla-app/src/script_calls.rs
+@@ -960,6 +960,34 @@ impl ScriptCallHost<'_, '_> {
+         }
+     }
+ 
++    /// octo/classicapi: `StartAttack([unit])` (`combat/Attack.cpp`): the unit, else the soft
++    /// enemy as [`Self::attack`] passes it, through the validator, then the start leg alone: a
++    /// swing already on its target stays on, one on another moves to it.
++    fn start_attack_only(
++        &mut self,
++        script: &mut UiScript,
++        at: &mut Signalled,
++        passed: Option<u64>,
++        may_pick: bool,
++    ) {
++        let passed = passed.or_else(|| {
++            let soft = crate::spell::cast_target::OCTO_SOFT
++                .read()
++                .map(|s| *s)
++                .unwrap_or_default();
++            soft.enemy.filter(|_| !soft.selection_enemy).map(|(_, guid)| guid)
++        });
++        let Some(owed) = self.appliers.attack().pick_attack_at(passed, may_pick) else {
++            return;
++        };
++        self.appliers.cursor().bind_parked();
++        self.run_casts(script, at);
++        self.settle_selection(script, at, owed.into());
++        if let Some(guid) = self.appliers.attack().settle_attack() {
++            self.appliers.attack().start_only(guid);
++        }
++    }
++
+     /// A pet bar press past its dispatcher's gates (`0x4bd1d0`): Attack's validator (`0x4bd40d`)
+     /// signals its pick's selection in place, ahead of its latch (`0x4bd42e`) and its
+     /// `CMSG_PET_ACTION` (`0x4bd4a4`), and a cast the validator binds to a standing targeting
+@@ -1234,6 +1262,10 @@ impl CallHost for ScriptCallHost<'_, '_> {
+             ScriptCall::TargetLastTarget { .. } => owed = appliers.select().target_last_target(),
+             ScriptCall::ClearTarget => owed = appliers.select().clear_target(),
+             ScriptCall::AttackTarget { may_pick, .. } => self.attack(script, &mut at, may_pick),
++            ScriptCall::StartAttack { passed, may_pick, .. } => {
++                self.start_attack_only(script, &mut at, passed, may_pick);
++            }
++            ScriptCall::StopAttack => self.stop_attack(script, &mut at),
+             ScriptCall::SpellTargetUnit(token) => appliers.cursor().spell_target_unit(&token),
+             ScriptCall::SpellStopTargeting => appliers.cursor().stop_targeting(),
+             ScriptCall::SpellStopCasting => appliers.self_cancel().stop_casting(),
+diff --git a/crates/benilla-app/src/ui_action/drain.rs b/crates/benilla-app/src/ui_action/drain.rs
+index 3cfdd0f4a..45c11c396 100644
+--- a/crates/benilla-app/src/ui_action/drain.rs
++++ b/crates/benilla-app/src/ui_action/drain.rs
+@@ -128,6 +128,12 @@ impl AttackPress<'_, '_> {
+     }
+ 
+     /// Whether the toggle at the validated target stops: we attack, with control (`0x6131ce`).
++    /// octo/classicapi: StartAttack at `guid` with no toggle: the start leg whether or not a swing
++    /// is going (`combat/Attack.cpp`, `FUN_ATTACK_START`).
++    pub(crate) fn start_only(&mut self, guid: u64) {
++        self.seam.start_only(guid);
++    }
++
+     pub(crate) fn toggles_off(&self) -> bool {
+         let seam = &self.seam;
+         seam.me.single().is_ok() && seam.engaged() && seam.start_gate().has_control()
+diff --git a/crates/benilla-formats/src/item_visuals.rs b/crates/benilla-formats/src/item_visuals.rs
+index f70c15f92..9c7c85728 100644
+--- a/crates/benilla-formats/src/item_visuals.rs
++++ b/crates/benilla-formats/src/item_visuals.rs
+@@ -57,6 +57,9 @@ pub struct EnchantCatalog {
+     names: HashMap<u32, String>,
+     /// `Flags` for every row, 0 included, so its keys are the reference's `enchantTable[id] != 0`.
+     flags: HashMap<u32, u32>,
++    /// octo/classicapi: each row's three `(Effect, EffectPointsMin, EffectArg)`, for
++    /// `C_Item.GetEnchantInfo`; rows with no effect are left out.
++    effects: HashMap<u32, [(u32, i32, u32); 3]>,
+ }
+ 
+ /// `Flags & 0x1`: applying the enchant binds the item. It is the only gate on the bind confirm,
+@@ -98,6 +101,19 @@ impl EnchantCatalog {
+             .then(|| self.name(enchant_id).unwrap_or(""))
+     }
+ 
++    /// octo/classicapi: the row's three `(Effect, EffectPointsMin, EffectArg)`; `None` when the
++    /// row has no effect or no row.
++    pub fn effects(&self, enchant_id: u32) -> Option<[(u32, i32, u32); 3]> {
++        self.effects.get(&enchant_id).copied()
++    }
++
++    /// octo/classicapi: every named row's `(id, name, effects)`, in no order.
++    pub fn iter_named(&self) -> impl Iterator<Item = (u32, &str, [(u32, i32, u32); 3])> + '_ {
++        self.names
++            .iter()
++            .map(|(id, n)| (*id, n.as_str(), self.effects.get(id).copied().unwrap_or_default()))
++    }
++
+     fn flag(&self, enchant_id: u32, bit: u32) -> bool {
+         self.flags.get(&enchant_id).is_some_and(|f| f & bit != 0)
+     }
+@@ -118,6 +134,7 @@ impl EnchantCatalog {
+             visuals,
+             names,
+             flags,
++            effects: HashMap::new(),
+         }
+     }
+ 
+@@ -230,6 +247,7 @@ pub fn load_enchant_catalog(chain: &mut Chain) -> Result<EnchantCatalog> {
+     let mut visuals = HashMap::new();
+     let mut names = HashMap::new();
+     let mut flags = HashMap::with_capacity(rs.records().len());
++    let mut effects = HashMap::new();
+     for r in rs.records() {
+         let Some(id) = u32_at(r, 0) else { continue };
+         // Every row, `Flags == 0` included: the keys are the row set.
+@@ -242,11 +260,22 @@ pub fn load_enchant_catalog(chain: &mut Chain) -> Result<EnchantCatalog> {
+         if let Some(name) = loc_str(&rs, r, 13, locale) {
+             names.insert(id, name);
+         }
++        let row: [(u32, i32, u32); 3] = std::array::from_fn(|i| {
++            (
++                u32_at(r, 1 + i).unwrap_or(0),
++                u32_at(r, 4 + i).unwrap_or(0) as i32,
++                u32_at(r, 10 + i).unwrap_or(0),
++            )
++        });
++        if row.iter().any(|e| e.0 != 0) {
++            effects.insert(id, row);
++        }
+     }
+     Ok(EnchantCatalog {
+         visuals,
+         names,
+         flags,
++        effects,
+     })
+ }
+ 
+diff --git a/crates/benilla-ui/src/script/calls.rs b/crates/benilla-ui/src/script/calls.rs
+index b64b8074e..2ea27a535 100644
+--- a/crates/benilla-ui/src/script/calls.rs
++++ b/crates/benilla-ui/src/script/calls.rs
+@@ -68,6 +68,16 @@ pub enum ScriptCall {
+         /// (`0x613100`) and of the cycle's pick.
+         may_cast: bool,
+     },
++    /// octo/classicapi: `StartAttack([unit])` (`combat/Attack.cpp`): [`Self::AttackTarget`]'s
++    /// pick and start without its toggle, so a swing already going stays on. `passed` is the
++    /// unit's GUID, the validator's candidate; with none, the attack's own candidate.
++    StartAttack {
++        passed: Option<u64>,
++        may_pick: bool,
++        may_cast: bool,
++    },
++    /// octo/classicapi: `StopAttack()`: the toggle's stop leg alone, a no-op when idle.
++    StopAttack,
+     /// `SpellTargetUnit(unit)` (`0x6e6d90`), made while the cursor was up.
+     SpellTargetUnit(String),
+     /// `SpellStopTargeting()` (`0x6e6e30`), made while the cursor was up.
+@@ -525,7 +535,8 @@ impl ScriptCall {
+             | ScriptCall::TargetByName { may_cast, .. }
+             | ScriptCall::TargetNearest { may_cast, .. }
+             | ScriptCall::TargetLastTarget { may_cast }
+-            | ScriptCall::AttackTarget { may_cast, .. } => *may_cast,
++            | ScriptCall::AttackTarget { may_cast, .. }
++            | ScriptCall::StartAttack { may_cast, .. } => *may_cast,
+             ScriptCall::PlateClick(click) => click.may_cast,
+             _ => true,
+         }
+-- 
+2.56.1
+

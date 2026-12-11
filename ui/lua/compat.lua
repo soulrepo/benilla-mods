@@ -15,7 +15,8 @@ do
         "getmetatable", "loadfile", "loadlib", "loadstring", "next", "pcall", "print", "rawequal",
         "rawget", "rawset", "require", "setfenv", "setmetatable", "tonumber", "tostring", "type",
         "unpack", "xpcall", "ipairs", "pairs", "select", "securecall", "securecallfunction",
-        "secureexecuterange", "Mixin", "CreateFromMixins", "mapvalues", "scrub", "wipe" }
+        "secureexecuterange", "Mixin", "CreateFromMixins", "mapvalues", "scrub", "wipe",
+        "strlenutf8", "strcmputf8i", "strsplittable", "difftime" }
     -- Some of these are defined by later files, so a name also counts as the function it holds
     -- when hooksecurefunc runs.
     for _, name in ipairs(NAMES) do mark(getglobal(name)) end
