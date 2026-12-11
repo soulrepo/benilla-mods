@@ -320,7 +320,7 @@ local UPSTREAM = {
 }
 
 -- The count the port reached when this floor was set: raise it as the port grows.
-local FLOOR = 596 -- 596 of 947 (v1.24.5) after the survey's additions
+local FLOOR = 602 -- 602 of 947 (v1.24.5) with the coroutine library
 
 -- A global, or a field of nested globals ("C_Spell.GetSpellInfo").
 local function lookup(name)

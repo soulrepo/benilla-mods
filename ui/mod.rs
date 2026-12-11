@@ -146,6 +146,13 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "PREVIEW_TALENT_POINTS_CHANGED",
     ]);
     let g = lua.globals();
+    // coroutine: ClassicAPI's coroutine/Library.cpp, 5.1's six functions over the client's 5.0
+    // threads, which 1.12.1 links but opens no library for (the VM half is a core patch).
+    let co = lua.create_table()?;
+    for (name, f) in mlua::benilla_lua::coroutine_library() {
+        co.set(name, lua.create_native(name, f)?)?;
+    }
+    g.set("coroutine", co)?;
     // __classicapi_fire(event, ...): raise an event to the frames registered for it, from the Lua
     // half (the later clients' events this mod produces in Lua).
     g.set(

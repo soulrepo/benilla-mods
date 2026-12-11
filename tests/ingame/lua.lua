@@ -85,3 +85,44 @@ test("mixins, callback registries, hooksecurefunc", { function()
     check_eq("IsLoggedIn", IsLoggedIn(), true)
     check_eq("IsInRaid", IsInRaid(), false)
 end })
+
+-- coroutine/Library.cpp: 5.1's coroutine table over the client's 5.0 threads.
+test("coroutine: create, resume, yield, status, wrap, running", { function(c)
+    local co = coroutine.create(function(a, b)
+        local c = coroutine.yield(a + b, coroutine.status(coroutine.running()))
+        return c * 2
+    end)
+    check_eq("type", type(co), "thread")
+    check_eq("a new coroutine is suspended", coroutine.status(co), "suspended")
+    local ok, sum, st = coroutine.resume(co, 1, 2)
+    check("the first resume yields", ok == true and sum == 3 and st == "running", { ok, sum, st })
+    local ok2, r = coroutine.resume(co, 5)
+    check("the second resume returns", ok2 == true and r == 10, { ok2, r })
+    check_eq("then dead", coroutine.status(co), "dead")
+    check_eq("a dead one refuses", select(2, coroutine.resume(co)), "cannot resume dead coroutine")
+    check_eq("running on the main thread", coroutine.running(), nil)
+    local seen = ""
+    for v in coroutine.wrap(function() for i = 1, 3 do coroutine.yield(i) end end) do
+        seen = seen .. v
+    end
+    check_eq("wrap as an iterator", seen, "123")
+    local okc, e = pcall(coroutine.create, string.len)
+    check("a C function is refused", not okc and string.find(e, "Lua function expected") ~= nil, e)
+    -- A body that yields between frames, as Aegis_Pathfinder spreads its guide loading.
+    local f = CreateFrame("Frame")
+    local job = coroutine.create(function()
+        local t = {}
+        for i = 1, 3 do t[i] = i coroutine.yield() end
+        return t[1] + t[2] + t[3]
+    end)
+    c.steps = 0
+    f:SetScript("OnUpdate", function()
+        local _, v = coroutine.resume(job)
+        c.steps = c.steps + 1
+        c.result = v
+        if coroutine.status(job) == "dead" then f:SetScript("OnUpdate", nil) end
+    end)
+end, until_(function(c) return c.result == 6 end, 3, "the coroutine finished across frames"),
+function(c)
+    check_eq("resumed once a frame", c.steps, 4)
+end })
