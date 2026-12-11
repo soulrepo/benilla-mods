@@ -1,0 +1,67 @@
+From e11179bbab89af082a6327986163fd3d83af41bb Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 14:28:44 +0100
+Subject: [PATCH] octo/classicapi: a mod's load-on-demand addon reads its files
+ from the mod's folder
+
+LoadAddOn read every non-chain addon from the player's AddOns folder, so
+ClassicAPI's own load-on-demand addons (DamageMeter, DebugTools,
+EventTrace) found none of their files.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_script/addons.rs | 7 +++++++
+ crates/benilla-ui/src/script/addon.rs      | 5 ++++-
+ 2 files changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/ui_script/addons.rs b/crates/benilla-app/src/ui_script/addons.rs
+index 6e94def2e..ee4715d66 100644
+--- a/crates/benilla-app/src/ui_script/addons.rs
++++ b/crates/benilla-app/src/ui_script/addons.rs
+@@ -478,6 +478,12 @@ fn manifest_in(dir: &Path, name: &str) -> Option<String> {
+ fn info_for(addon: &Addon) -> benilla_ui::script::AddOnInfo {
+     let mut info = info_from_toc(&addon.name, &addon.toc, addon.is_chain());
+     info.url = secure_url(&addon.name, &addon.toc, |req| addon.read(req));
++    // benilla-octo: a client mod's addon demand-loads from the mod's folder.
++    if let Source::Dir(dir) = &addon.source {
++        if root().as_deref() != Some(dir.as_path()) {
++            info.octo_root = Some(dir.clone());
++        }
++    }
+     info
+ }
+ 
+@@ -562,6 +568,7 @@ pub(crate) fn info_from_toc(name: &str, toc: &Toc, chain: bool) -> benilla_ui::s
+         dependents: Vec::new(), // filled by `register_addons`
+         directives: toc.metadata(name, locale),
+         files: toc.files.clone(),
++        octo_root: None,
+         saved_variables: toc
+             .saved_variables()
+             .into_iter()
+diff --git a/crates/benilla-ui/src/script/addon.rs b/crates/benilla-ui/src/script/addon.rs
+index fdff4d7e5..5e6546cd1 100644
+--- a/crates/benilla-ui/src/script/addon.rs
++++ b/crates/benilla-ui/src/script/addon.rs
+@@ -98,6 +98,9 @@ pub struct AddOnInfo {
+     pub directives: Vec<(String, String)>,
+     /// The `.toc`'s file list in order: what `LoadAddOn` runs.
+     pub files: Vec<String>,
++    /// benilla-octo: the folder its files are read from when that is not the AddOns folder (a
++    /// client mod's own addons, ClassicAPI's load-on-demand ones): `LoadAddOn` reads there.
++    pub octo_root: Option<PathBuf>,
+     /// `## SavedVariables`: globals restored from and written to the account-wide file.
+     pub saved_variables: Vec<String>,
+     /// `## SavedVariablesPerCharacter`, loaded after the account file so its values win.
+@@ -676,7 +679,7 @@ impl DemandLoad<'_> {
+                 reader(&format!("Interface/AddOns/{req}"))
+             }))
+         } else {
+-            let root = model.addons_root.clone()?;
++            let root = model.addons[i].octo_root.clone().or_else(|| model.addons_root.clone())?;
+             Some(Box::new(move |req: &str| read_under(&root, req)))
+         }
+     }
+-- 
+2.56.1
+

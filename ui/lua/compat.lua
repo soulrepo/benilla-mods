@@ -71,7 +71,15 @@ EMULATED = {
         "SetTradePlayerItem", "SetTradeTargetItem", "SetBuybackItem", "SetLootRollItem" },
     OnTooltipSetUnit = { "SetUnit" },
     OnTooltipSetSpell = { "SetSpell", "SetTrainerService", "SetPetAction" },
+    -- Fired by SetFrameStack itself (below), so no setter to follow.
+    OnTooltipSetFrameStack = {},
 }
+
+-- The script handler a tooltip holds for one of the scripts above, as SetScript kept it.
+function __classicapi_tooltip_script(tt, script)
+    local per = raw[tt]
+    return per and per[script]
+end
 local hooked = setmetatable({}, { __mode = "k" })
 
 function hook_setters(tooltip, script)
@@ -557,6 +565,122 @@ do
         end
         -- GetUnitGUID() -> name, guid (unit/Tooltip.cpp): the unit the tooltip shows by the guid
         -- it had when set, which outlives a token like "mouseover"; nothing with no unit.
+        -- SetFrameStack([showHidden [, showRegions [, highlightIndexChanged]]]) -> highlightFrame
+        -- (tooltip/FrameStack.cpp, 4.3.4's CGTooltip::SetFrameStack): every frame under the
+        -- cursor by strata then level, top first, the highlighted one's anchors after the list.
+        -- Deviation: no SOURCE lines (the DLL records where each frame was created).
+        local STRATA = { WORLD = 0, BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5,
+            FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
+        local STRATA_NAME = {}
+        for k, v in pairs(STRATA) do STRATA_NAME[v] = k end
+        -- 4.3.4's colors, two of each so neighbouring levels alternate.
+        local MOUSE = { { 1, 0.6, 0.4 }, { 0.867, 0.867, 0.533 } }
+        local PLAIN = { { 0.4, 0.6, 1 }, { 0.533, 0.867, 0.867 } }
+        local HIDDEN = { { 0.4, 0.4, 0.4 }, { 0.6, 0.6, 0.6 } }
+        local REGION = { 0.533, 0.867, 0.867 }
+        local highlightIndex = 0
+        local function display_name(o)
+            local name = o.GetName and o:GetName()
+            if not name or name == "" then return tostring(o) end
+            if getglobal(name) == o then return name end
+            return tostring(o) .. " (" .. name .. ")"
+        end
+        local function under(o, x, y)
+            local l, r, t, b = o:GetLeft(), o:GetRight(), o:GetTop(), o:GetBottom()
+            if not (l and r and t and b) then return false end
+            local s = o.GetEffectiveScale and o:GetEffectiveScale() or 1
+            return x >= l * s and x <= r * s and y <= t * s and y >= b * s
+        end
+        methods.SetFrameStack = function(self, showHidden, showRegions, delta)
+            self:ClearLines()
+            local x, y = GetCursorPosition()
+            local frames = {}
+            local f = EnumerateFrames()
+            while f do
+                local visible = f:IsVisible() and true or false
+                if (visible or showHidden) and under(f, x, y) then
+                    table.insert(frames, { object = f, name = display_name(f),
+                        strata = STRATA[f:GetFrameStrata() or ""] or 0, level = f:GetFrameLevel() or 0,
+                        mouse = f:IsMouseEnabled() and true or false, visible = visible })
+                end
+                f = EnumerateFrames(f)
+            end
+            table.sort(frames, function(a, b)
+                if a.strata ~= b.strata then return a.strata > b.strata end
+                if a.level ~= b.level then return a.level > b.level end
+                return string.lower(a.name) < string.lower(b.name)
+            end)
+            local list = {}
+            for _, e in ipairs(frames) do
+                table.insert(list, e)
+                if showRegions then
+                    local regions = { e.object:GetRegions() }
+                    for _, r in ipairs(regions) do
+                        local visible = r:IsVisible() and true or false
+                        if (visible or showHidden) and under(r, x, y) then
+                            table.insert(list, { object = r, name = display_name(r), strata = e.strata,
+                                level = e.level, region = true, visible = visible })
+                        end
+                    end
+                end
+            end
+            local count = table.getn(list)
+            local at
+            if count > 0 then
+                highlightIndex = math.mod(math.mod(highlightIndex + (tonumber(delta) or 0), count) + count, count)
+                at = highlightIndex + 1
+            end
+            local t, h = HIGHLIGHT_FONT_COLOR, NORMAL_FONT_COLOR
+            self:AddDoubleLine(DEBUG_FRAMESTACK or "Frame Stack", string.format("(%.2f, %.2f)", x, y),
+                t.r, t.g, t.b, h.r, h.g, h.b)
+            local toggle, lastStrata, lastLevel, hcolor = 2, 9, 0, nil
+            for i, e in ipairs(list) do
+                if not e.region then
+                    if e.strata ~= lastStrata then
+                        self:AddLine(STRATA_NAME[e.strata] or "UNKNOWN", t.r, t.g, t.b)
+                        lastLevel, lastStrata, toggle = e.level, e.strata, 1
+                    end
+                    if e.level ~= lastLevel then
+                        toggle = math.mod(toggle, 2) + 1
+                        lastLevel = e.level
+                    end
+                end
+                local c = (not e.visible and HIDDEN[toggle]) or (e.region and REGION)
+                    or (e.mouse and MOUSE[toggle]) or PLAIN[toggle]
+                self:AddLine(string.format("%s<%d> %s%s", i == at and "-->" or "   ", e.level,
+                    e.region and "   " or "", e.name), c[1], c[2], c[3])
+                if i == at then hcolor = c end
+            end
+            local hl = at and list[at].object
+            if hl then
+                local n = 0
+                for slot = 1, 5 do
+                    local point, rel, relPoint, ox, oy = hl:GetPoint(slot)
+                    if point then
+                        n = n + 1
+                        if n == 1 then self:AddLine("ANCHORS", t.r, t.g, t.b) end
+                        local line
+                        if rel and rel ~= UIParent:GetParent() then
+                            line = string.format("   <%d> %s %s %s %.2f %.2f", n, point,
+                                display_name(rel), relPoint or point, ox or 0, oy or 0)
+                        else
+                            line = string.format("   <%d> %s %.2f %.2f", n, point, ox or 0, oy or 0)
+                        end
+                        self:AddLine(line, hcolor[1], hcolor[2], hcolor[3])
+                    end
+                end
+            end
+            local handler = __classicapi_tooltip_script(self, "OnTooltipSetFrameStack")
+            if type(handler) == "function" then
+                local saved, saved1 = this, arg1
+                this, arg1 = self, hl
+                local ok, err = pcall(handler, self, hl)
+                this, arg1 = saved, saved1
+                if not ok and geterrorhandler then geterrorhandler()(err) end
+            end
+            self:Show()
+            return hl
+        end
         methods.GetUnitGUID = function(self)
             local guid = self.__classicapi_guid
             if not guid then return end

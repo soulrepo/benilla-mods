@@ -1,0 +1,63 @@
+From bd08fcf9fc211c69c6e333c5da9a44b6e5dfbd5e Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 14:41:14 +0100
+Subject: [PATCH] octo/classicapi: a frame loaded from XML lays out after its
+ OnLoad (xml/PostLoad.cpp)
+
+The post-load undeferral queues the pending layout instead of resolving
+it on the spot, so a visible frame's OnSizeChanged fires from the drain
+after every OnLoad of the load. Retail's EventFrame and ScrollBox trigger
+callbacks from OnSizeChanged on the registry their OnLoad creates.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/loader/tests.rs      |  8 +++++---
+ crates/benilla-ui/src/script/visibility.rs | 11 ++++++++---
+ 2 files changed, 13 insertions(+), 6 deletions(-)
+
+diff --git a/crates/benilla-ui/src/loader/tests.rs b/crates/benilla-ui/src/loader/tests.rs
+index c33920ffc..fa072a9ca 100644
+--- a/crates/benilla-ui/src/loader/tests.rs
++++ b/crates/benilla-ui/src/loader/tests.rs
+@@ -3445,11 +3445,13 @@ mod post_load_show_tests {
+         let at_load = s.eval::<String>("return table.concat(LOG, ',')").unwrap();
+         s.resolve();
+         let after_drain = s.eval::<String>("return table.concat(LOG, ',')").unwrap();
++        // benilla-octo (ClassicAPI, xml/PostLoad.cpp): the undeferral queues the layout, so the
++        // sizes fire from the next drain, after every OnLoad of the load.
++        assert_eq!(at_load, "child-load,load,show", "nothing sized inside the load");
+         assert_eq!(
+-            at_load, "size,child-size,child-load,load,show",
+-            "fired inside the load, not at the next drain"
++            after_drain, "child-load,load,show,size+child,child-size",
++            "the drain sizes both, once"
+         );
+-        assert_eq!(after_drain, at_load, "and not again");
+         assert!(s.errors().is_empty(), "{:?}", s.errors());
+     }
+ 
+diff --git a/crates/benilla-ui/src/script/visibility.rs b/crates/benilla-ui/src/script/visibility.rs
+index 668ae4617..a6375b5bb 100644
+--- a/crates/benilla-ui/src/script/visibility.rs
++++ b/crates/benilla-ui/src/script/visibility.rs
+@@ -316,9 +316,14 @@ pub(crate) fn set_load_window(lua: &Lua, wrapper: &Table, open: bool) {
+             model.layout_load_begin(h);
+             return;
+         }
+-        let owed = model.layout_load_end(h);
+-        let roots = model.load_end_roots(h);
+-        (owed && model.resolve_fires(&roots)).then_some(roots)
++        // benilla-octo (ClassicAPI, xml/PostLoad.cpp): the undeferral sends a pending layout to
++        // the queue (`FUN_LAYOUT_RESIZE(0)`, SetPoint's path) instead of resolving it on the spot,
++        // so a frame that loads visible gets OnSizeChanged after its OnLoad, from the drain; a
++        // script reading a size or an edge still lays its frame out at once. Retail's EventFrame,
++        // ScrollBox and scroll bars trigger callbacks from OnSizeChanged on the registry their
++        // OnLoad creates.
++        model.layout_load_end(h);
++        None::<Vec<u32>>
+     };
+     if let Some(roots) = roots {
+         resolve_and_fire(lua, roots);
+-- 
+2.56.1
+

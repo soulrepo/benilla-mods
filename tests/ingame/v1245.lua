@@ -324,3 +324,42 @@ test("GameTooltip:GetUnitGUID", { function()
     check_eq("an item tooltip has no unit", GameTooltip:GetUnitGUID(), nil)
     GameTooltip:Hide()
 end })
+
+-- ClassicAPI's load-on-demand developer tools, which /dump, /fstack and /etrace load.
+local function collect_errors(c)
+    c.errors = {}
+    c.prev_handler = geterrorhandler()
+    seterrorhandler(function(e) table.insert(c.errors, tostring(e) .. " @ " .. (debugstack and debugstack() or "")) end)
+end
+local function restore_errors(c) seterrorhandler(c.prev_handler) end
+
+test("ClassicAPI_DebugTools and ClassicAPI_EventTrace load and run", {
+    function(c)
+        collect_errors(c)
+        local ok, why = LoadAddOn("ClassicAPI_DebugTools")
+        check("DebugTools loads", ok, why)
+        local ok2, why2 = LoadAddOn("ClassicAPI_EventTrace")
+        check("DevTools_Dump is there", type(DevTools_Dump) == "function")
+        local said = {}
+        local stock = DEFAULT_CHAT_FRAME.AddMessage
+        DEFAULT_CHAT_FRAME.AddMessage = function(self, m, ...) table.insert(said, m) end
+        local okd, err = pcall(DevTools_Dump, { a = 1, b = { "x" } })
+        DEFAULT_CHAT_FRAME.AddMessage = stock
+        check("DevTools_Dump runs", okd, err)
+        check("and prints", table.getn(said) > 0, said)
+        SlashCmdList["EVENTTRACE"]("")
+        SlashCmdList["FRAMESTACK"]("")
+    end,
+    wait(1),
+    function(c)
+        SlashCmdList["FRAMESTACK"]("")
+        SlashCmdList["EVENTTRACE"]("")
+        check("GetFunctionCPUUsage with profiling off", select(2, GetFunctionCPUUsage(print)) == 0)
+    end,
+    wait(0.5),
+    function(c)
+        restore_errors(c)
+        check_eq("no Lua errors", table.getn(c.errors), 0)
+        for i = 1, math.min(2, table.getn(c.errors)) do (ProbeLog or print)("ERRSTACK " .. string.gsub(c.errors[i], "\n", " | ")) end
+    end,
+})

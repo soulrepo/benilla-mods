@@ -59,5 +59,10 @@ data). Local edits to the copy, to redo when updating it:
 - `FrameXML/ModelScene/OctoModelScene.{lua,xml}` (new): ModelScene and Actor as intrinsic Frames
   with their engine calls as no-ops, so `DressUpFrame.xml/.lua` load again (pfUI's dress-up skin
   needs `DressUpFrameModelScene`); the mount preview shows an empty scene.
+- `ClassicAPI_DebugTools` and `ClassicAPI_EventTrace` (the load-on-demand tools `/dump`, `/fstack`,
+  `/profiler` and `/etrace` load), with `Dependencies: !!!ClassicAPI` added to their TOCs. The
+  profiler's CPU counts read 0: the DLL times calls through Lua's debug hook, which this port does
+  not have (`ui/lua/apis.lua`). `GameTooltip:SetFrameStack` is Lua (`ui/lua/compat.lua`), without
+  the SOURCE lines. `ClassicAPI_Replay` (`/replay`, the 3D combat-log playback) is not ported.
 - `Util/EquipmentSets.lua` (new): `C_EquipmentSet`, kept in the SavedVariablesPerCharacter
   `ClassicAPI_EquipmentSets` (the DLL writes its own WTF file); listed in the TOC.
