@@ -409,8 +409,10 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
-    // LootSlot(slot [, force]) (`0x10003e90`): takes the slot's loot as its button's click does
-    // (`0x4c2790(slot, 0)`); with force, 1.12's confirm of a pending bind (`0x4c2790(slot, 1)`).
+    // LootSlot(slot [, force]) (`0x10003e90`): the second argument through the flag coercion
+    // (`0x6f1c10`, default 0), then `neg; sbb; lea edx,[eax+1]` (`0x10003eee`-`0x10003efa`): with
+    // no force, 1.12's own confirm of a pending bind (`0x4c2790(slot, 1)`); with force, the take
+    // a row's click makes (`0x4c2790(slot, 0)`).
     g.set(
         "LootSlot",
         lua.create_function(|lua, args: MultiValue| {
@@ -422,9 +424,9 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             )?;
             let force = crate::script::binding_abi::flag_or_default(it.next().as_ref(), 0) != 0;
             let call = if force {
-                crate::script::loot::LootCall::Confirm(slot)
-            } else {
                 crate::script::loot::LootCall::Take(slot)
+            } else {
+                crate::script::loot::LootCall::Confirm(slot)
             };
             crate::script::calls::submit(lua, crate::script::ScriptCall::Loot(call))
         })?,
