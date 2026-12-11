@@ -434,10 +434,12 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                     }
                 }
             }
-            // grom's region and flag installers take `W`, the method tables by class name; here
+            // grom's region, flag and kind installers take `W`, the method tables by class name; here
             // `W.Frame` writes to every frame kind's table, and only what a table lacks.
             Ok(Value::Function(installer))
-                if *name == "ref_widgets_region.lua" || *name == "ref_widgets_flags.lua" =>
+                if *name == "ref_widgets_region.lua"
+                    || *name == "ref_widgets_flags.lua"
+                    || *name == "ref_widgets_kinds.lua" =>
             {
                 let w: mlua::Table = lua
                     .load(
@@ -468,6 +470,15 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                         W.PlayerModel = W.PlayerModel or W.Model
                         W.Texture = writer({ methods(host:CreateTexture()) })
                         W.FontString = writer({ methods(host:CreateFontString()) })
+                        -- One of a widget's scripts, run the way the engine runs it.
+                        W.fire = function(self, script, ...)
+                            local h = self.GetScript and self:GetScript(script)
+                            if not h then return end
+                            local old = this; this = self
+                            local ok, e = pcall(h, self, unpack(arg))
+                            this = old
+                            if not ok then geterrorhandler()(e) end
+                        end
                         return W"#,
                     )
                     .set_name("@ClassicAPI\\widget-tables")

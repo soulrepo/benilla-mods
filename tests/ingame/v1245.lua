@@ -293,3 +293,23 @@ test("C_Map: area ids, overlays, world size, rect on the continent", { function(
         { l, r, t, b })
     check_eq("GetMapRectOnMap of no map", C_Map.GetMapRectOnMap(999999), nil)
 end })
+
+test("SetHyperlinkCompareItem and IsEquippedItem", { function()
+    local slot, link
+    for s = 1, 19 do
+        link = GetInventoryItemLink("player", s)
+        if link and s ~= 4 and s ~= 19 then slot = s; break end
+    end
+    need("the rig wears something", slot)
+    local tip = ShoppingTooltip1
+    tip:SetOwner(UIParent, "ANCHOR_NONE")
+    check_eq("an item for a worn slot fills the tooltip", tip:SetHyperlinkCompareItem(link, 1, nil, nil), 1)
+    check_eq("led by the grey header", ShoppingTooltip1TextLeft1:GetText(), CURRENTLY_EQUIPPED)
+    check("then the worn item", tip:NumLines() > 1 and ShoppingTooltip1TextLeft2:GetText() ~= nil)
+    check("which is worn", tip:IsEquippedItem())
+    check_eq("offset 3 is the merchant case vanilla has none of", tip:SetHyperlinkCompareItem(link, 3), nil)
+    check("a non-string link is refused", not pcall(tip.SetHyperlinkCompareItem, tip, {}))
+    tip:SetHyperlink("item:" .. HEARTHSTONE .. ":0:0:0")
+    check("a hearthstone is not worn", not tip:IsEquippedItem())
+    tip:Hide()
+end })

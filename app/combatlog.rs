@@ -42,6 +42,66 @@ const MISS_TYPES: [&str; 12] = [
     "ABSORB", "REFLECT",
 ];
 
+/// `amountMissed`, the miss suffix's third value: a number for the three misses that carry an
+/// amount (ClassicAPI's `SetMissInfo` → `INFO_MISS_RESISTED` / `_BLOCKED` / `_ABSORBED`), else nil.
+fn miss_amount(miss: &str, amount: impl Into<i64>) -> V {
+    if matches!(miss, "RESIST" | "BLOCK" | "ABSORB") { i(amount) } else { V::Nil }
+}
+
+/// A spell hit that did no damage, as ClassicAPI's `SpellDamage` logs it: a miss of whichever
+/// of absorbed, blocked and resisted is not zero, in that order; nothing when all are.
+fn zero_damage_miss(absorb: u32, blocked: u32, resist: i32) -> Option<(&'static str, i64)> {
+    if absorb != 0 {
+        Some(("ABSORB", absorb.into()))
+    } else if blocked != 0 {
+        Some(("BLOCK", blocked.into()))
+    } else if resist != 0 {
+        Some(("RESIST", resist.into()))
+    } else {
+        None
+    }
+}
+
+/// `SMSG_ATTACKERSTATEUPDATE` as ClassicAPI v1.24.5 logs it (`combatlog/Packets.cpp`): a swing
+/// with damage on a normal or blocking victim is `SWING_DAMAGE`; otherwise the miss its hit flags
+/// (miss `0x10`, absorb `0x20`, resist `0x40`) or victim state name, with the absorbed, resisted
+/// or blocked amount. A no-damage swing with a blocked amount is a block; a melee spell's
+/// non-normal outcome is the spell log's to report.
+fn swing(a: &benilla_protocol::messages::AttackerState) -> Option<Vec<V>> {
+    let off_hand = b(a.hit_info & 0x4 != 0);
+    let state = if a.damage == 0 && a.blocked != 0 { 5 } else { a.victim_state };
+    if a.melee_spell_id != 0 && state != 1 {
+        return None;
+    }
+    if matches!(state, 1 | 5) && a.damage != 0 {
+        return Some(vec![
+            s("SWING_DAMAGE"), g(a.attacker), g(a.victim),
+            i(a.damage), i(-1), i(1i64 << a.school.min(6)),
+            i(a.resist.max(0)), i(a.blocked), i(a.absorb),
+            b(a.hit_info & 0x80 != 0), b(a.hit_info & 0x4000 != 0), b(a.hit_info & 0x8000 != 0),
+            off_hand,
+        ]);
+    }
+    let (miss, amount): (&str, i64) = if a.hit_info & 0x10 != 0 {
+        ("MISS", 0)
+    } else if a.hit_info & 0x20 != 0 {
+        ("ABSORB", a.absorb.into())
+    } else if a.hit_info & 0x40 != 0 {
+        ("RESIST", a.resist.into())
+    } else {
+        match state {
+            2 => ("DODGE", 0),
+            3 => ("PARRY", 0),
+            5 => ("BLOCK", a.blocked.into()),
+            6 => ("EVADE", 0),
+            7 => ("IMMUNE", 0),
+            8 => ("DEFLECT", 0),
+            _ => return None,
+        }
+    };
+    Some(vec![s("SWING_MISSED"), g(a.attacker), g(a.victim), s(miss), off_hand, miss_amount(miss, amount)])
+}
+
 fn spell(spells: Option<&crate::ui_action::Spells>, id: u32) -> (V, V) {
     match spells.and_then(|s| s.catalog.get(id)) {
         Some(d) => (s(&d.name), i(1i64 << d.school.min(6))),
@@ -58,31 +118,19 @@ fn packet(
     let sp = spells.as_deref();
     let mut out: Vec<Vec<V>> = Vec::new();
     match ev {
-        E::AttackerState(a) => {
-            let school = i(1i64 << a.school.min(6));
-            if a.damage == 0 && (a.hit_info & 0x10 != 0 || matches!(a.victim_state, 2 | 3 | 5 | 6 | 7 | 8)) {
-                let miss = match a.victim_state {
-                    2 => "DODGE",
-                    3 => "PARRY",
-                    5 => "BLOCK",
-                    6 => "EVADE",
-                    7 => "IMMUNE",
-                    8 => "DEFLECT",
-                    _ => "MISS",
-                };
-                out.push(vec![s("SWING_MISSED"), g(a.attacker), g(a.victim), s(miss), b(a.hit_info & 0x4 != 0), V::Nil]);
-            } else {
-                out.push(vec![
-                    s("SWING_DAMAGE"), g(a.attacker), g(a.victim),
-                    i(a.damage), i(-1), school,
-                    i(a.resist.max(0)), i(a.blocked), i(a.absorb),
-                    b(a.hit_info & 0x200 != 0), b(a.hit_info & 0x4000 != 0), b(a.hit_info & 0x8000 != 0),
-                    b(a.hit_info & 0x4 != 0),
-                ]);
-            }
-        }
+        E::AttackerState(a) => out.extend(swing(&a)),
         E::SpellDamageLog(d) => {
             let (name, school) = spell(sp, d.spell_id);
+            if d.damage == 0 {
+                let sub = if d.periodic { "SPELL_PERIODIC_MISSED" } else { "SPELL_MISSED" };
+                if let Some((miss, amount)) = zero_damage_miss(d.absorb, d.blocked, d.resist) {
+                    out.push(vec![
+                        s(sub), g(d.attacker), g(d.target), i(d.spell_id), name, school,
+                        s(miss), V::Nil, i(amount),
+                    ]);
+                }
+                return fire(&mut vm, out);
+            }
             let sub = if d.periodic { "SPELL_PERIODIC_DAMAGE" } else { "SPELL_DAMAGE" };
             out.push(vec![
                 s(sub), g(d.attacker), g(d.target), i(d.spell_id), name, school.clone(),
@@ -132,7 +180,7 @@ fn packet(
                 let miss = MISS_TYPES.get(*reason as usize).copied().unwrap_or("MISS");
                 out.push(vec![
                     s("SPELL_MISSED"), g(m.caster), g(*target), i(m.spell_id), name.clone(),
-                    school.clone(), s(miss), V::Nil, V::Nil,
+                    school.clone(), s(miss), V::Nil, miss_amount(miss, 0),
                 ]);
             }
         }
@@ -227,4 +275,72 @@ fn auras(
         }
     }
     fire(&mut vm, out);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use benilla_protocol::messages::AttackerState;
+
+    fn swing_of(hit_info: u32, damage: u32, victim_state: u32, blocked: u32) -> AttackerState {
+        AttackerState {
+            attacker: 1,
+            victim: 2,
+            hit_info,
+            damage,
+            victim_state,
+            absorb: 7,
+            resist: 9,
+            blocked,
+            melee_spell_id: 0,
+            school: 0,
+        }
+    }
+
+    /// The miss suffix as pfUI's combat log reads it: `missType, isOffHand, amountMissed`.
+    fn suffix(row: &[V]) -> (String, Option<i64>) {
+        let V::Str(miss) = &row[3] else { panic!("{row:?}") };
+        let amount = match &row[5] {
+            V::Int(n) => Some(*n),
+            V::Nil => None,
+            other => panic!("{other:?}"),
+        };
+        (miss.clone(), amount)
+    }
+
+    /// A blocked, absorbed or resisted swing carries its amount, which pfUI formats into
+    /// `TEXT_MODE_A_STRING_RESULT_*`; a nil there was `bad argument #2 to 'format'`.
+    #[test]
+    fn a_swing_miss_carries_its_amount() {
+        let row = swing(&swing_of(0, 0, 5, 30)).expect("a block");
+        assert_eq!(suffix(&row), ("BLOCK".into(), Some(30)));
+        let row = swing(&swing_of(0, 0, 1, 12)).expect("no damage and a blocked amount is a block");
+        assert_eq!(suffix(&row), ("BLOCK".into(), Some(12)));
+        let row = swing(&swing_of(0x20, 0, 1, 0)).expect("an absorb");
+        assert_eq!(suffix(&row), ("ABSORB".into(), Some(7)));
+        let row = swing(&swing_of(0x40, 0, 1, 0)).expect("a resist");
+        assert_eq!(suffix(&row), ("RESIST".into(), Some(9)));
+        let row = swing(&swing_of(0, 0, 2, 0)).expect("a dodge");
+        assert_eq!(suffix(&row), ("DODGE".into(), None));
+        let row = swing(&swing_of(0x10, 0, 1, 0)).expect("a miss");
+        assert_eq!(suffix(&row), ("MISS".into(), None));
+    }
+
+    #[test]
+    fn a_partly_blocked_hit_is_damage_and_a_melee_spells_dodge_is_not_logged() {
+        let row = swing(&swing_of(0x80, 50, 5, 10)).expect("a hit");
+        assert!(matches!(&row[0], V::Str(e) if e == "SWING_DAMAGE"));
+        assert!(matches!(row[9], V::Int(1)), "0x80 is the crit");
+        let mut hs = swing_of(0, 0, 2, 0);
+        hs.melee_spell_id = 78;
+        assert!(swing(&hs).is_none());
+    }
+
+    #[test]
+    fn a_spell_miss_amount_is_zero_or_nil() {
+        assert!(matches!(miss_amount("RESIST", 0), V::Int(0)));
+        assert!(matches!(miss_amount("DODGE", 0), V::Nil));
+        assert_eq!(zero_damage_miss(0, 0, 40), Some(("RESIST", 40)));
+        assert_eq!(zero_damage_miss(0, 0, 0), None);
+    }
 }
