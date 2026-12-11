@@ -225,3 +225,19 @@ test("C_Item: GetItemStats, GetItemStatDelta", {
         check("a bad item raises", not pcall(C_Item.GetItemStats, {}))
     end,
 })
+
+-- pfUI's totems and SuperCleveRoidMacros index tables by these: neither may be nil in game.
+test("Spellbook entries carry their spell id", { function()
+    local i, missing, n = 1, nil, 0
+    local info = C_SpellBook.GetSpellBookItemInfo(i, Enum.SpellBookSpellBank.Player)
+    while info do
+        n = n + 1
+        if not info.spellID and not missing then missing = info.name .. " (" .. tostring(info.subName) .. ")" end
+        i = i + 1
+        info = C_SpellBook.GetSpellBookItemInfo(i, Enum.SpellBookSpellBank.Player)
+    end
+    need("a spellbook", n > 0)
+    check_eq("every entry has a spellID", missing, nil)
+    check_eq("Prowl's name by id", C_Spell.GetSpellName(5215), "Prowl")
+    check_eq("Shadowmeld's name by id", C_Spell.GetSpellName(20580), "Shadowmeld")
+end })
