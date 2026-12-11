@@ -86,6 +86,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("ref_widgets_templates.lua", include_str!("lua/ref_widgets_templates.lua")),
     ("ref_icons.lua", include_str!("lua/ref_icons.lua")),
     ("ref_macros.lua", include_str!("lua/ref_macros.lua")),
+    ("macro_display.lua", include_str!("lua/macro_display.lua")),
 
     ("timer.lua", include_str!("lua/timer.lua")),
     ("unit.lua", include_str!("lua/unit.lua")),

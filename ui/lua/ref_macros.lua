@@ -12,6 +12,59 @@
 local host = ...
 local M = { dirty = false }
 
+-- benilla-octo: this port has no macro_run.rs, so the host's half is here, over the Lua API.
+if not host then
+    host = {}
+    -- A macro line goes where the runner sends one: EXECUTE_CHAT_LINE, which ChatFrame1 sends
+    -- through its edit box.
+    function host.fire_line(line) __classicapi_fire("EXECUTE_CHAT_LINE", line) end
+    -- The id of the spell a name casts from the player's book (the highest rank for a bare
+    -- name, as CastSpellByName), nil when the book holds none.
+    function host.spell_id(name)
+        local ok, id = pcall(function() return select(10, GetSpellInfo(name)) end)
+        if ok and type(id) == "number" and id > 0 then return id end
+        return nil
+    end
+    local function link_name(link)
+        local _, _, name = strfind(link or "", "%[(.-)%]")
+        return name
+    end
+    local function link_id(link)
+        local _, _, id = strfind(link or "", "item:(%d+)")
+        return tonumber(id)
+    end
+    -- An item by name, worn first, then the bags: "inv", slot, nil, id / "bag", bag, slot, id.
+    function host.find_item(word)
+        local want = strlower(word)
+        for slot = 0, 19 do
+            local link = GetInventoryItemLink("player", slot)
+            if link and strlower(link_name(link) or "") == want then
+                return "inv", slot, nil, link_id(link), true
+            end
+        end
+        for bag = 0, 4 do
+            for slot = 1, GetContainerNumSlots(bag) or 0 do
+                local link = GetContainerItemLink(bag, slot)
+                if link and strlower(link_name(link) or "") == want then
+                    local id = link_id(link)
+                    local loc = id and select(8, GetItemInfo(id))
+                    return "bag", bag, slot, id, loc ~= nil and loc ~= ""
+                end
+            end
+        end
+        return nil
+    end
+    -- A use now would sell, deposit or repair: a merchant, the bank or the repair cursor is up.
+    function host.use_blocked()
+        return (MerchantFrame and MerchantFrame:IsVisible()) or (BankFrame and BankFrame:IsVisible())
+            or (InRepairMode and InRepairMode()) and true or false
+    end
+    function host.body(index)
+        local _, _, body = GetMacroInfo(index)
+        return body
+    end
+end
+
 local strfind, strsub, strlower, strupper, gsub = string.find, string.sub, string.lower, string.upper, string.gsub
 local strlen = string.len
 local tonumber, tostring, type, pcall, floor = tonumber, tostring, type, pcall, math.floor
@@ -822,6 +875,9 @@ local chosen = {}
 -- Per macro index: what C_Macro.SetMacroDisplay asked for, held until released.
 local display = {}
 
+-- Whether an addon published this macro's display (C_Macro.SetMacroDisplay).
+function M.published(index) return display[index] ~= nil end
+
 -- The host's question for one macro: "spell", id / "item", id / "none" / "unresolved" / nil.
 function M.shown(index, body)
     local pinned = display[index]
@@ -947,4 +1003,5 @@ function C_Macro.SetMacroDisplay(slot, value, unit)
     return false
 end
 
+__classicapi_macros = M
 return M

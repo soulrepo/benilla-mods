@@ -1,0 +1,61 @@
+From 42ec186b9a10acbe048a50c7435be3504b8f28ea Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 16:17:57 +0100
+Subject: [PATCH] octo/classicapi: a macro's # lines are directives and never
+ run (macro/RunBody.cpp)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_macro/mod.rs   |  8 +++++++-
+ crates/benilla-app/src/ui_macro/tests.rs | 19 +++++++++++++++++++
+ 2 files changed, 26 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/ui_macro/mod.rs b/crates/benilla-app/src/ui_macro/mod.rs
+index 14aea2651..18326a87e 100644
+--- a/crates/benilla-app/src/ui_macro/mod.rs
++++ b/crates/benilla-app/src/ui_macro/mod.rs
+@@ -487,7 +487,13 @@ pub(crate) fn run_macro(script: &mut UiScript, id: u32) -> bool {
+     let Some(body) = script.macros().by_id(id).map(|m| m.body.clone()) else {
+         return false;
+     };
+-    let lines: Vec<String> = run::macro_lines(&body).map(str::to_string).collect();
++    // benilla-octo (ClassicAPI, macro/RunBody.cpp): a line whose first non-blank character is
++    // `#` (`#showtooltip`, `#show`, a comment) is a directive for the button and never runs, as
++    // 3.3.5's runner skips it; stock 1.12 sends it to chat as a /say.
++    let lines: Vec<String> = run::macro_lines(&body)
++        .filter(|l| !l.starts_with('#'))
++        .map(str::to_string)
++        .collect();
+     if lines.is_empty() {
+         return false;
+     }
+diff --git a/crates/benilla-app/src/ui_macro/tests.rs b/crates/benilla-app/src/ui_macro/tests.rs
+index 2f38ee04e..2955ec7a4 100644
+--- a/crates/benilla-app/src/ui_macro/tests.rs
++++ b/crates/benilla-app/src/ui_macro/tests.rs
+@@ -1003,3 +1003,22 @@ fn a_macro_save_marks_both_sections_for_the_shutdown() {
+     assert!(armed(&app, 4) && armed(&app, 5));
+     std::fs::remove_dir_all(&tmp).ok();
+ }
++
++/// benilla-octo (ClassicAPI, macro/RunBody.cpp): a `#` line, indented or not, is never sent.
++#[test]
++fn a_hash_line_is_a_directive_and_never_reaches_chat() {
++    benilla_formats::wow_data_or_skip!();
++    let mut s = ui();
++    s.set_macros(MacroState::from_scopes(
++        vec![macro_view("Tip", "#showtooltip Fireball\n  #show\n# note\n/say pew")],
++        Vec::new(),
++    ));
++    assert!(super::run_macro(&mut s, 1));
++    let sends = s.take_chat_sends();
++    assert_eq!(
++        sends.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
++        vec!["pew"]
++    );
++    s.set_macros(MacroState::from_scopes(vec![macro_view("Only", "#showtooltip")], Vec::new()));
++    assert!(!super::run_macro(&mut s, 1), "a body of directives runs nothing");
++}
+-- 
+2.56.1
+

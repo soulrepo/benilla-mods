@@ -1,0 +1,34 @@
+From 74fd31621bcf0b0cc2a9dd0915af600c920a0554 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 16:21:50 +0100
+Subject: [PATCH] octo/classicapi: check SetMacroDisplay and SetMacroItem in
+ octo test
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ octo/test/checks.lua | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/octo/test/checks.lua b/octo/test/checks.lua
+index cbf1eb504..5cf6f0831 100644
+--- a/octo/test/checks.lua
++++ b/octo/test/checks.lua
+@@ -72,6 +72,15 @@ check("every Settings page opens", function()
+     return table.getn(errors) == 0, errors[1]
+ end)
+ 
++check("macro display: SetMacroDisplay and SetMacroItem run", function()
++    local ok, err = pcall(C_Macro.SetMacroDisplay, 1, "Hearthstone")
++    if not ok then return false, err end
++    C_Macro.SetMacroDisplay(1, nil)
++    ok, err = pcall(SetMacroItem, 1, "Hearthstone")
++    if not ok then return false, err end
++    return true
++end)
++
+ -- your addons
+ if IsAddOnLoaded("pfUI") then
+     check("pfUI config button", function() return GameMenuButtonPFUI ~= nil end)
+-- 
+2.56.1
+
