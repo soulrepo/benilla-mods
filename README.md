@@ -5,4 +5,4 @@ which its interface files call. These aren't from any DLL mod. They're the clien
 
 | Change | State |
 |---|---|
-| `GetAuctionSellItemInfo` returns `maxStack` and `link` as 7th and 8th values | done (maxStack and the link from GetItemInfo by name, no random suffix) |
+| `GetAuctionSellItemInfo` returns `maxStack` and `link` as 7th and 8th values | done (the slot item's link and its record's maxStack) |
