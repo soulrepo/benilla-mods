@@ -1,4 +1,4 @@
-From c05bde88b67665cbc3b0bdbb412ae60ae64898ff Mon Sep 17 00:00:00 2001
+From 8ae6473016786daeb1221be444a696fa048609ca Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:55:01 +0100
 Subject: [PATCH] octo/classicapi: SpellDisplay's icon id, for the caster

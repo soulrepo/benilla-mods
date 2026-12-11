@@ -1,4 +1,4 @@
-From f878390880c0257896ca6be1c1081c2c3ec5f952 Mon Sep 17 00:00:00 2001
+From bb468f62333e83b62efb8e8b2854c92844190af0 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 18:32:56 +0100
 Subject: [PATCH] octo/classicapi: the nameplate CVars choose which minions,

@@ -1,4 +1,4 @@
-From c57cbbd3933ba3dfbc6ca53f02b987885284113b Mon Sep 17 00:00:00 2001
+From 170870e27eca6dbecc099b49c2b3ec38012496b6 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 09:48:59 +0100
 Subject: [PATCH] octo/classicapi: coroutines in benilla-lua
