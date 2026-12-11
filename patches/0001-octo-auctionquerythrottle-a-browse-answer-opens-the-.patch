@@ -1,0 +1,59 @@
+From 67a2ca83c58dfde905f76c936bf9f80245087a71 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 11:02:10 +0100
+Subject: [PATCH] octo/auctionquerythrottle: a browse answer opens the query
+ throttle
+
+AuctionQueryThrottle's one change: SMSG_AUCTION_LIST_RESULT clears the
+five-second browse throttle before the list fills, so the next query can
+leave as soon as the server answers. The send still arms it, as the lock
+while a query is out.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_auction/net.rs        |  4 ++++
+ crates/benilla-app/src/ui_auction/sort_tests.rs | 16 ++++++++++++++++
+ 2 files changed, 20 insertions(+)
+
+diff --git a/crates/benilla-app/src/ui_auction/net.rs b/crates/benilla-app/src/ui_auction/net.rs
+index e584ca73c..2c65caef5 100644
+--- a/crates/benilla-app/src/ui_auction/net.rs
++++ b/crates/benilla-app/src/ui_auction/net.rs
+@@ -621,6 +621,10 @@ fn on_list_result(In(ev): In<SessionEvent>, mut vm: HouseVm) {
+     } = ev
+     {
+         handle(&mut vm, |auction, _| {
++            // benilla-octo (AuctionQueryThrottle): the answer opens the browse throttle before
++            // the list fills, so the next query can leave as soon as this one is answered; the
++            // five seconds a send arms stay as the lock while a query is out.
++            auction.query_gate = None;
+             auction_list_result(auctions, total_count, auction);
+         });
+     }
+diff --git a/crates/benilla-app/src/ui_auction/sort_tests.rs b/crates/benilla-app/src/ui_auction/sort_tests.rs
+index 0d48064ba..22bf241a1 100644
+--- a/crates/benilla-app/src/ui_auction/sort_tests.rs
++++ b/crates/benilla-app/src/ui_auction/sort_tests.rs
+@@ -1178,3 +1178,19 @@ fn a_page_whose_item_answers_later_in_its_frame_sorts_at_the_answer() {
+     super::net::fire_house_lane(h.app.world_mut());
+     assert!(h.seen().is_empty(), "once");
+ }
++
++/// benilla-octo (AuctionQueryThrottle): a browse answer opens the throttle the query armed, at
++/// once; with no answer the five seconds still hold.
++#[test]
++fn a_browse_answer_opens_the_query_throttle() {
++    let mut h = House::new();
++    h.item(1, "Silk", 10, 1);
++    h.open(AUCTIONEER);
++    h.clock(100.0);
++    h.lua(r#"QueryAuctionItems("silk")"#);
++    assert!(h.eval::<bool>("return CanSendAuctionQuery() == nil"), "the send arms the throttle");
++    h.land(OWNER, vec![entry(2, 1)]);
++    assert!(h.eval::<bool>("return CanSendAuctionQuery() == nil"), "only a browse answer opens it");
++    h.land(LIST, vec![entry(1, 1)]);
++    assert!(h.eval::<bool>("return CanSendAuctionQuery() == 1"), "the answer opens it");
++}
+-- 
+2.56.1
+

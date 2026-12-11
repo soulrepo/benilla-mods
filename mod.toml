@@ -1,0 +1,7 @@
+# A benilla-octo mod: link it into a benilla-octo checkout with `octo/octo mod-add <this folder>`.
+name = "auctionquerythrottle"
+title = "AuctionQueryThrottle"
+# What the real mod is, and the version this code answers to (octo/octo scan checks it).
+upstream = "https://github.com/brues-code/AuctionQueryThrottle"
+dll = "AuctionQueryThrottle.dll"
+ported_version = "v1.2.0"
