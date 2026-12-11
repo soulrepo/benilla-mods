@@ -241,3 +241,30 @@ test("Spellbook entries carry their spell id", { function()
     check_eq("Prowl's name by id", C_Spell.GetSpellName(5215), "Prowl")
     check_eq("Shadowmeld's name by id", C_Spell.GetSpellName(20580), "Shadowmeld")
 end })
+
+-- pfUI's heal prediction names its own cast's target from UNIT_SPELLCAST_SENT (arg2 the target
+-- token, arg3 the castGUID the cast's later events carry); with no SENT, a heal on another unit
+-- was drawn on the player's own bar.
+test("UNIT_SPELLCAST_SENT names the target and the castGUID", {
+    refresh(), target_mob(),
+    function(c) listen("UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED") end,
+    mark(),
+    function(c) CastSpellByName("Frostbolt(Rank 1)") end,
+    expect("sent", "UNIT_SPELLCAST_SENT", function(a) return a[1] == "player" and a[4] == FB1 end),
+    expect("start", "UNIT_SPELLCAST_START", function(a) return a[1] == "player" and a[3] == FB1 end),
+    function(c)
+        check_eq("the target's token", c.sent and c.sent.args[2], "target")
+        check("the castGUID START carries", c.sent and c.start and c.sent.args[3] == c.start.args[2],
+            { c.sent and c.sent.args[3], c.start and c.start.args[2] })
+        return 2
+    end,
+    refresh(), mark("t2"),
+    function(c) ClearTarget(); CastSpellByName("Frost Nova") end,
+    expect("sent2", "UNIT_SPELLCAST_SENT", function(a) return a[1] == "player" end, 3, "t2"),
+    expect("done2", "UNIT_SPELLCAST_SUCCEEDED", function(a) return a[1] == "player" end, 3, "t2"),
+    function(c)
+        check("an instant's SENT and SUCCEEDED share a castGUID",
+            c.sent2 and c.done2 and c.sent2.args[3] == c.done2.args[2] and c.sent2.args[3] ~= "",
+            { c.sent2 and c.sent2.args[3], c.done2 and c.done2.args[2] })
+    end,
+})

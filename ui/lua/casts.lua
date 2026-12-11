@@ -34,16 +34,32 @@ local function stop(guid, how)
     fire(c.channel and "UNIT_SPELLCAST_CHANNEL_STOP" or "UNIT_SPELLCAST_STOP", guid, c, c.spell)
 end
 
+local player_guid
+
+-- UNIT_SPELLCAST_SENT(unit, target, castGUID, spellID) for the player's own cast, ahead of the
+-- events its castGUID goes on to (ClassicAPI's spell/CastEvents.cpp OnSend): `target` is the
+-- token of the unit the spell went out at, "" for a cast at no unit. Deviation: upstream fires
+-- it as CMSG_CAST_SPELL leaves; the app hands the Lua half only the server's answer, so it fires
+-- from the cast's start or spell-go, with the target the answer names.
+local function sent(guid, c, target)
+    if guid ~= player_guid then return end
+    local token = ""
+    if target and target ~= "0x0000000000000000" then
+        token = (UnitTokenFromGUID and UnitTokenFromGUID(target)) or ""
+    end
+    __classicapi_fire("UNIT_SPELLCAST_SENT", "player", token, "Cast-" .. c.castID, c.spell)
+end
+
 local function begin(guid, spell, ms, channel, target)
     serial = serial + 1
     local t = now_ms()
     local c = { spell = spell, startMs = t, endMs = t + ms, channel = channel, castID = serial,
         target = (target and target ~= "0x0000000000000000") and target or nil }
     casts[guid] = c
+    if not channel then sent(guid, c, target) end
     fire(channel and "UNIT_SPELLCAST_CHANNEL_START" or "UNIT_SPELLCAST_START", guid, c, spell)
 end
 
-local player_guid
 local listener = CreateFrame("Frame")
 listener:RegisterEvent("CLASSICAPI_CAST_RAW")
 listener:SetScript("OnEvent", function()
@@ -59,6 +75,12 @@ listener:SetScript("OnEvent", function()
             casts[guid] = nil
             fire("UNIT_SPELLCAST_SUCCEEDED", guid, c, spell)
             fire("UNIT_SPELLCAST_STOP", guid, c, spell)
+        elseif guid == player_guid then
+            -- the player's instant cast: its own castGUID, named by SENT first
+            serial = serial + 1
+            local cast = { spell = spell, castID = serial }
+            sent(guid, cast, target)
+            fire("UNIT_SPELLCAST_SUCCEEDED", guid, cast, spell)
         else
             fire("UNIT_SPELLCAST_SUCCEEDED", guid, nil, spell)
         end
