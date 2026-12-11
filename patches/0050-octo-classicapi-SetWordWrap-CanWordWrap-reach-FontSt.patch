@@ -1,0 +1,45 @@
+From 4685c7d677d9ad91dd37603603d8954669bfecf4 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 16:43:18 +0100
+Subject: [PATCH] octo/classicapi: SetWordWrap/CanWordWrap reach FontStrings
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/region.rs                  | 7 +++++++
+ crates/benilla-ui/src/script/tests/reference_surface.rs | 2 ++
+ 2 files changed, 9 insertions(+)
+
+diff --git a/crates/benilla-ui/src/script/region.rs b/crates/benilla-ui/src/script/region.rs
+index 9966c7b8c..aec683562 100644
+--- a/crates/benilla-ui/src/script/region.rs
++++ b/crates/benilla-ui/src/script/region.rs
+@@ -674,6 +674,13 @@ fn install_region_methods(lua: &Lua) -> mlua::Result<()> {
+             let f: Value = m.get(*name)?;
+             leaf.set(*name, f)?;
+         }
++        // benilla-octo (ClassicAPI, fontstring/WordWrap.cpp): 4.3.4's word-wrap pair, FontString only.
++        if key == REG_FONTSTRING_METHODS {
++            for name in ["SetWordWrap", "CanWordWrap"] {
++                let f: Value = m.get(name)?;
++                leaf.set(name, f)?;
++            }
++        }
+         lua.set_named_registry_value(key, leaf)?;
+     }
+     for (meta_key, methods_key) in [
+diff --git a/crates/benilla-ui/src/script/tests/reference_surface.rs b/crates/benilla-ui/src/script/tests/reference_surface.rs
+index 4be50005d..4cc2fceeb 100644
+--- a/crates/benilla-ui/src/script/tests/reference_surface.rs
++++ b/crates/benilla-ui/src/script/tests/reference_surface.rs
+@@ -1484,6 +1484,8 @@ fn every_installed_region_method_lands_in_a_leaf() {
+     known.extend(REGION_LEAF_SHARED);
+     known.extend(TEXTURE_ONLY_METHODS);
+     known.extend(FONTSTRING_ONLY_METHODS);
++    // benilla-octo: ClassicAPI's word-wrap pair, added to the FontString leaf in `region.rs`.
++    known.extend(["SetWordWrap", "CanWordWrap"]);
+ 
+     let mut orphans: Vec<String> = Vec::new();
+     for pair in full.pairs::<String, mlua::Value>() {
+-- 
+2.56.1
+

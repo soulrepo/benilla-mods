@@ -1,0 +1,29 @@
+From bba79561d4a7648d18e6db045aa963f5f7a59d3a Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 16:39:00 +0100
+Subject: [PATCH] octo/classicapi: GetTickTime answers the frame's time
+ (__benilla_tick)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/update_walk.rs | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/crates/benilla-ui/src/script/update_walk.rs b/crates/benilla-ui/src/script/update_walk.rs
+index 99039e7a7..009b66724 100644
+--- a/crates/benilla-ui/src/script/update_walk.rs
++++ b/crates/benilla-ui/src/script/update_walk.rs
+@@ -71,6 +71,10 @@ impl UiScript {
+     /// Run the walk: each frame's `OnUpdate(self, elapsed)` (`0x76b2c0`, reading the handler when
+     /// its turn comes), then its kind's own update ([`Self::kind_update`]).
+     pub(super) fn update_walk(&mut self, elapsed: f32) {
++        // benilla-octo (ClassicAPI's GetTickTime, ref_math.lua): the seconds this frame took, set
++        // before any script of the frame runs. FrameDeltaLerp reads it, so a SmoothStatusBar or an
++        // Interpolator that sees 0 never moves.
++        let _ = self.lua.globals().set("__benilla_tick", f64::from(elapsed));
+         UPDATE_WALK_SCRATCH.with(|cell| {
+             let mut fallback = None;
+             let mut guard = cell.try_borrow_mut().ok();
+-- 
+2.56.1
+

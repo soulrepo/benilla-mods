@@ -1,0 +1,181 @@
+From e91b8d52c1964a64bdd8eff383a7434d6c80cae4 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 16:38:12 +0100
+Subject: [PATCH] octo/classicapi: FontString SetWordWrap/CanWordWrap and
+ tooltip ANCHOR_TOP/ANCHOR_BOTTOM
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/extract.rs       |  4 +--
+ crates/benilla-ui/src/script/layout.rs        |  2 +-
+ crates/benilla-ui/src/script/region/text.rs   | 26 +++++++++++++++++++
+ crates/benilla-ui/src/script/tooltip/mod.rs   |  2 ++
+ crates/benilla-ui/src/script/tooltip/verbs.rs |  3 +++
+ crates/benilla-ui/src/script/types.rs         | 11 +++++++-
+ crates/benilla-ui/src/widget/kinds/mod.rs     |  8 ++++++
+ 7 files changed, 52 insertions(+), 4 deletions(-)
+
+diff --git a/crates/benilla-ui/src/script/extract.rs b/crates/benilla-ui/src/script/extract.rs
+index 7d51d24df..b3c21c00a 100644
+--- a/crates/benilla-ui/src/script/extract.rs
++++ b/crates/benilla-ui/src/script/extract.rs
+@@ -351,7 +351,7 @@ fn eval_paint_target(
+                                 .is_some_and(|o| super::nameplate::is_world_seated(model, o)),
+                             edit_line,
+                             non_space_wrap: data.non_space_wrap || edit_multi_wrap,
+-                            max_lines: data.max_lines,
++                            max_lines: data.shown_max_lines(),
+                             link_owner: if no_simple_html {
+                                 None
+                             } else {
+@@ -1439,7 +1439,7 @@ impl UiScript {
+                                 owner.is_some_and(|o| super::nameplate::is_world_seated(&model, o)),
+                                 edit_line,
+                                 data.non_space_wrap || edit_multi_wrap,
+-                                data.max_lines,
++                                data.shown_max_lines(),
+                                 // A block of the SimpleHTML's last `SetText` (`0x78b011`).
+                                 if no_simple_html {
+                                     None
+diff --git a/crates/benilla-ui/src/script/layout.rs b/crates/benilla-ui/src/script/layout.rs
+index 499e0800b..9e9525845 100644
+--- a/crates/benilla-ui/src/script/layout.rs
++++ b/crates/benilla-ui/src/script/layout.rs
+@@ -2175,7 +2175,7 @@ pub(super) fn measure_request_at(
+     let outline = d.outline;
+     let spacing = d.line_gap();
+     let shadow_x = d.shadow_x(model.layout_units());
+-    let max_lines = d.max_lines;
++    let max_lines = d.shown_max_lines();
+     let non_space_wrap = model.non_space_wrap_of(rh);
+     let id = model.region_id(rh);
+     Some(MeasureRequest {
+diff --git a/crates/benilla-ui/src/script/region/text.rs b/crates/benilla-ui/src/script/region/text.rs
+index b932dcea2..e832d3302 100644
+--- a/crates/benilla-ui/src/script/region/text.rs
++++ b/crates/benilla-ui/src/script/region/text.rs
+@@ -255,6 +255,32 @@ pub(super) fn install(lua: &Lua, m: &Table) -> mlua::Result<()> {
+         })?,
+     )?;
+ 
++    // benilla-octo (ClassicAPI, fontstring/WordWrap.cpp): SetWordWrap([wrap]) / CanWordWrap(), 4.3.4's
++    // methods. A string that does not wrap stays on one line, ellipsized; the getter answers 1 or nil.
++    m.set(
++        "SetWordWrap",
++        lua.create_function(|lua, (this, args): (Table, MultiValue)| {
++            let on = crate::script::binding_abi::bool_or_default(args.front(), true);
++            let rh = region_handle_of(lua, &this)?;
++            let mut model = lua.app_data_mut::<Model>().expect("model");
++            let d = model.region_data.entry(rh).or_default();
++            if d.no_word_wrap != !on {
++                d.no_word_wrap = !on;
++                model.touch_measure(rh);
++            }
++            Ok(())
++        })?,
++    )?;
++    m.set(
++        "CanWordWrap",
++        lua.create_function(|lua, this: Table| {
++            let rh = region_handle_of(lua, &this)?;
++            let model = lua.app_data_ref::<Model>().expect("model");
++            let off = model.region_data.get(&rh).is_some_and(|d| d.no_word_wrap);
++            Ok(if off { None } else { Some(1i64) })
++        })?,
++    )?;
++
+     // SetTextHeight: the scaled-string mode (`0x771600` alone clears the one-to-one bit `0x200`),
+     // the size magnified from the raster, uncapped. It writes the text height a font load writes
+     // (`+0xe4`, `0x77163b`), so `GetFont` answers it and the next font push replaces it; a height
+diff --git a/crates/benilla-ui/src/script/tooltip/mod.rs b/crates/benilla-ui/src/script/tooltip/mod.rs
+index b909b5d69..25b15888d 100644
+--- a/crates/benilla-ui/src/script/tooltip/mod.rs
++++ b/crates/benilla-ui/src/script/tooltip/mod.rs
+@@ -391,6 +391,8 @@ fn apply_anchor(
+         TooltipAnchor::TopLeft => Some((Point::BottomLeft, Point::TopLeft)),
+         TooltipAnchor::BottomRight => Some((Point::TopLeft, Point::BottomRight)),
+         TooltipAnchor::BottomLeft => Some((Point::TopRight, Point::BottomLeft)),
++        TooltipAnchor::Top => Some((Point::Bottom, Point::Top)),
++        TooltipAnchor::Bottom => Some((Point::Top, Point::Bottom)),
+         TooltipAnchor::Cursor | TooltipAnchor::None | TooltipAnchor::Preserve => None,
+     };
+     if anchor == TooltipAnchor::Cursor || (anchor == TooltipAnchor::None && clear) {
+diff --git a/crates/benilla-ui/src/script/tooltip/verbs.rs b/crates/benilla-ui/src/script/tooltip/verbs.rs
+index b96c9c724..ffa4e1457 100644
+--- a/crates/benilla-ui/src/script/tooltip/verbs.rs
++++ b/crates/benilla-ui/src/script/tooltip/verbs.rs
+@@ -82,6 +82,9 @@ pub(in crate::script) fn install(lua: &Lua) -> mlua::Result<()> {
+                     "ANCHOR_CURSOR" => TooltipAnchor::Cursor,
+                     "ANCHOR_NONE" => TooltipAnchor::None,
+                     "ANCHOR_PRESERVE" => TooltipAnchor::Preserve,
++                    // benilla-octo (ClassicAPI, tooltip/Layout.cpp): 4.3.4's two more.
++                    "ANCHOR_TOP" => TooltipAnchor::Top,
++                    "ANCHOR_BOTTOM" => TooltipAnchor::Bottom,
+                     "" => TooltipAnchor::Left,
+                     other => {
+                         lua.app_data_mut::<Model>()
+diff --git a/crates/benilla-ui/src/script/types.rs b/crates/benilla-ui/src/script/types.rs
+index a94bafc6d..aa36a2e2d 100644
+--- a/crates/benilla-ui/src/script/types.rs
++++ b/crates/benilla-ui/src/script/types.rs
+@@ -486,6 +486,9 @@ pub(crate) struct RegionData {
+     /// XML `maxLines` (`0x7710b2`-`0x7710cd`, `+0x128`), 0 for none: the ellipsis truncate fits the
+     /// text into that many lines, with or without a height (`0x771ec0`).
+     pub(crate) max_lines: u32,
++    /// benilla-octo (ClassicAPI, fontstring/WordWrap.cpp): `SetWordWrap(false)`, 4.3.4's style bit
++    /// 0x40, the text kept to one line and ellipsized. Off from the constructor.
++    pub(crate) no_word_wrap: bool,
+     /// The client's dword at `CSimpleFontString+0x120`: bits 0-2 horizontal, 3-5 vertical, `0x212`
+     /// from the constructor. A cleared axis answers `"UNKNOWN"` to the getter and draws centred.
+     pub(crate) justify: crate::justify::Justify,
+@@ -639,6 +642,12 @@ impl MeasuredText {
+ }
+ 
+ impl RegionData {
++    /// The lines the text is cut to: one when it does not wrap (benilla-octo, ClassicAPI's
++    /// `SetWordWrap`), else `maxLines`.
++    pub(crate) fn shown_max_lines(&self) -> u32 {
++        if self.no_word_wrap { 1 } else { self.max_lines }
++    }
++
+     /// Write the one vertex colour (`0x77f750`), which collapses a gradient's four (`0x77f87f`).
+     /// With no colour yet, white at alpha 254 or more stores nothing (`0x77f766`-`0x77f77c`), so
+     /// the slot keeps reading opaque white.
+@@ -730,7 +739,7 @@ impl RegionData {
+         self.font_shadow.map(|s| s.offset[0]).hash(&mut hasher);
+         // The flag moves the wrap and `maxLines` the cut text the height is measured from.
+         self.non_space_wrap.hash(&mut hasher);
+-        self.max_lines.hash(&mut hasher);
++        self.shown_max_lines().hash(&mut hasher);
+         scale.to_bits().hash(&mut hasher);
+         hasher.finish()
+     }
+diff --git a/crates/benilla-ui/src/widget/kinds/mod.rs b/crates/benilla-ui/src/widget/kinds/mod.rs
+index 0dfd6121a..5189163cb 100644
+--- a/crates/benilla-ui/src/widget/kinds/mod.rs
++++ b/crates/benilla-ui/src/widget/kinds/mod.rs
+@@ -273,6 +273,12 @@ pub enum TooltipAnchor {
+     /// `ANCHOR_PRESERVE`: the previous placement and its anchors are kept (`0x52fe90` returns at
+     /// `0x52fead`, before the clear); `GetAnchorType` still answers `"ANCHOR_PRESERVE"`.
+     Preserve,
++    /// benilla-octo (ClassicAPI, tooltip/Layout.cpp): 4.3.4's `ANCHOR_TOP`, the plate's bottom
++    /// edge on the owner's top.
++    Top,
++    /// benilla-octo (ClassicAPI, tooltip/Layout.cpp): 4.3.4's `ANCHOR_BOTTOM`, the plate's top
++    /// edge on the owner's bottom.
++    Bottom,
+ }
+ 
+ impl TooltipAnchor {
+@@ -288,6 +294,8 @@ impl TooltipAnchor {
+             TooltipAnchor::Cursor => "ANCHOR_CURSOR",
+             TooltipAnchor::None => "ANCHOR_NONE",
+             TooltipAnchor::Preserve => "ANCHOR_PRESERVE",
++            TooltipAnchor::Top => "ANCHOR_TOP",
++            TooltipAnchor::Bottom => "ANCHOR_BOTTOM",
+         }
+     }
+ }
+-- 
+2.56.1
+
