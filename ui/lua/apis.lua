@@ -201,47 +201,7 @@ local N = ns("C_NewItems")
 def(N, "IsNewItem", function() return false end)
 def(N, "ClearAll", function() end)
 def(N, "RemoveNewItem", function() end)
--- C_Map.GetMapOverlays(): every overlay of the viewed zone, explored or not, with its 256-pixel
--- tiles laid out as 1.12's WorldMapFrame_Update lays them (power-of-two files, the last column
--- and row cropped). C_MapExplorationInfo.GetUnexploredMapTextures(): the unexplored ones.
-local function pow2(n)
-    local p = 16
-    while p < n do p = p * 2 end
-    return p
-end
-local function map_overlays(unexplored_only)
-    local out = {}
-    for _, o in ipairs(__classicapi_map_overlays()) do
-        if not unexplored_only or not o.explored then
-            local wide = math.ceil(o.width / 256)
-            local tall = math.ceil(o.height / 256)
-            local tiles = {}
-            for row = 1, tall do
-                local h = (row < tall) and 256 or (o.height - 256 * (tall - 1))
-                local fh = (row < tall) and 256 or pow2(h)
-                for col = 1, wide do
-                    local w = (col < wide) and 256 or (o.width - 256 * (wide - 1))
-                    local fw = (col < wide) and 256 or pow2(w)
-                    table.insert(tiles, {
-                        file = o.path .. ((row - 1) * wide + col),
-                        width = w, height = h,
-                        texCoordX = w / fw, texCoordY = h / fh,
-                        offsetX = o.offsetX + 256 * (col - 1),
-                        offsetY = o.offsetY + 256 * (row - 1),
-                    })
-                end
-            end
-            table.insert(out, {
-                textureName = o.name, textureWidth = o.width, textureHeight = o.height,
-                offsetX = o.offsetX, offsetY = o.offsetY, isShownByMouseOver = false,
-                explored = o.explored, tiles = tiles,
-            })
-        end
-    end
-    return out
-end
-def(ns("C_MapExplorationInfo"), "GetUnexploredMapTextures", function() return map_overlays(true) end)
-def(ns("C_Map"), "GetMapOverlays", function() return map_overlays(false) end)
+-- C_Map's zone reads and C_MapExplorationInfo are ui/map.rs.
 
 -- ── C_PaperDollInfo.GetInventorySlotInfoForInvSlot(slot) -> slot, texture, checkRelic, name ───
 do

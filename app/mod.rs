@@ -29,7 +29,7 @@ mod sysinfo;
 pub(crate) use spellinfo::ClassicapiLive;
 
 pub(crate) fn build(app: &mut App) {
-    app.add_systems(Update, (seat_spell_table, seat_creature_tables, seat_subclass_flags, seat_enchants, publish_spell_bonus, publish_facing));
+    app.add_systems(Update, (seat_spell_table, seat_creature_tables, seat_subclass_flags, seat_enchants, seat_map_tables, publish_spell_bonus, publish_facing));
     combatlog::build(app);
     // ClassicAPI's own embedded addon (!!!ClassicAPI: its Util, FrameXML, Menu and Settings Lua).
     let embed = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/classicapi/embed/AddOns"));
@@ -109,6 +109,70 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
         .collect();
     set_spells(rows);
     *done = true;
+}
+
+/// Hand C_Map's zone reads `WorldMapArea.dbc`, `WorldMapOverlay.dbc` and the `AreaTable.dbc`
+/// rows they join, once, when the area table has loaded.
+fn seat_map_tables(
+    assets: Option<Res<benilla_assets::WorldAssets>>,
+    areas: Option<Res<crate::area::AreaTableRes>>,
+    mut done: Local<bool>,
+) {
+    use benilla_ui::script::octo_mods::classicapi::map;
+    use benilla_assets::LockRecover;
+    if *done {
+        return;
+    }
+    let (Some(assets), Some(areas)) = (assets, areas) else { return };
+    *done = true;
+    let loaded = {
+        let mut chain = assets.chain.lock_recover();
+        (
+            benilla_formats::load_world_map_area_catalog(&mut chain),
+            benilla_formats::load_world_map_overlay_catalog(&mut chain),
+        )
+    };
+    let (Ok(wma), Ok(wmo)) = loaded else { return };
+    let rows: Vec<map::MapRow> = wma
+        .iter()
+        .map(|(id, a)| map::MapRow {
+            id,
+            map_id: a.map_id,
+            area_id: a.area_id,
+            name: a.name.clone(),
+            loc: (a.loc_left, a.loc_right, a.loc_top, a.loc_bottom),
+        })
+        .collect();
+    let mut overlays = Vec::new();
+    for r in &rows {
+        for o in wmo.for_area(r.id) {
+            overlays.push(map::OverlayRow {
+                id: overlays.len() as u32 + 1,
+                wma: r.id,
+                area_ids: o.area_id,
+                map_point: (o.map_point_x, o.map_point_y),
+                texture: o.texture_name.clone(),
+                size: (o.texture_width, o.texture_height),
+                offset: (o.offset_x, o.offset_y),
+                hit: (o.hit_rect_top, o.hit_rect_left, o.hit_rect_bottom, o.hit_rect_right),
+            });
+        }
+    }
+    let area_order: Vec<u32> = areas.0.rows_in_order().map(|(id, _)| id).collect();
+    let areas = areas
+        .0
+        .rows_in_order()
+        .map(|(id, a)| {
+            (id, map::AreaRow {
+                name: a.name.clone(),
+                explore_bit: a.explore_flag,
+                exploration_level: a.exploration_level,
+            })
+        })
+        .collect();
+    let chain = assets.chain.clone();
+    let read = Box::new(move |path: &str| chain.lock_recover().read(path).ok());
+    map::set_map_tables(map::MapTables { rows, overlays, areas, area_order, read });
 }
 
 /// Hand the bag search `ItemSubClass.dbc`'s `Flags`, once.

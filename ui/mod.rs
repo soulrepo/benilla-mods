@@ -9,6 +9,7 @@ pub mod creature;
 pub mod encoding;
 pub mod links;
 pub mod loot;
+pub mod map;
 pub mod message_frame;
 pub mod player;
 pub mod soft;
@@ -191,6 +192,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     links::install(lua)?;
     sysinfo::install(lua)?;
     talents::install(lua)?;
+    map::install(lua)?;
     // __classicapi_item_class(itemID) -> classID, subClassID, inventoryType, itemLevel, maxCount,
     // quality, off the item template cache; asks
     // for an uncached one, as GetItemInfo does.
@@ -326,42 +328,6 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             };
             let bonus = SPELL_BONUS.read().map(|b| *b).unwrap_or([0; 7]);
             Ok(usize::try_from(s - 1).ok().and_then(|i| bonus.get(i).copied()).unwrap_or(0))
-        })?,
-    )?;
-    // __classicapi_map_overlays() -> { { name, path, width, height, offsetX, offsetY, explored } }
-    // for the displayed zone, explored or not (WorldMapOverlay.dbc as the world map loads it).
-    g.set(
-        "__classicapi_map_overlays",
-        lua.create_function(|lua, ()| {
-            let out = lua.create_table()?;
-            let model = lua.app_data_ref::<Model>().expect("model app_data");
-            let state = &model.worldmap;
-            let zone = match state.direct_area {
-                Some(id) => state.direct_areas.iter().find(|(r, _)| *r == id).map(|(_, z)| z),
-                None => {
-                    let (c, z) = state.selection;
-                    (c > 0 && z > 0)
-                        .then(|| state.continents.get(c as usize - 1)?.zones.get(z as usize - 1))
-                        .flatten()
-                }
-            };
-            let Some(zone) = zone else { return Ok(out) };
-            let bit = |n: u32| {
-                state.explored.get((n / 32) as usize).is_some_and(|w| w & (1 << (n % 32)) != 0)
-            };
-            for (i, o) in zone.overlays.iter().enumerate() {
-                let t = lua.create_table()?;
-                let name = o.texture.rsplit('\\').next().unwrap_or(&o.texture);
-                t.set("name", name)?;
-                t.set("path", o.texture.as_str())?;
-                t.set("width", o.width)?;
-                t.set("height", o.height)?;
-                t.set("offsetX", o.offset_x)?;
-                t.set("offsetY", o.offset_y)?;
-                t.set("explored", o.explore_bits.iter().any(|&b| bit(b)))?;
-                out.raw_set(i + 1, t)?;
-            }
-            Ok(out)
         })?,
     )?;
     // GetInventoryItemDurability(slot) -> current, maximum; nothing for an item without.

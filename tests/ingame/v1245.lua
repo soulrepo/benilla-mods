@@ -264,3 +264,32 @@ test("Death recap", { function()
     check_eq("an unknown recap links the plain text", C_DeathRecap.GetRecapLink(99999), DEATH_RECAP_TEXT)
     check_eq("an unknown recap has no events", C_DeathRecap.GetRecapEvents(99999), nil)
 end })
+
+-- map/Areas.cpp, Overlays.cpp, MapExploration.cpp, WorldSize.cpp, Coordinates.cpp: zone reads
+-- off WorldMapArea, WorldMapOverlay and AreaTable, by AreaTable id (Elwynn Forest, 12).
+test("C_Map: area ids, overlays, world size, rect on the continent", { function()
+    check_eq("GetAreaInfo", C_Map.GetAreaInfo(12), "Elwynn Forest")
+    check_eq("GetAreaInfo of no area", C_Map.GetAreaInfo(999999), nil)
+    check_eq("GetAreas", C_Map.GetAreas()[12], "Elwynn Forest")
+    check_eq("GetMapAreaIDs by art folder", C_Map.GetMapAreaIDs()["Elwynn"], 12)
+    local ov = C_Map.GetMapOverlays(12)
+    need("Elwynn has overlays", type(ov) == "table" and table.getn(ov) > 0, ov)
+    local o = ov[1]
+    check("an overlay's texture path is under its zone's folder",
+        string.find(o.texturePath, "^Interface\\WorldMap\\Elwynn\\") ~= nil, o.texturePath)
+    check("its hit rect and area", o.hitRectRight > o.hitRectLeft and o.areaID > 0
+        and o.areaIDs[1] == o.areaID, { o.hitRectLeft, o.hitRectRight, o.areaID })
+    need("its tiles resolve against the art", table.getn(o.tiles) > 0, o.tileCols)
+    check_eq("a tile's file", o.tiles[1].file, o.texturePath .. "1")
+    check_eq("fileDataIDs follow the tiles", o.fileDataIDs[1], o.tiles[1].file)
+    local ex, un = C_MapExplorationInfo.GetExploredMapTextures(12),
+        C_MapExplorationInfo.GetUnexploredMapTextures(12)
+    check_eq("explored and unexplored split the overlays", table.getn(ex) + table.getn(un), table.getn(ov))
+    check_eq("no zone, no overlays", table.getn(C_Map.GetMapOverlays(999999)), 0)
+    local w, h = C_Map.GetMapWorldSize(12)
+    check("GetMapWorldSize in yards", w and h and math.abs(w - 3470.8) < 1 and math.abs(h - 2314.6) < 1, { w, h })
+    local l, r, t, b = C_Map.GetMapRectOnMap(12)
+    check("GetMapRectOnMap on Eastern Kingdoms", l and l > 0 and r < 1 and l < r and t > 0 and b < 1 and t < b,
+        { l, r, t, b })
+    check_eq("GetMapRectOnMap of no map", C_Map.GetMapRectOnMap(999999), nil)
+end })
