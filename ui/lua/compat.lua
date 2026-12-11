@@ -493,7 +493,7 @@ do
                     -- recorded after the setter, which clears the tooltip through ClearLines
                     local r1, r2, r3 = orig(self, a, b, c, d)
                     self.__classicapi_item = ok2 and link or nil
-                    self.__classicapi_unit = nil
+                    self.__classicapi_unit, self.__classicapi_guid = nil, nil
                     return r1, r2, r3
                 end
             end
@@ -503,6 +503,7 @@ do
             methods.SetUnit = function(self, unit, a, b)
                 local r1, r2, r3 = orig_unit(self, unit, a, b)
                 self.__classicapi_unit = unit
+                self.__classicapi_guid = UnitGUID and UnitGUID(unit) or nil
                 self.__classicapi_item = nil
                 return r1, r2, r3
             end
@@ -510,7 +511,7 @@ do
         local orig_clear = methods.ClearLines
         if type(orig_clear) == "function" then
             methods.ClearLines = function(self)
-                self.__classicapi_item, self.__classicapi_unit = nil, nil
+                self.__classicapi_item, self.__classicapi_unit, self.__classicapi_guid = nil, nil, nil
                 return orig_clear(self)
             end
         end
@@ -553,6 +554,17 @@ do
             local unit = self.__classicapi_unit
             if not unit then return nil end
             return UnitName(unit), unit
+        end
+        -- GetUnitGUID() -> name, guid (unit/Tooltip.cpp): the unit the tooltip shows by the guid
+        -- it had when set, which outlives a token like "mouseover"; nothing with no unit.
+        methods.GetUnitGUID = function(self)
+            local guid = self.__classicapi_guid
+            if not guid then return end
+            local unit = self.__classicapi_unit
+            if not (unit and UnitGUID(unit) == guid) then
+                unit = UnitTokenFromGUID and UnitTokenFromGUID(guid)
+            end
+            return (unit and UnitName(unit)) or UNKNOWNOBJECT or "Unknown", guid
         end
     end
     if ok and tt and tt.Hide then tt:Hide() end
