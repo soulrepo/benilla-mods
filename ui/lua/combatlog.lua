@@ -166,16 +166,137 @@ zoneWatch:SetScript("OnEvent", function()
     if file_on() then log_header() end
 end)
 
-local listener = CreateFrame("Frame")
-listener:RegisterEvent("CLASSICAPI_COMBAT_LOG_RAW")
-listener:SetScript("OnEvent", function()
-    if event ~= "CLASSICAPI_COMBAT_LOG_RAW" then return end
-    local sub, sg, dg = arg1, arg2, arg3
+-- ── Death recap (combatlog/DeathRecap.cpp) ─────────────────────────────────────────────────
+-- 3.80.2's, built from the log when the player dies: the entries on the player newest first,
+-- back to the previous death, keeping at most 5 damage hits with damage past the overkill and
+-- every SPELL_INSTAKILL; a hit with overkill starts the list over, so the killing blow is first.
+-- Each death takes the next ID, -1 when nothing was kept; 15 recaps are kept. The player's
+-- UNIT_DIED carries the ID (arg12), any other unit's -1. 1.12 logs no overkill, so it is the
+-- damage past the player's health as the hit was logged (currentHP), as upstream predicts it.
+local RECAPS, RECAP_EVENTS = 15, 5
+local recaps, lastRecap, recapSlot, lastPlayerDeath = {}, 0, 0, nil
+local DAMAGE_AT = { SWING_DAMAGE = 12, ENVIRONMENTAL_DAMAGE = 13, RANGE_DAMAGE = 15, SPELL_DAMAGE = 15,
+    SPELL_PERIODIC_DAMAGE = 15, DAMAGE_SHIELD = 15, DAMAGE_SPLIT = 15 }
+-- A drain's "amount" in 3.80.2's walk is its power type (the field the damage amount sits in).
+local DRAIN_AT = { SPELL_DRAIN = 16, SPELL_LEECH = 16, SPELL_PERIODIC_DRAIN = 16, SPELL_PERIODIC_LEECH = 16 }
+local SPELL_PREFIXED = { RANGE_DAMAGE = true, SPELL_DAMAGE = true, SPELL_PERIODIC_DAMAGE = true,
+    DAMAGE_SHIELD = true, DAMAGE_SPLIT = true, SPELL_INSTAKILL = true, SPELL_DRAIN = true,
+    SPELL_LEECH = true, SPELL_PERIODIC_DRAIN = true, SPELL_PERIODIC_LEECH = true }
+local function amount_of(e)
+    local at = DAMAGE_AT[e[2]] or DRAIN_AT[e[2]]
+    return at and tonumber(e[at]) or 0
+end
+local function overkill_of(e)
+    if not DAMAGE_AT[e[2]] then return 0 end
+    local a = amount_of(e)
+    local hp = e.currentHP
+    if not hp then return 0 end
+    return (a > hp) and (a - hp) or 0
+end
+local function is_death(sub) return sub == "UNIT_DIED" or sub == "UNIT_DESTROYED" or sub == "UNIT_DISSIPATES" end
+local function recap_table(e)
+    local t = { timestamp = e[1], event = e[2], hideCaster = e[3] and true or false,
+        sourceGUID = e[4], sourceName = e[5], sourceFlags = e[6], sourceRaidFlags = e[7],
+        destGUID = e[8], destName = e[9], destFlags = e[10], destRaidFlags = e[11],
+        currentHP = e.currentHP or 0 }
+    local at = 12
+    if SPELL_PREFIXED[e[2]] then
+        t.spellId, t.spellName, t.spellSchool = e[12], e[13], e[14]
+        at = 15
+    elseif e[2] == "ENVIRONMENTAL_DAMAGE" then
+        t.environmentalType = e[12]
+        at = 13
+    end
+    if DAMAGE_AT[e[2]] then
+        t.amount = e[at]
+        t.overkill = overkill_of(e)
+        t.school, t.resisted, t.blocked, t.absorbed = e[at + 2], e[at + 3], e[at + 4], e[at + 5]
+        t.critical, t.glancing, t.crushing = e[at + 6] and true or false, e[at + 7] and true or false,
+            e[at + 8] and true or false
+        t.isOffHand = false
+    elseif DRAIN_AT[e[2]] then
+        t.amount, t.powerType, t.extraAmount = e[at], e[at + 1], e[at + 2]
+    end
+    return t
+end
+local function on_player_died(guid)
+    local kept, count = {}, 0
+    for i = last, first, -1 do
+        local e = entries[i]
+        if e and e[8] == guid then
+            if is_death(e[2]) then break end
+            local keep = e[2] == "SPELL_INSTAKILL"
+            if DAMAGE_AT[e[2]] or DRAIN_AT[e[2]] then
+                local ok = overkill_of(e)
+                local net = (ok < 1) and amount_of(e) or (amount_of(e) - ok)
+                if net >= 1 then
+                    if ok > 0 then count = 0 end
+                    keep = true
+                end
+            end
+            if keep then
+                count = count + 1
+                kept[count] = e
+            end
+            if count >= RECAP_EVENTS then break end
+        end
+    end
+    lastRecap = lastRecap + 1
+    if count == 0 then return -1 end
+    recapSlot = math.mod(recapSlot, RECAPS) + 1
+    local events = {}
+    for i = 1, count do events[i] = kept[i] end
+    recaps[recapSlot] = { id = lastRecap, maxHealth = UnitHealthMax("player") or 0, events = events }
+    return lastRecap
+end
+local function find_recap(id)
+    if id == nil then id = lastRecap end
+    id = tonumber(id)
+    if not id or id <= 0 then return nil end
+    for _, r in pairs(recaps) do
+        if r.id == id then return r end
+    end
+end
+C_DeathRecap = C_DeathRecap or {}
+function C_DeathRecap.GetRecapEvents(id)
+    local r = find_recap(id)
+    if not r then return nil end
+    local out = {}
+    for i, e in ipairs(r.events) do out[i] = recap_table(e) end
+    return out
+end
+function C_DeathRecap.GetRecapLink(id)
+    local r = find_recap(id)
+    if not r then return DEATH_RECAP_TEXT or "" end
+    return string.format(DEATH_RECAP_LINK or "", r.id)
+end
+function C_DeathRecap.GetRecapMaxHealth(id)
+    local r = find_recap(id)
+    return r and r.maxHealth or 0
+end
+function C_DeathRecap.HasRecapEvents(id) return find_recap(id) ~= nil end
+
+-- One raw entry: named, flagged, kept and fired. `a` holds the suffix, arg4 to arg16.
+local function log_raw(sub, sg, dg, a)
     local sf, sn, srf = flags_of(sg)
     local df, dn, drf = flags_of(dg)
     local e = { GetTime(), sub, false, sg, sn, sf, srf or 0, dg, dn, df, drf or 0,
-        arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16 }
+        a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13] }
     e.n = 23
+    local me = UnitGUID and UnitGUID("player")
+    if dg and dg == me and (DAMAGE_AT[sub] or DRAIN_AT[sub] or sub == "SPELL_INSTAKILL") then
+        e.currentHP = UnitHealth("player")
+    end
+    if sub == "UNIT_DIED" then
+        if dg and dg == me then
+            -- One death, one ID: PLAYER_DEAD may have logged it already.
+            if lastPlayerDeath and GetTime() - lastPlayerDeath < 2 then return end
+            lastPlayerDeath = GetTime()
+            e[12] = on_player_died(dg)
+        else
+            e[12] = -1
+        end
+    end
     last = last + 1
     entries[last] = e
     if count() > MAX then entries[first] = nil; first = first + 1 end
@@ -187,6 +308,13 @@ listener:SetScript("OnEvent", function()
         __classicapi_fire("COMBAT_LOG_EVENT", unpack(e, 1, e.n))
     end
     current = nil
+end
+
+local listener = CreateFrame("Frame")
+listener:RegisterEvent("CLASSICAPI_COMBAT_LOG_RAW")
+listener:SetScript("OnEvent", function()
+    if event ~= "CLASSICAPI_COMBAT_LOG_RAW" then return end
+    log_raw(arg1, arg2, arg3, { arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16 })
 end)
 
 function CombatLogGetCurrentEventInfo()
@@ -240,4 +368,18 @@ function CombatLogClearEntries() entries, first, last, cursor = {}, 1, 0, 0 end
 function CombatLog_Object_IsA(flags, mask)
     if not flags or not mask then return false end
     return bit.band(flags, mask) ~= 0
+end
+
+-- The player's own death: 1.12 logs no UNIT_DIED for it unless a player killed (PARTYKILLLOG), so
+-- the death raises one through the log, as upstream's death watch does.
+do
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("PLAYER_DEAD")
+    f:RegisterEvent("PLAYER_ENTERING_WORLD")
+    f:SetScript("OnEvent", function()
+        if event == "PLAYER_ENTERING_WORLD" then return end
+        local me = UnitGUID and UnitGUID("player")
+        if not me or (lastPlayerDeath and GetTime() - lastPlayerDeath < 2) then return end
+        log_raw("UNIT_DIED", "0x0000000000000000", me, {})
+    end)
 end
