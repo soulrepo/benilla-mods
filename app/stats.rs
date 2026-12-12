@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 
 pub(crate) fn build(app: &mut App) {
-    app.add_systems(Update, (seat, warm));
+    app.add_systems(Update, seat);
 }
 
 fn seat(
@@ -38,15 +38,4 @@ fn seat(
         }
     }
     benilla_ui::script::octo_mods::classicapi::stats::set_tables(enchants, suffixes);
-}
-
-/// `Item::Data::WarmCache`: each template a reader asked for that the cache misses goes to the
-/// server (`CMSG_ITEM_QUERY_SINGLE`), once while in flight; the landing reaches the VM as any
-/// landed record does.
-fn warm(items: Option<Res<crate::items::Items>>, commands: Option<Res<crate::net::NetCommands>>) {
-    let ids = std::mem::take(&mut *benilla_ui::script::octo_mods::classicapi::items::WARM.lock().unwrap());
-    let (Some(items), Some(commands)) = (items, commands) else { return };
-    for id in ids {
-        let _ = items.template(id, 0, crate::query_cache::Ask::Event(&commands));
-    }
 }

@@ -9,6 +9,7 @@ pub mod combatfile;
 pub mod creature;
 pub mod encoding;
 pub mod links;
+pub mod loads;
 pub mod loot;
 pub mod map;
 pub mod message_frame;
@@ -109,6 +110,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("totems.lua", include_str!("lua/totems.lua")),
     ("quests.lua", include_str!("lua/quests.lua")),
     ("tradelinks.lua", include_str!("lua/tradelinks.lua")),
+    ("calls.lua", include_str!("lua/calls.lua")),
     ("capi_natives.lua", include_str!("lua/capi_natives.lua")),
 ];
 
@@ -151,6 +153,8 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "UNIT_AURA_DELTA", "INVENTORY_SEARCH_UPDATE", "BAG_SLOT_FLAGS_UPDATED", "BANK_BAG_SLOT_FLAGS_UPDATED",
         "UPDATE_SPELL_TARGET_ITEM_CONTEXT", "ENCHANT_SPELL_SELECTED", "PLAYER_DATA_LOAD_RESULT",
         "PREVIEW_TALENT_POINTS_CHANGED",
+        "ITEM_DATA_LOAD_RESULT", "GET_ITEM_INFO_RECEIVED", "CREATURE_DATA_LOAD_RESULT",
+        "GAMEOBJECT_DATA_LOAD_RESULT", "SPELL_DATA_LOAD_RESULT",
     ]);
     let g = lua.globals();
     // coroutine: ClassicAPI's coroutine/Library.cpp, 5.1's six functions over the client's 5.0
@@ -198,6 +202,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     bindings::install(lua)?;
     links::install(lua)?;
     tradelinks::install(lua)?;
+    loads::install(lua)?;
     sysinfo::install(lua)?;
     talents::install(lua)?;
     map::install(lua)?;

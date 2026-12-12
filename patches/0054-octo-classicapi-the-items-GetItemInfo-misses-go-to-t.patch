@@ -1,0 +1,139 @@
+From af960a07c84cf5586db166ddfedb8f6e0c192ded Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 21:20:29 +0100
+Subject: [PATCH] octo/classicapi: the items GetItemInfo misses go to the mod's
+ load queue; target the nearest unit, enemy player or friendly player
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/target/scan.rs       | 18 ++++++++++++++++++
+ crates/benilla-ui/src/script/calls.rs       |  6 ++++++
+ crates/benilla-ui/src/script/input_verbs.rs |  6 +++++-
+ crates/benilla-ui/src/script/item_stats.rs  |  7 +++++++
+ crates/benilla-ui/src/script/mod.rs         |  1 +
+ 5 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/target/scan.rs b/crates/benilla-app/src/target/scan.rs
+index 9041a91cd..fbe2f2189 100644
+--- a/crates/benilla-app/src/target/scan.rs
++++ b/crates/benilla-app/src/target/scan.rs
+@@ -67,6 +67,12 @@ pub(crate) enum ScanSide {
+     /// Mode 4 (`0x493f15`): not us, then `0x4918e0`, party (`0x4e7f70`) or raid roster
+     /// (`0x4baee0`).
+     Raid,
++    /// octo (classicapi): any unit but us.
++    OctoAny,
++    /// octo (classicapi): [`Self::Enemy`] on players alone.
++    OctoEnemyPlayer,
++    /// octo (classicapi): [`Self::Friend`] on players alone.
++    OctoFriendPlayer,
+ }
+ 
+ impl ScanSide {
+@@ -78,6 +84,9 @@ impl ScanSide {
+             NearestMode::Friend => Self::Friend,
+             NearestMode::PartyMember => Self::Party,
+             NearestMode::RaidMember => Self::Raid,
++            NearestMode::OctoAny => Self::OctoAny,
++            NearestMode::OctoEnemyPlayer => Self::OctoEnemyPlayer,
++            NearestMode::OctoFriendPlayer => Self::OctoFriendPlayer,
+         }
+     }
+ }
+@@ -269,6 +278,14 @@ impl TargetScan<'_, '_> {
+                 .group
+                 .as_ref()
+                 .is_some_and(|g| g.party_or_raid_member(guid)),
++            ScanSide::OctoAny => true,
++            ScanSide::OctoEnemyPlayer => {
++                benilla_protocol::guid::is_player(guid) && self.is_valid(ScanSide::Enemy, guid, store)
++            }
++            ScanSide::OctoFriendPlayer => {
++                benilla_protocol::guid::is_player(guid)
++                    && self.is_valid(ScanSide::Friend, guid, store)
++            }
+         }
+     }
+ 
+@@ -359,6 +376,7 @@ impl TargetScan<'_, '_> {
+                         ScanSide::Friend => "REJECT dead-or-unassistable",
+                         ScanSide::Party => "REJECT not-in-party",
+                         ScanSide::Raid => "REJECT not-in-party-or-raid",
++                        _ => "REJECT not-that-kind-of-unit",
+                     },
+                 );
+                 continue;
+diff --git a/crates/benilla-ui/src/script/calls.rs b/crates/benilla-ui/src/script/calls.rs
+index 2ea27a535..f1e5fc6a3 100644
+--- a/crates/benilla-ui/src/script/calls.rs
++++ b/crates/benilla-ui/src/script/calls.rs
+@@ -513,6 +513,12 @@ pub enum NearestMode {
+     PartyMember,
+     /// Mode 4, `TargetNearestRaidMember`: a party or raid member other than us.
+     RaidMember,
++    /// octo (classicapi): `TargetNearest`: any unit.
++    OctoAny,
++    /// octo (classicapi): `TargetNearestEnemyPlayer`: mode 1 on players alone.
++    OctoEnemyPlayer,
++    /// octo (classicapi): `TargetNearestFriendPlayer`: mode 2 on players alone.
++    OctoFriendPlayer,
+ }
+ 
+ impl ScriptCall {
+diff --git a/crates/benilla-ui/src/script/input_verbs.rs b/crates/benilla-ui/src/script/input_verbs.rs
+index 99350bd25..c0e54c8fc 100644
+--- a/crates/benilla-ui/src/script/input_verbs.rs
++++ b/crates/benilla-ui/src/script/input_verbs.rs
+@@ -586,7 +586,11 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+     // ── The main table `0x83de68` ──────────────────────────────────────────────────────────
+     // The four `TargetNearest*` shims are byte-identical but for the mode: argument 1 through
+     // `0x6f1c10` with default 0 is the reverse flag, then `0x493f60(reverse, mode)`.
+-    let nearest: [(&str, NearestMode); 4] = [
++    let nearest: [(&str, NearestMode); 7] = [
++        // octo (classicapi): the later clients' three.
++        ("TargetNearest", NearestMode::OctoAny),
++        ("TargetNearestEnemyPlayer", NearestMode::OctoEnemyPlayer),
++        ("TargetNearestFriendPlayer", NearestMode::OctoFriendPlayer),
+         ("TargetNearestEnemy", NearestMode::Enemy),
+         ("TargetNearestFriend", NearestMode::Friend),
+         ("TargetNearestPartyMember", NearestMode::PartyMember),
+diff --git a/crates/benilla-ui/src/script/item_stats.rs b/crates/benilla-ui/src/script/item_stats.rs
+index df38bf16e..f3916b975 100644
+--- a/crates/benilla-ui/src/script/item_stats.rs
++++ b/crates/benilla-ui/src/script/item_stats.rs
+@@ -12,6 +12,10 @@ use mlua::{Lua, MultiValue, Value};
+ use super::binding_abi;
+ use super::Model;
+ 
++/// octo (classicapi): the items `GetItemInfo` missed, which the mod's app half asks the server
++/// for as the DLL's `GetItemInfo` hook does.
++pub static OCTO_ITEM_MISSES: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
++
+ /// An item template's tooltip view: the `SMSG_ITEM_QUERY_SINGLE_RESPONSE` fields the tooltip reads,
+ /// plus app-resolved display strings.
+ #[derive(Clone, Debug, Default, PartialEq)]
+@@ -798,6 +802,9 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+                 model.item_templates.get(&item_id).map(|v| read(v))
+             });
+             let Some((base, quality, info, inventory_type, icon)) = answer.flatten() else {
++                if let Some(mut m) = (item_id != 0).then(|| OCTO_ITEM_MISSES.lock().ok()).flatten() {
++                    m.push(item_id);
++                }
+                 return Ok(MultiValue::new());
+             };
+             let name = suffixed_name(lua, &base, random_property);
+diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
+index 1a8d18a59..6548c1892 100644
+--- a/crates/benilla-ui/src/script/mod.rs
++++ b/crates/benilla-ui/src/script/mod.rs
+@@ -392,6 +392,7 @@ pub(crate) use font_block::{face_loads, font_size_loads, own_font_lua, SAME_FONT
+ pub use inspect::{InspectCall, UnitReach, UnitReachQuery, VisibleSlotQuery};
+ pub use instance::InstanceCall;
+ pub use item_stats::{
++    OCTO_ITEM_MISSES,
+     item_usable, reputation_line, ItemRecipe, ItemSetQuery, ItemSetView, ItemSpellLine,
+     ItemTemplateView, ItemViewQuery, LiveItemSet, LiveItemView, PlayerReqState, TaughtSpell,
+ };
+-- 
+2.56.1
+

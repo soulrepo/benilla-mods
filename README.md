@@ -28,15 +28,23 @@ addons call (`octo/octo survey` ranks them), not by porting the whole DLL.
 | `C_UnitAuras.UnitAura`, `GetAuraDataByIndex` and the slot readers | partial: not upstream's aura layer (`aura/Data.cpp`, `Source.cpp`): the player's durations are the time left when first seen, no caster, `UnitAura` gives 10 values, no `UnitBuff`/`UnitDebuff`/`GetPlayerAuraBySpellID` |
 | `## LoadSavedVariablesFirst` (core patch) | done |
 | `C_Item`, `C_NamePlate`, `C_LossOfControl` | partial / todo |
+| Bindings: `SetBindingClick`, `SetBindingSpell`, `SetBindingItem`, `SetBindingMacro`, mouse wheel and extra buttons, `AnyUp`/`AnyDown` clicks | done |
+| Modified clicks: `IsModifiedClick`, `GetModifiedClick`, `SetModifiedClick` | done; a changed one lasts for the session (not saved) |
+| Profession links: `GetTradeSkillListLink`, `GetCraftListLink`, `IsTradeSkillLinked`, `IsCraftLinked`, and `trade:` links opening the linker's recipes | done |
+| Record loads (`cache/QueryLoad.cpp`): `C_Item.RequestLoadItemData(ByID)`, `C_CreatureInfo.RequestLoadCreatureByID`, `C_GameObjectInfo.RequestLoadGameObjectByID`, `C_Spell.RequestLoadSpellData`, with their `*_DATA_LOAD_RESULT` events and `GET_ITEM_INFO_RECEIVED` | done (`app/loads.rs`, `ui/loads.rs`) |
+| Event callbacks (`RegisterEventCallback` and the unit and frame forms), `C_FunctionContainers` | done (`ui/lua/calls.lua`) |
+| `C_Spell.GetSpellDescription`, `DoesSpellExist`; `C_MountJournal`; `C_PlayerInfo.GetDisplayID`; `C_CVar.Get/SetCVarBitfield`; `TargetNearestEnemyPlayer`/`FriendPlayer`; `CancelSpellByName`; `GetFramesRegisteredForEvent`, `GetCurrentKeyBoardFocus`, `GetCursorDelta`, `GetSheathState` | done |
 
 ## In-game tests
 
 `tests/ingame/` runs ClassicAPI's functions in a logged-in client and checks them against
 upstream v1.23.9: `GetSpellInfo`'s 10 values and argument shapes, `C_Spell`, units, containers,
 the Lua 5.1 layer and `C_Timer`, mixins and registries, attributes and the click dispatch, frame
-scripts and tooltips. `surface.lua` counts how many of upstream's 917 functions the port answers
+scripts and tooltips. `surface.lua` counts how many of upstream's 947 functions the port answers
 and lists the rest. The aura readers' gaps are reported, not checked. Run them from the octo tools
-with `octo/ingame/run classicapi`.
+with `octo/ingame/run classicapi`. One session holds about 120 KB of tests and
+the whole suite is past that, so name the files in two runs: `octo/ingame/run classicapi calls.lua
+v1245.lua`, then the other eight.
 
 ## pfUI
 

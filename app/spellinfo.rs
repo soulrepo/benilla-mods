@@ -35,6 +35,7 @@ pub(crate) struct ClassicapiLive<'w, 's> {
     quest: Option<Res<'w, crate::ui_quest::QuestGiver>>,
     names: Option<Res<'w, crate::names::NameCache>>,
     trade_links: super::tradelinks::TradeLinkLive<'w, 's>,
+    loads: super::loads::LoadsLive<'w, 's>,
 }
 
 impl crate::script_calls::live::LiveFamily for ClassicapiLive<'_, '_> {
@@ -42,6 +43,7 @@ impl crate::script_calls::live::LiveFamily for ClassicapiLive<'_, '_> {
         ask.answer(|q: &SpellInfoNow| self.spell_info(q.spell, q.pet))
             || ask.answer(|q: &benilla_ui::script::octo_mods::classicapi::auras::AurasNow| self.auras.answer(q))
             || self.trade_links.answer(ask)
+            || self.loads.answer(ask)
             || ask.answer(|q: &SpellUsableNow| self.usable.answer(q))
             || ask.answer(|q: &SpellHasRangeNow| self.has_range(q.0))
             || ask.answer(|q: &SpellRadiusNow| self.radius(q.0, q.1))

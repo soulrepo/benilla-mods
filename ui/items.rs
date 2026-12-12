@@ -32,10 +32,6 @@ pub const CHAR_CVARS: &[(&str, &str)] = &[
 /// Set when a VM installs this module: its registration pass, which applies the saved values.
 pub static CHAR_CVARS_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Templates a reader asked to load (`Item::Data::WarmCache`): the app asks the server for each
-/// one the cache misses (`app/stats.rs`).
-pub static WARM: Mutex<Vec<u32>> = Mutex::new(Vec::new());
-
 pub static BANK_STORES: Mutex<Vec<(i64, u32)>> = Mutex::new(Vec::new());
 
 /// `ItemClass.dbc`'s names by class, and `ItemSubClass.dbc`'s (verbose first) by (class,
@@ -228,7 +224,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             let Some(t) = model.item_templates.get(&id) else {
                 if warm.unwrap_or(false) {
                     model.item_stat_reads.insert(id);
-                    WARM.lock().unwrap().push(id);
+                    super::loads::WANT.lock().unwrap().push((super::loads::Kind::Item, id, false));
                 }
                 return Ok(Value::Nil);
             };

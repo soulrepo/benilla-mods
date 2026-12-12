@@ -10,6 +10,7 @@ mod auras;
 mod casts;
 mod combatfile;
 mod combatlog;
+mod loads;
 mod loot;
 mod options;
 mod player;
@@ -55,6 +56,7 @@ pub(crate) fn build(app: &mut App) {
     quests::build(app);
     charcvars::build(app);
     stats::build(app);
+    loads::build(app);
     questlinks::build(app);
     sysinfo::build(app);
     lockout::build(app);

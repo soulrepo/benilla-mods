@@ -192,7 +192,10 @@ end
 function I.RequestLoadItemDataByID(item)
     local id = item_id(item)
     if not id then error("Usage: C_Item.RequestLoadItemDataByID(itemInfo)", 2) end
-    record(id, true)
+    -- One ITEM_DATA_LOAD_RESULT per call: at once for an item the client holds or an id that
+    -- cannot be one, else when the server answers.
+    if id <= 0 then return __classicapi_fire("ITEM_DATA_LOAD_RESULT", id, false) end
+    if __classicapi_load("item", id, true) then __classicapi_fire("ITEM_DATA_LOAD_RESULT", id, true) end
 end
 function I.RequestLoadItemData(loc)
     local id = is_location(loc) and location_item_id(loc) or 0
