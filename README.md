@@ -18,6 +18,11 @@ addons call (`octo/octo survey` ranks them), not by porting the whole DLL.
 | Mixins, `EventRegistry`, `CallbackRegistryMixin`, `hooksecurefunc`, `strsplit`/`strjoin`/`strtrim`, `IsLoggedIn`, `IsInRaid` | done |
 | Frame `SetSize`, `SetResizeBounds`, `RegisterUnitEvent`/`RegisterGUIDEvent` (unfiltered) | done |
 | Later-client XML (core patch), ScrollBox lists, scroll bars, menus and dropdowns, search box, Cooldown, animation groups: pfUI's config window | done (untested in-game) |
+| Bar fills as ClassicAPI lays them out (a region on the bar texture rides the fill): `SetReverseFill`, `SetRotatesTexture`, `SetFillStyle`, atlas bars, and their XML attributes | done |
+| Position animations that move the draw: Translation, Scale, Rotation, Path; `VertexColor`, `FlipBook`, texture coordinates; `Restart`, `SetPlaying`, speed multiplier | done |
+| `SetClipsChildren`, `SetAlphaGradient`, `SetHorizTile`/`SetVertTile`, `SetClampRectInsets`, `SetMaxLines`, `GetUTF8CursorPosition` | done |
+| `SetMouseClickEnabled`, `SetMouseMotionEnabled`, `SetPassThroughButtons` | done; `SetPropagateMouseClicks` todo |
+| `SetIgnoreParentAlpha`, `SetIgnoreParentScale`, `SetPropagateKeyboardInput` | accepted, no effect |
 | Structured combat log (`CombatLog*`, pfUI's combat log module) | todo |
 | `C_FriendList`; `C_Container.GetContainerItemID` | done |
 | `C_UnitAuras.UnitAura`, `GetAuraDataByIndex` and the slot readers | partial: not upstream's aura layer (`aura/Data.cpp`, `Source.cpp`): the player's durations are the time left when first seen, no caster, `UnitAura` gives 10 values, no `UnitBuff`/`UnitDebuff`/`GetPlayerAuraBySpellID` |

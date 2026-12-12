@@ -49,6 +49,10 @@ do
         if not a then return false end
         self:SetTexture(a.file)
         self:SetTexCoord(a.leftTexCoord, a.rightTexCoord, a.topTexCoord, a.bottomTexCoord)
+        __classicapi_atlas(self, a.leftTexCoord, a.rightTexCoord, a.topTexCoord, a.bottomTexCoord)
+        -- The tiling set before is the atlas's own now, on an axis it spans whole.
+        self:SetHorizTile(a.tilesHorizontally and a.leftTexCoord == 0 and a.rightTexCoord == 1)
+        self:SetVertTile(a.tilesVertically and a.topTexCoord == 0 and a.bottomTexCoord == 1)
         if useAtlasSize and self.SetWidth then
             self:SetWidth(a.width)
             self:SetHeight(a.height)
@@ -60,10 +64,24 @@ do
     local tm = getmetatable(host:CreateTexture()).__index
     tm.SetAtlas = set_atlas
     tm.GetAtlas = function(self) return self.__atlas end
-    tm.SetHorizTile = tm.SetHorizTile or function(self, on) self.__horizTile = on end
-    tm.GetHorizTile = tm.GetHorizTile or function(self) return self.__horizTile or false end
-    tm.SetVertTile = tm.SetVertTile or function(self, on) self.__vertTile = on end
-    tm.GetVertTile = tm.GetVertTile or function(self) return self.__vertTile or false end
+    -- SetHorizTile / SetVertTile (texture/Tile.cpp): the image repeats at its own size along the
+    -- axis, one unit to a texel; an atlas's at the atlas's size, where it can repeat at all.
+    local function settle_tiles(self)
+        local a = self.__atlas and atlases[string.lower(self.__atlas)]
+        local function axis(on, spans, size)
+            if not on then return 0 end
+            if not a then return -1 end
+            return spans and size or 0
+        end
+        __classicapi_tile(self,
+            axis(self.__horizTile, a and a.tilesHorizontally and a.leftTexCoord == 0 and a.rightTexCoord == 1, a and a.width),
+            axis(self.__vertTile, a and a.tilesVertically and a.topTexCoord == 0 and a.bottomTexCoord == 1, a and a.height))
+    end
+    local function on(v) return v ~= nil and v ~= false and v ~= 0 end
+    tm.SetHorizTile = function(self, tiling) self.__horizTile = on(tiling) settle_tiles(self) end
+    tm.GetHorizTile = function(self) return self.__horizTile or false end
+    tm.SetVertTile = function(self, tiling) self.__vertTile = on(tiling) settle_tiles(self) end
+    tm.GetVertTile = function(self) return self.__vertTile or false end
     -- Button:Set*Atlas(atlas[, blendMode]) (frame/StateAtlas.cpp): the atlas is required; a name
     -- no atlas has changes nothing. Else the state setter takes the atlas's file, making the
     -- state texture if there is none (the highlight one with blendMode), and the atlas is set on
@@ -300,15 +318,21 @@ end
 
 Enum.AddOnEnableState = Enum.AddOnEnableState or { None = 0, Some = 1, All = 2 }
 
--- EditBox:SetCursorPosition / GetCursorPosition: 1.12 has no caret API; the position is kept and
--- read back, the caret itself stays where the engine puts it.
+-- EditBox:SetCursorPosition / GetCursorPosition / GetUTF8CursorPosition (editbox/Methods.cpp): the
+-- caret as a byte offset, and as the characters before it. Moving it drops the selection.
 do
     local probe_box = CreateFrame("EditBox")
     probe_box:Hide()
     local m = getmetatable(probe_box).__index
-    m.SetCursorPosition = m.SetCursorPosition or function(self, pos) self.__cursorPos = pos end
-    m.GetCursorPosition = m.GetCursorPosition or function(self)
-        return self.__cursorPos or string.len(self:GetText() or "")
+    m.SetCursorPosition = function(self, pos)
+        pos = tonumber(pos)
+        if not pos then error("Usage: EditBox:SetCursorPosition(position)", 2) end
+        __classicapi_caret(self, pos)
+    end
+    m.GetCursorPosition = function(self) return (__classicapi_caret(self)) end
+    m.GetUTF8CursorPosition = function(self)
+        local _, chars = __classicapi_caret(self)
+        return chars
     end
 end
 

@@ -1,0 +1,566 @@
+//! The later clients' widget state the core acts on: StatusBar fill modes, clipping and fading
+//! frames, clamp insets, the click and motion halves of the mouse, position animations, tiled
+//! textures and the edit box caret. The Lua halves (`ref_widgets_flags.lua`, `ref_animation.lua`,
+//! `capi_natives.lua`) check the arguments and keep what the getters answer.
+
+use mlua::{Lua, Table, Value};
+
+use crate::layout::Point;
+use crate::order::ZTarget;
+use crate::script::object::frame_handle_of;
+use crate::script::octo_draw::AnimOp;
+use crate::script::region::region_handle_of;
+use crate::script::{statusbar, Model};
+use crate::widget::{FrameHandle, KindState};
+
+fn model_mut(lua: &Lua) -> mlua::AppDataRefMut<'_, Model> {
+    lua.app_data_mut::<Model>().expect("model app_data")
+}
+
+/// The frame, or the texture or font string, `this` wraps.
+fn target_of(lua: &Lua, this: &Table) -> Option<ZTarget> {
+    match frame_handle_of(lua, this) {
+        Ok(h) => Some(ZTarget::Frame(h)),
+        Err(_) => region_handle_of(lua, this).ok().map(ZTarget::Region),
+    }
+}
+
+/// Every region at or below `target` draws again.
+fn repaint(model: &mut Model, target: ZTarget) {
+    match target {
+        ZTarget::Region(rh) => model.paint_dirty_regions.push(rh),
+        ZTarget::Frame(h) => {
+            let mut stack = vec![h];
+            let mut regions = Vec::new();
+            while let Some(h) = stack.pop() {
+                let Some(f) = model.arena.frame(h) else { continue };
+                regions.extend(f.regions.iter().copied());
+                stack.extend(f.children.iter().copied());
+            }
+            model.paint_dirty_regions.extend(regions);
+        }
+    }
+}
+
+/// `ops` as `ref_animation.lua` writes them, flat: 1, x, y; 2, point, x, y, scale x, scale y;
+/// 3, point, x, y, radians.
+fn read_ops(flat: &[f32]) -> Vec<AnimOp> {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let point = |v: f32| Point::from_id(v as u8).unwrap_or(Point::Center);
+    let mut out = Vec::new();
+    let mut at = flat;
+    loop {
+        at = match *at {
+            [k, x, y, ref rest @ ..] if k == 1.0 => {
+                out.push(AnimOp::Move(x, y));
+                rest
+            }
+            [k, p, x, y, sx, sy, ref rest @ ..] if k == 2.0 => {
+                out.push(AnimOp::Scale(point(p), [x, y], [sx, sy]));
+                rest
+            }
+            [k, p, x, y, radians, ref rest @ ..] if k == 3.0 => {
+                out.push(AnimOp::Turn(point(p), [x, y], radians));
+                rest
+            }
+            _ => return out,
+        };
+    }
+}
+
+pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+    // With ClassicAPI on, every bar's fill moves its texture (statusbar/Fill.cpp).
+    model_mut(lua).octo_bar_fill.get_or_insert_with(Default::default);
+    let g = lua.globals();
+    // __classicapi_bar_mode(bar, "reverse"|"rotates"|"style", value)
+    g.set(
+        "__classicapi_bar_mode",
+        lua.create_function(|lua, (bar, mode, value): (Table, String, u8)| {
+            let h = frame_handle_of(lua, &bar)?;
+            let mut model = model_mut(lua);
+            statusbar::octo_set_mode(&mut model, h, |m| match mode.as_str() {
+                "reverse" => m.reverse = value != 0,
+                "rotates" => m.rotates = value != 0,
+                _ => m.style = value,
+            });
+            model.paint_full_dirty = true;
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_clips_children(frame, on) (frame/ClipChildren.cpp): also the mouse's clip.
+    g.set(
+        "__classicapi_clips_children",
+        lua.create_function(|lua, (frame, on): (Table, bool)| {
+            let h = frame_handle_of(lua, &frame)?;
+            let mut model = model_mut(lua);
+            if on {
+                model.octo_clip_children.insert(h);
+            } else {
+                model.octo_clip_children.remove(&h);
+            }
+            model.hover_cache = None;
+            model.paint_full_dirty = true;
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_alpha_gradient(frame [, left, top, right, bottom]): no lengths clear it.
+    g.set(
+        "__classicapi_alpha_gradient",
+        lua.create_function(
+            |lua, (frame, l, t, r, b): (Table, Option<f32>, Option<f32>, Option<f32>, Option<f32>)| {
+                let h = frame_handle_of(lua, &frame)?;
+                let mut model = model_mut(lua);
+                match (l, t, r, b) {
+                    (Some(l), Some(t), Some(r), Some(b)) => {
+                        model.octo_alpha_gradients.insert(h, [l, t, r, b]);
+                    }
+                    _ => {
+                        model.octo_alpha_gradients.remove(&h);
+                    }
+                }
+                model.paint_full_dirty = true;
+                Ok(())
+            },
+        )?,
+    )?;
+    // __classicapi_clamp_insets(frame, left, right, top, bottom) (frame/ClampRectInsets.cpp)
+    g.set(
+        "__classicapi_clamp_insets",
+        lua.create_function(|lua, (frame, l, r, t, b): (Table, f32, f32, f32, f32)| {
+            let h = frame_handle_of(lua, &frame)?;
+            let mut model = model_mut(lua);
+            let input = model.layout_inputs.entry(h).or_default();
+            let insets = [l, r, t, b];
+            let changed = input.clamp_insets != insets;
+            input.clamp_insets = insets;
+            model.invalidate_frame(h, changed);
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_mouse_halves(frame) -> takes clicks, takes motion: the mouse bit and its halves.
+    g.set(
+        "__classicapi_mouse_halves",
+        lua.create_function(|lua, frame: Table| {
+            let h = frame_handle_of(lua, &frame)?;
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            let bit = model.arena.is_mouse_enabled(h);
+            Ok((
+                bit && !model.octo_click_off.contains(&h),
+                bit && !model.octo_motion_off.contains(&h),
+            ))
+        })?,
+    )?;
+    // __classicapi_set_mouse_halves(frame, click, motion): SetHalves past the mouse bit, which Lua
+    // has set. A frame that loses its clicks leaves the press it holds.
+    g.set(
+        "__classicapi_set_mouse_halves",
+        lua.create_function(|lua, (frame, click, motion): (Table, bool, bool)| {
+            let h = frame_handle_of(lua, &frame)?;
+            let mut model = model_mut(lua);
+            let set = |s: &mut std::collections::HashSet<FrameHandle>, off: bool| {
+                if off {
+                    s.insert(h)
+                } else {
+                    s.remove(&h)
+                }
+            };
+            let bit = click || motion;
+            let lost_click = set(&mut model.octo_click_off, bit && !click) && bit && !click;
+            set(&mut model.octo_motion_off, bit && !motion);
+            if lost_click {
+                if model.mouse_capture == Some(h) {
+                    model.mouse_capture = None;
+                }
+                for pressed in model.mouse_down_on.values_mut() {
+                    if *pressed == Some(h) {
+                        *pressed = None;
+                    }
+                }
+            }
+            model.hover_cache = None;
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_pass_buttons(frame, names): the buttons it lets through; none clears the list.
+    g.set(
+        "__classicapi_pass_buttons",
+        lua.create_function(|lua, (frame, names): (Table, Vec<String>)| {
+            let h = frame_handle_of(lua, &frame)?;
+            let mut model = model_mut(lua);
+            if names.is_empty() {
+                model.octo_pass_buttons.remove(&h);
+            } else {
+                model.octo_pass_buttons.insert(h, names);
+            }
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_anim_pose(object, ops): what the playing position animations do to its draw.
+    g.set(
+        "__classicapi_anim_pose",
+        lua.create_function(|lua, (object, flat): (Table, Option<Vec<f32>>)| {
+            let Some(target) = target_of(lua, &object) else { return Ok(()) };
+            let ops = flat.map(|f| read_ops(&f)).unwrap_or_default();
+            let mut model = model_mut(lua);
+            if model.octo_anim_poses.get(&target).map_or(&[][..], |v| v) == ops.as_slice() {
+                return Ok(());
+            }
+            if ops.is_empty() {
+                model.octo_anim_poses.remove(&target);
+            } else {
+                model.octo_anim_poses.insert(target, ops);
+            }
+            repaint(&mut model, target);
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_tile(texture, x, y) (texture/Tile.cpp): ExtractedQuad::tile.
+    g.set(
+        "__classicapi_tile",
+        lua.create_function(|lua, (tex, x, y): (Table, f32, f32)| {
+            let rh = region_handle_of(lua, &tex)?;
+            let mut model = model_mut(lua);
+            if x == 0.0 && y == 0.0 {
+                model.octo_tiles.remove(&rh);
+            } else {
+                model.octo_tiles.insert(rh, [x, y]);
+            }
+            repaint(&mut model, ZTarget::Region(rh));
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_atlas(texture, left, right, top, bottom) (texture/Atlas.cpp): the part of the
+    // file it shows now that its atlas is, for the fill of a bar texture.
+    g.set(
+        "__classicapi_atlas",
+        lua.create_function(|lua, (tex, l, r, t, b): (Table, f32, f32, f32, f32)| {
+            let rh = region_handle_of(lua, &tex)?;
+            let mut model = model_mut(lua);
+            let file = model
+                .region_data
+                .get(&rh)
+                .and_then(|d| d.tex.path().clone());
+            match file {
+                Some(file) => drop(model.octo_atlas_parts.insert(rh, ([l, r, t, b], file))),
+                None => drop(model.octo_atlas_parts.remove(&rh)),
+            }
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_max_lines(string, count): the engine's own line cap, which 1.12 only reads from
+    // XML; 0 is none.
+    g.set(
+        "__classicapi_max_lines",
+        lua.create_function(|lua, (string, count): (Table, u32)| {
+            crate::script::region::apply_wrap_attrs(lua, &string, None, Some(count))
+        })?,
+    )?;
+    // __classicapi_caret(box [, byte]) -> byte offset, characters before it (editbox/Methods.cpp).
+    // A byte offset moves the caret there and drops the selection.
+    g.set(
+        "__classicapi_caret",
+        lua.create_function(|lua, (frame, to): (Table, Option<f64>)| {
+            let h = frame_handle_of(lua, &frame)?;
+            let mut model = model_mut(lua);
+            let Some(KindState::EditBox(eb)) = model.arena.frame_mut(h).map(|f| &mut f.kind_state)
+            else {
+                return Ok((Value::Nil, Value::Nil));
+            };
+            if let Some(to) = to {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                eb.move_caret_to(to.max(0.0) as usize, false);
+                eb.dirty |= crate::widget::EditBoxState::DIRTY_CURSOR;
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let num = |n: usize| Value::Number(n as f64);
+            let at = eb.cursor.min(eb.text.len());
+            Ok((num(at), num(eb.text[..at].chars().count())))
+        })?,
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ops_read_back_in_order() {
+        let ops = read_ops(&[1.0, 2.0, 3.0, 2.0, 7.0, 0.0, 0.0, 1.5, 1.5, 3.0, 4.0, 1.0, 0.0, 0.5]);
+        assert_eq!(
+            ops,
+            [
+                AnimOp::Move(2.0, 3.0),
+                AnimOp::Scale(Point::Bottom, [0.0; 2], [1.5, 1.5]),
+                AnimOp::Turn(Point::Center, [1.0, 0.0], 0.5),
+            ]
+        );
+        assert!(read_ops(&[]).is_empty());
+    }
+
+    use crate::script::{PointerTarget, QuadContent, UiScript};
+
+    fn vm(lua: &str) -> UiScript {
+        let mut s = UiScript::new().unwrap();
+        s.set_screen_size(1024.0, 768.0);
+        s.run(lua).unwrap();
+        s.tick(0.0);
+        s.resolve();
+        s
+    }
+
+    /// The drawn quad of the texture with file `path`, rounded: left, right, bottom, top.
+    fn quad(s: &mut UiScript, path: &str) -> crate::script::ExtractedQuad {
+        s.resolve();
+        s.extract()
+            .into_iter()
+            .find(|q| matches!(&q.content, QuadContent::Texture { path: Some(p), .. } if p.contains(path)))
+            .expect("the texture draws")
+    }
+
+    fn edges(q: &crate::script::ExtractedQuad) -> [f32; 4] {
+        let r = q.rect.unwrap();
+        [r.left, r.right, r.bottom, r.top].map(|v| (v * 100.0).round() / 100.0)
+    }
+
+    const BAR: &str = r#"
+        bar = CreateFrame("StatusBar", nil, UIParent)
+        bar:SetPoint("BOTTOMLEFT", nil, "BOTTOMLEFT", 100, 100)
+        bar:SetWidth(200) bar:SetHeight(20)
+        bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+        bar:SetMinMaxValues(0, 100) bar:SetValue(25)
+        mark = bar:CreateTexture(nil, "OVERLAY")
+        mark:SetTexture("Interface\\Icons\\Spark")
+        mark:SetPoint("LEFT", bar:GetStatusBarTexture(), "RIGHT", 0, 0)
+        mark:SetWidth(10) mark:SetHeight(10)
+    "#;
+
+    #[test]
+    fn a_region_on_the_bar_texture_rides_the_fill() {
+        let mut s = vm(BAR);
+        assert_eq!(edges(&quad(&mut s, "Spark")), [150.0, 160.0, 105.0, 115.0]);
+        s.run("bar:SetValue(75)").unwrap();
+        s.tick(0.0);
+        assert_eq!(edges(&quad(&mut s, "Spark")), [250.0, 260.0, 105.0, 115.0]);
+        s.run("bar:SetReverseFill(true)").unwrap();
+        s.tick(0.0);
+        assert_eq!(edges(&quad(&mut s, "UI-StatusBar")), [150.0, 300.0, 100.0, 120.0]);
+        s.run("bar:SetReverseFill(false) bar:SetFillStyle('CENTER')").unwrap();
+        s.tick(0.0);
+        assert_eq!(edges(&quad(&mut s, "UI-StatusBar")), [125.0, 275.0, 100.0, 120.0]);
+        s.run("bar:SetFillStyle('STANDARD') bar:SetWidth(100)").unwrap();
+        s.tick(0.0);
+        assert_eq!(edges(&quad(&mut s, "Spark"))[0], 175.0, "a new size lays it out again");
+    }
+
+    /// An atlas is one sprite of a sheet, and the fill crops inside the sprite until the texture
+    /// shows another file.
+    #[test]
+    fn an_atlas_bar_fills_inside_its_sprite() {
+        let mut s = vm(BAR);
+        s.run(
+            r#"C_Texture.RegisterAtlas("octo-test-bar", "Interface\\Octo\\Sheet", 64, 16, 0.5, 1, 0.25, 0.5)
+            bar:GetStatusBarTexture():SetAtlas("octo-test-bar") bar:SetValue(50)"#,
+        )
+        .unwrap();
+        s.tick(0.0);
+        let coords = |s: &mut UiScript, file: &str| match quad(s, file).content {
+            QuadContent::Texture { tex_coords, .. } => tex_coords.unwrap().edges(),
+            _ => unreachable!(),
+        };
+        assert_eq!(coords(&mut s, "Sheet"), [0.5, 0.75, 0.25, 0.5]);
+        s.run(r#"bar:SetStatusBarTexture("Interface\\Octo\\Plain") bar:SetValue(25)"#).unwrap();
+        s.tick(0.0);
+        assert_eq!(coords(&mut s, "Plain"), [0.0, 0.25, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn a_clipping_frame_cuts_the_draw_and_the_mouse() {
+        let mut s = vm(
+            r#"
+            clip = CreateFrame("Frame", nil, UIParent)
+            clip:SetPoint("BOTTOMLEFT", nil, "BOTTOMLEFT", 0, 0)
+            clip:SetWidth(100) clip:SetHeight(100)
+            clip:SetClipsChildren(true)
+            clip:SetAlphaGradient(0, { x = 40, y = 0 })
+            inner = CreateFrame("Button", "Inner", clip)
+            inner:SetPoint("BOTTOMLEFT", clip, "BOTTOMLEFT", 50, 0)
+            inner:SetWidth(100) inner:SetHeight(100)
+            local t = inner:CreateTexture(nil, "ARTWORK")
+            t:SetTexture("Interface\\Icons\\Cut") t:SetAllPoints(inner)
+        "#,
+        );
+        let q = quad(&mut s, "Cut");
+        let c = q.clip.expect("clipped");
+        assert_eq!(
+            [c.left, c.right, c.bottom, c.top].map(f32::round),
+            [0.0, 100.0, 0.0, 100.0]
+        );
+        let f = q.fade.expect("faded");
+        assert_eq!(f.rect.right.round(), 100.0);
+        assert_eq!(f.lengths.map(f32::round), [40.0, 0.0, 0.0, 0.0]);
+        assert_eq!(s.hit_test_name(75.0, 50.0).as_deref(), Some("Inner"));
+        assert_eq!(s.hit_test_name(125.0, 50.0), None, "outside the clip");
+        s.run("clip:SetClipsChildren(false) clip:ClearAlphaGradient()").unwrap();
+        let q = quad(&mut s, "Cut");
+        assert!(q.clip.is_none() && q.fade.is_none());
+        assert_eq!(s.hit_test_name(125.0, 50.0).as_deref(), Some("Inner"));
+    }
+
+    #[test]
+    fn a_press_goes_past_the_buttons_a_frame_lets_through() {
+        let mut s = vm(
+            r#"
+            got = {}
+            local function button(name, parent)
+                local b = CreateFrame("Button", name, parent)
+                b:SetPoint("BOTTOMLEFT", nil, "BOTTOMLEFT", 0, 0)
+                b:SetWidth(100) b:SetHeight(100)
+                b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+                b:SetScript("OnClick", function() table.insert(got, name .. arg1) end)
+                b:SetScript("OnEnter", function() table.insert(got, name .. "Enter") end)
+                return b
+            end
+            under = button("Under", UIParent)
+            icon = button("Icon", under)
+            icon:SetPassThroughButtons("LeftButton")
+        "#,
+        );
+        s.mouse_move(50.0, 50.0);
+        for b in ["LeftButton", "RightButton"] {
+            s.mouse_button_to(50.0, 50.0, b, true);
+            s.mouse_button_to(50.0, 50.0, b, false);
+        }
+        let got = |s: &mut UiScript| s.eval::<String>("local t = table.concat(got, ' ') got = {} return t").unwrap();
+        assert_eq!(got(&mut s), "IconEnter UnderLeftButton IconRightButton");
+
+        // Clicks off, motion on: it has the hover and no press.
+        s.run("icon:SetPassThroughButtons() icon:SetMouseClickEnabled(false)").unwrap();
+        assert_eq!(s.eval::<bool>("return icon:IsMouseMotionEnabled() and not icon:IsMouseClickEnabled() and icon:IsMouseEnabled() == nil").unwrap(), true);
+        s.mouse_button_to(50.0, 50.0, "RightButton", true);
+        s.mouse_button_to(50.0, 50.0, "RightButton", false);
+        assert_eq!(got(&mut s), "UnderRightButton");
+        // Motion off too: the mouse is off, and the hover moves on.
+        s.run("icon:SetMouseMotionEnabled(false)").unwrap();
+        s.mouse_move(51.0, 50.0);
+        assert_eq!(got(&mut s), "UnderEnter");
+        // EnableMouse turns both on again.
+        s.run("icon:EnableMouse(true)").unwrap();
+        s.mouse_move(50.0, 50.0);
+        assert_eq!(
+            s.mouse_button_to(50.0, 50.0, "LeftButton", true),
+            PointerTarget::Ui
+        );
+        s.mouse_button_to(50.0, 50.0, "LeftButton", false);
+        assert_eq!(got(&mut s), "IconEnter IconLeftButton");
+    }
+
+    #[test]
+    fn a_scale_animation_moves_the_draw_and_not_the_rect() {
+        let mut s = vm(
+            r#"
+            f = CreateFrame("Frame", nil, UIParent)
+            f:SetPoint("BOTTOMLEFT", nil, "BOTTOMLEFT", 100, 100)
+            f:SetWidth(40) f:SetHeight(40)
+            t = f:CreateTexture(nil, "ARTWORK")
+            t:SetTexture("Interface\\Icons\\Zoom") t:SetAllPoints(f)
+            g = t:CreateAnimationGroup()
+            local a = g:CreateAnimation("Scale")
+            a:SetDuration(1) a:SetScale(2, 2)
+            g:SetIgnoreFramerateThrottle(true)
+            g:Play(false, 0.5)
+        "#,
+        );
+        assert_eq!(edges(&quad(&mut s, "Zoom")), [90.0, 150.0, 90.0, 150.0]);
+        assert_eq!(s.eval::<f64>("return t:GetWidth()").unwrap().round(), 40.0);
+        s.run("g:Stop()").unwrap();
+        assert_eq!(edges(&quad(&mut s, "Zoom")), [100.0, 140.0, 100.0, 140.0]);
+        // A group on the frame moves everything below it.
+        s.run(
+            r#"g = f:CreateAnimationGroup()
+            local a = g:CreateAnimation("Translation") a:SetDuration(2) a:SetOffset(0, 20)
+            g:Play(false, 1)"#,
+        )
+        .unwrap();
+        assert_eq!(edges(&quad(&mut s, "Zoom")), [100.0, 140.0, 110.0, 150.0]);
+    }
+
+    #[test]
+    fn a_vertex_colour_loop_restarts_at_an_offset() {
+        let s = vm(
+            r#"
+            f = CreateFrame("Frame", nil, UIParent)
+            t = f:CreateTexture(nil, "ARTWORK")
+            g = t:CreateAnimationGroup()
+            local function step(order, from, to)
+                local a = g:CreateAnimation("VertexColor")
+                a:SetOrder(order) a:SetDuration(1)
+                a:SetStartColor(CreateColor(from, 0, 0, 1)) a:SetEndColor(CreateColor(to, 0, 0, 1))
+            end
+            step(1, 0, 1) step(2, 1, 0)
+            g:SetLooping("REPEAT")
+            g:Restart(false, 2.5)
+            elapsed = g:GetElapsed()
+            r = t:GetVertexColor()
+            g:RemoveAnimations()
+            left = { g:GetAnimations() }
+        "#,
+        );
+        assert!((s.eval::<f64>("return elapsed").unwrap() - 0.5).abs() < 1e-6);
+        assert!((s.eval::<f64>("return r").unwrap() - 0.5).abs() < 0.01);
+        assert!(s.eval::<bool>("return table.getn(left) == 0 and not g:IsPlaying()").unwrap());
+    }
+
+    #[test]
+    fn the_caret_reads_in_bytes_and_characters() {
+        let s = vm(
+            r#"e = CreateFrame("EditBox", nil, UIParent) e:SetText("h\195\169llo") e:SetCursorPosition(3)"#,
+        );
+        assert!(s
+            .eval::<bool>("return e:GetCursorPosition() == 3 and e:GetUTF8CursorPosition() == 2")
+            .unwrap());
+    }
+
+    #[test]
+    fn a_clamped_frame_keeps_its_insets_on_the_screen() {
+        let mut s = vm(
+            r#"
+            f = CreateFrame("Frame", nil, UIParent)
+            f:SetWidth(100) f:SetHeight(50)
+            f:SetPoint("TOP", nil, "TOP", 0, 10)
+            f:SetClampedToScreen(true)
+            f:SetClampRectInsets(0, 0, 16, 0)
+        "#,
+        );
+        s.resolve();
+        assert_eq!(s.eval::<f64>("return math.floor(f:GetTop() + 0.5)").unwrap(), 752.0);
+    }
+
+    #[test]
+    fn the_xml_attributes_reach_the_widgets() {
+        let s = vm("");
+        let doc = crate::framexml::parse(
+            r#"<Ui>
+              <StatusBar name="XmlBar" rotatesTexture="true" reverseFill="true" fillStyle="CENTER"/>
+              <Frame name="XmlClip" clipChildren="true" enableMouseMotion="true" passThroughButtons="LeftButton, RightButton">
+                <Layers><Layer>
+                  <FontString name="XmlOne" wordwrap="false"/>
+                  <Texture name="XmlTile" horizTile="true"/>
+                </Layer></Layers>
+              </Frame>
+            </Ui>"#,
+        )
+        .unwrap();
+        let report = crate::loader::load_in(&s, &doc, "Test.xml", &|_: &str| None);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        for lua in [
+            "XmlBar:GetRotatesTexture() and XmlBar:GetReverseFill() and XmlBar:GetFillStyle() == 2",
+            "XmlClip:DoesClipChildren()",
+            "XmlClip:IsMouseMotionEnabled() and not XmlClip:IsMouseClickEnabled()",
+            "XmlOne:CanWordWrap() == nil",
+            "XmlTile:GetHorizTile() and not XmlTile:GetVertTile()",
+        ] {
+            assert!(s.eval::<bool>(&format!("return ({lua}) and true or false")).unwrap(), "{lua}");
+        }
+    }
+}

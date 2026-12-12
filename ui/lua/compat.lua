@@ -302,14 +302,7 @@ do
         methods.SetIgnoreParentScale = methods.SetIgnoreParentScale or noop
         methods.SetSnapToPixelGrid = methods.SetSnapToPixelGrid or noop
         methods.SetTexelSnappingBias = methods.SetTexelSnappingBias or noop
-        methods.SetPassThroughButtons = methods.SetPassThroughButtons or noop
         methods.SetPropagateKeyboardInput = methods.SetPropagateKeyboardInput or noop
-        if methods.EnableMouse then
-            methods.SetMouseClickEnabled = methods.SetMouseClickEnabled
-                or function(self, on) self:EnableMouse(on) end
-            methods.SetMouseMotionEnabled = methods.SetMouseMotionEnabled
-                or function(self, on) self:EnableMouse(on) end
-        end
         if methods.SetTextFontObject and not methods.SetNormalFontObject then
             methods.SetNormalFontObject = function(self, font) return self:SetTextFontObject(font) end
             methods.GetNormalFontObject = methods.GetNormalFontObject
@@ -533,6 +526,10 @@ do
             return name_of(link), link, id
         end
         methods.HasItem = function(self) return self.__classicapi_item ~= nil end
+        methods.HasSpell = function(self)
+            local _, _, id = self:GetSpell()
+            return id ~= nil
+        end
         methods.HasUnit = function(self) return self.__classicapi_unit ~= nil end
         -- SetUnitAura(unit, index, filter) and the by-instance-ID forms, over SetUnitBuff /
         -- SetUnitDebuff. An instance ID is the aura's slot + 1: buffs 1-32, debuffs 33-48.

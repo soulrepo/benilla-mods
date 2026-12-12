@@ -1,4 +1,4 @@
-From e91b8d52c1964a64bdd8eff383a7434d6c80cae4 Mon Sep 17 00:00:00 2001
+From a7ace6ca07eee7f6492a29c2a05f3b7363421552 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 16:38:12 +0100
 Subject: [PATCH] octo/classicapi: FontString SetWordWrap/CanWordWrap and
@@ -115,10 +115,10 @@ index b96c9c724..ffa4e1457 100644
                      other => {
                          lua.app_data_mut::<Model>()
 diff --git a/crates/benilla-ui/src/script/types.rs b/crates/benilla-ui/src/script/types.rs
-index a94bafc6d..aa36a2e2d 100644
+index 199debeab..cfbf75598 100644
 --- a/crates/benilla-ui/src/script/types.rs
 +++ b/crates/benilla-ui/src/script/types.rs
-@@ -486,6 +486,9 @@ pub(crate) struct RegionData {
+@@ -480,6 +480,9 @@ pub(crate) struct RegionData {
      /// XML `maxLines` (`0x7710b2`-`0x7710cd`, `+0x128`), 0 for none: the ellipsis truncate fits the
      /// text into that many lines, with or without a height (`0x771ec0`).
      pub(crate) max_lines: u32,
@@ -128,7 +128,7 @@ index a94bafc6d..aa36a2e2d 100644
      /// The client's dword at `CSimpleFontString+0x120`: bits 0-2 horizontal, 3-5 vertical, `0x212`
      /// from the constructor. A cleared axis answers `"UNKNOWN"` to the getter and draws centred.
      pub(crate) justify: crate::justify::Justify,
-@@ -639,6 +642,12 @@ impl MeasuredText {
+@@ -633,6 +636,12 @@ impl MeasuredText {
  }
  
  impl RegionData {
@@ -141,7 +141,7 @@ index a94bafc6d..aa36a2e2d 100644
      /// Write the one vertex colour (`0x77f750`), which collapses a gradient's four (`0x77f87f`).
      /// With no colour yet, white at alpha 254 or more stores nothing (`0x77f766`-`0x77f77c`), so
      /// the slot keeps reading opaque white.
-@@ -730,7 +739,7 @@ impl RegionData {
+@@ -724,7 +733,7 @@ impl RegionData {
          self.font_shadow.map(|s| s.offset[0]).hash(&mut hasher);
          // The flag moves the wrap and `maxLines` the cut text the height is measured from.
          self.non_space_wrap.hash(&mut hasher);

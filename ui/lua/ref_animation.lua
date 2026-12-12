@@ -2,9 +2,10 @@
 -- Animation groups: `CreateAnimationGroup` on frames, textures and font strings, the group and
 -- animation objects under it, and the clock that advances them.
 --
--- What moves: time, progress, loops and every script are real, and an `Alpha` animation writes
--- its region's alpha. `Translation`, `Scale`, `Rotation` and `Path` keep their timing and their
--- scripts and draw nothing: the paint pass has no per-region offset, scale or turn to give them.
+-- An `Alpha` animation writes its region's alpha, a `VertexColor` one its colour, a `FlipBook` and
+-- a `TextureCoord` one its texture coordinates. `Translation`, `Scale`, `Rotation` and `Path` move
+-- what the region, or everything below the frame, draws (`__classicapi_anim_pose`, ui/widgets.rs),
+-- and never a rect a script or an anchor reads. Semantics after ClassicAPI's animation/*.cpp.
 --
 -- The clock is one frame with an `OnUpdate`, made on the first `Play` and holding the script
 -- only while some group is playing. With nothing playing there is no handler and no cost.
@@ -33,8 +34,13 @@ end
 
 local TYPES = {
     animation = "Animation", alpha = "Alpha", translation = "Translation", scale = "Scale",
-    rotation = "Rotation", path = "Path",
+    rotation = "Rotation", path = "Path", vertexcolor = "VertexColor", flipbook = "FlipBook",
+    texturecoord = "TextureCoordTranslation",
 }
+-- The kinds that move a draw, and the points as the core numbers them.
+local MOVES = { Translation = true, Scale = true, Rotation = true, Path = true }
+local POINTS = { TOPLEFT = 0, TOP = 1, TOPRIGHT = 2, LEFT = 3, CENTER = 4, RIGHT = 5,
+    BOTTOMLEFT = 6, BOTTOM = 7, BOTTOMRIGHT = 8 }
 local GROUP_SCRIPTS = {
     onload = true, onplay = true, onpause = true, onstop = true, onfinished = true,
     onloop = true, onupdate = true,
@@ -271,8 +277,197 @@ local function hold(group)
     end
 end
 
+-- region -> the playing groups that move it, oldest first, each with its moves
+local posed = setmetatable({}, { __mode = "k" })
+
+local function pushPose(region)
+    local list, all = posed[region], nil
+    for i = 1, list and getn(list) or 0 do
+        local ops = list[i].ops
+        if not all then
+            all = ops
+        elseif getn(ops) > 0 then
+            local joined = {}
+            for k = 1, getn(all) do joined[k] = all[k] end
+            for k = 1, getn(ops) do insert(joined, ops[k]) end
+            all = joined
+        end
+    end
+    __classicapi_anim_pose(region, all)
+end
+
+-- The offset of a Path at progress `p`: straight lines from 0 through its points, or with the
+-- SMOOTH curve a Catmull-Rom spline (animation/Path.cpp).
+local function along(a, p)
+    local points = a.__points
+    local count = getn(points)
+    if count == 0 then return 0, 0 end
+    local t = p < 0 and -p or p
+    -- 4.3.4 rounds to 1/128 before it truncates.
+    local index = math.floor(math.floor(count * t * 128 + 0.5) / 128)
+    local x, y
+    local function at(i)
+        if i < 1 then return 0, 0 end
+        return points[i].__x, points[i].__y
+    end
+    if index >= count then
+        x, y = at(count)
+    else
+        local x1, y1 = at(index)
+        local x2, y2 = at(index + 1)
+        local f = count * t - index
+        if a.__curve == "SMOOTH" and count > 1 then
+            local x0, y0, x3, y3
+            if index == 0 then x0, y0 = -x2, -y2 else x0, y0 = at(index - 1) end
+            if index == count - 1 and index ~= 0 then
+                x3, y3 = x2 * 2 - x1, y2 * 2 - y1
+            else
+                x3, y3 = at(index + 2)
+            end
+            local function spline(p0, p1, p2, p3)
+                return ((p2 - p0) * f + p1 * 2 + (p0 * 2 - p1 * 5 + p2 * 4 - p3) * f * f
+                    + (p1 * 3 - p0 - p2 * 3 + p3) * f * f * f) * 0.5
+            end
+            x, y = spline(x0, x1, x2, x3), spline(y0, y1, y2, y3)
+        else
+            x, y = x1 + (x2 - x1) * f, y1 + (y2 - y1) * f
+        end
+    end
+    if p < 0 then return -x, -y end
+    return x, y
+end
+
+local function addOp(ops, a)
+    local kind, p = a.__kind, a.__smooth
+    if kind == "Translation" then
+        insert(ops, 1) insert(ops, (a.__x or 0) * p) insert(ops, (a.__y or 0) * p)
+    elseif kind == "Path" then
+        local x, y = along(a, p)
+        insert(ops, 1) insert(ops, x) insert(ops, y)
+    else
+        local o = a.__origin
+        insert(ops, kind == "Scale" and 2 or 3)
+        insert(ops, o and POINTS[o[1]] or 4)
+        insert(ops, o and o[2] or 0)
+        insert(ops, o and o[3] or 0)
+        if kind == "Scale" then
+            local fx, fy = a.__fromX or 1, a.__fromY or 1
+            insert(ops, fx + ((a.__toX or 1) - fx) * p)
+            insert(ops, fy + ((a.__toY or 1) - fy) * p)
+        else
+            insert(ops, (a.__radians or 0) * p)
+        end
+    end
+end
+
+-- Each blended channel as the client blends its byte: the start at 0, the end at 255, else
+-- start + ((end - start) * t >> 8).
+local function blend(from, to, t)
+    if t <= 0 then return from / 255 end
+    if t >= 255 then return to / 255 end
+    return (from + math.floor((to - from) * t / 256)) / 255
+end
+
+-- Adds an offset to the coordinates of the texture, or of every texture below the frame; they go
+-- back when the group ends.
+local function slide(group, region, u, v)
+    if region.SetTexCoord and region.GetTexCoord then
+        group.__coords = group.__coords or {}
+        local at = group.__coords[region]
+        if not at then
+            at = { base = { region:GetTexCoord() }, u = 0, v = 0 }
+            if getn(at.base) < 8 then return end
+            group.__coords[region] = at
+        end
+        at.u, at.v = at.u + u, at.v + v
+    elseif region.GetRegions then
+        for _, r in ipairs({ region:GetRegions() }) do slide(group, r, u, v) end
+        for _, c in ipairs({ region:GetChildren() }) do slide(group, c, u, v) end
+    end
+end
+
+-- The placed progress of every animation but the Alpha ones, in order. An animation counts once
+-- its order has begun; one whose order is past stays at its end.
+local function apply(group)
+    local moved
+    for i = 1, getn(group.__animations) do
+        local a = group.__animations[i]
+        local kind, region = a.__kind, a.__region
+        if a.__local >= 0 and region then
+            if MOVES[kind] then
+                moved = moved or {}
+                local ops = moved[region]
+                if not ops then ops = {} moved[region] = ops end
+                addOp(ops, a)
+            elseif kind == "VertexColor" then
+                -- A frame has no vertex colour. The colour stays when the group ends.
+                if region.SetVertexColor and not region.GetFrameLevel then
+                    local s, e = a.__startColor, a.__endColor
+                    local t = math.floor(a.__smooth * 255)
+                    region:SetVertexColor(blend(s[1], e[1], t), blend(s[2], e[2], t),
+                        blend(s[3], e[3], t), blend(s[4], e[4], t))
+                end
+            elseif kind == "TextureCoordTranslation" then
+                slide(group, region, (a.__x or 0) * a.__smooth, (a.__y or 0) * a.__smooth)
+            elseif kind == "FlipBook" then
+                local rows, columns = a.__flip[1], a.__flip[2]
+                if region.SetTexCoord and rows > 0 and columns > 0 and a.__local >= a.__startDelay then
+                    local count = a.__flip[3] > 0 and a.__flip[3] or rows * columns
+                    local index = math.min(math.floor(count * a.__smooth), count - 1)
+                    local left = math.mod(index, columns) / columns
+                    local top = math.floor(index / columns) / rows
+                    region:SetTexCoord(left, left + 1 / columns, top, top + 1 / rows)
+                end
+            end
+        end
+    end
+    for texture, at in pairs(group.__coords or {}) do
+        local c = at.base
+        texture:SetTexCoord(c[1] + at.u, c[2] + at.v, c[3] + at.u, c[4] + at.v,
+            c[5] + at.u, c[6] + at.v, c[7] + at.u, c[8] + at.v)
+        at.u, at.v = 0, 0
+    end
+    local poses = group.__poses
+    if not moved and not poses then return end
+    poses = poses or {}
+    group.__poses = poses
+    for region in pairs(poses) do
+        if not (moved and moved[region]) then poses[region].ops = {} pushPose(region) end
+    end
+    for region, ops in pairs(moved or {}) do
+        local entry = poses[region]
+        if not entry then
+            entry = {}
+            poses[region] = entry
+            posed[region] = posed[region] or {}
+            insert(posed[region], entry)
+        end
+        entry.ops = ops
+        pushPose(region)
+    end
+end
+
+-- The draws go back to where the layout puts them.
+local function unpose(group)
+    local coords = group.__coords
+    group.__coords = nil
+    for texture, at in pairs(coords or {}) do texture:SetTexCoord(unpack(at.base)) end
+    local poses = group.__poses
+    if not poses then return end
+    group.__poses = nil
+    for region, entry in pairs(poses) do
+        local list = posed[region]
+        for i = getn(list), 1, -1 do
+            if list[i] == entry then remove(list, i) end
+        end
+        if getn(list) == 0 then posed[region] = nil end
+        pushPose(region)
+    end
+end
+
 -- Give the held alphas back. `keep` leaves each region at the alpha the group ended on.
 local function release(group, keep)
+    unpose(group)
     local holds = group.__holds
     if not holds then return end
     group.__holds = nil
@@ -292,6 +487,7 @@ end
 -- `Alpha` animation in order. One that adds a change always counts; one with a from and a to
 -- counts once its order has begun, and the last such one wins.
 local function paint(group)
+    apply(group)
     local holds = group.__holds
     if not holds then return end
     for region in pairs(holds) do
@@ -372,6 +568,38 @@ local function finish(group)
     fire(group, "onfinished", requested)
 end
 
+-- One update of a group by `elapsed` seconds (Group::DoGroupUpdateWork): its animations move by
+-- the step times the speed multiplier, through as many loops as the step holds. OnUpdate gets the
+-- step itself.
+local function step(group, elapsed)
+    if elapsed < 0 then elapsed = 0 elseif elapsed > 60 then elapsed = 60 end
+    local total, speed = group.__total, group.__speed
+    local left, done = elapsed * speed, false
+    repeat
+        group.__at = group.__at + left
+        left = group.__at - total
+        local ended = left >= 0
+        if ended then group.__at = total elseif group.__at < 0 then group.__at = 0 end
+        position(group)
+        paint(group)
+        animationScripts(group, elapsed)
+        if not ended or group.__state ~= "playing" then break end
+        if group.__looping == "NONE" or group.__pendingFinish then
+            done = true
+            break
+        end
+        -- The next loop: a bounce turns round, a repeat keeps its direction.
+        if group.__looping == "BOUNCE" then
+            group.__loopState = group.__loopState == "REVERSE" and "FORWARD" or "REVERSE"
+        end
+        group.__at = 0
+        rewind(group)
+        fire(group, "onloop", group.__loopState)
+    until left <= 0.0001 or total <= 0.0001 or group.__state ~= "playing"
+    fire(group, "onupdate", elapsed)
+    if done and group.__state == "playing" then finish(group) end
+end
+
 advance = function(group, elapsed)
     local owner = group.__owner
     -- A group on a region that is not on screen waits for it.
@@ -386,27 +614,7 @@ advance = function(group, elapsed)
         group.__carried = 0
     end
 
-    group.__at = group.__at + elapsed
-    local total = group.__total
-    local ended = group.__at >= total
-    if ended then group.__at = total end
-    position(group)
-    paint(group)
-    animationScripts(group, elapsed)
-    fire(group, "onupdate", elapsed)
-    if not ended or group.__state ~= "playing" then return end
-
-    if group.__looping == "NONE" or group.__pendingFinish then
-        finish(group)
-        return
-    end
-    -- The next loop: a bounce turns round, a repeat keeps its direction.
-    if group.__looping == "BOUNCE" then
-        group.__loopState = group.__loopState == "REVERSE" and "FORWARD" or "REVERSE"
-    end
-    group.__at = 0
-    rewind(group)
-    fire(group, "onloop", group.__loopState)
+    step(group, elapsed)
 end
 
 -- ── Objects ──────────────────────────────────────────────────────────────────────────────────
@@ -577,19 +785,55 @@ local function newAnimation(group, kind, name)
     end
     if kind == "Scale" then
         local function floor001(v) v = num(v, 1) if v < 0.001 then v = 0.001 end return v end
-        function a.SetScale(self, x, y) self.__toX, self.__toY = floor001(x), floor001(y) end
+        -- SetScale grows from 1 to its value, whatever a SetScaleFrom set.
+        function a.SetScale(self, x, y)
+            self.__fromX, self.__fromY = 1, 1
+            self.__toX, self.__toY = floor001(x), floor001(y)
+        end
         function a.GetScale(self) return self.__toX or 1, self.__toY or 1 end
-        function a.SetScaleFrom(self, x, y) self.__fromX, self.__fromY = num(x, 1), num(y, 1) end
+        function a.SetScaleFrom(self, x, y) self.__fromX, self.__fromY = floor001(x), floor001(y) end
         function a.GetScaleFrom(self) return self.__fromX or 1, self.__fromY or 1 end
-        function a.SetScaleTo(self, x, y) self.__toX, self.__toY = num(x, 1), num(y, 1) end
+        function a.SetScaleTo(self, x, y) self.__toX, self.__toY = floor001(x), floor001(y) end
         function a.GetScaleTo(self) return self.__toX or 1, self.__toY or 1 end
         -- The later clients' spelling of the same two pairs.
         a.SetFromScale, a.GetFromScale = a.SetScaleFrom, a.GetScaleFrom
         a.SetToScale, a.GetToScale = a.SetScaleTo, a.GetScaleTo
     end
-    if kind == "Translation" then
+    if kind == "Translation" or kind == "TextureCoordTranslation" then
         function a.SetOffset(self, x, y) self.__x, self.__y = num(x, 0), num(y, 0) end
         function a.GetOffset(self) return self.__x or 0, self.__y or 0 end
+    end
+    if kind == "VertexColor" then
+        -- Kept as bytes, opaque white until set.
+        a.__startColor, a.__endColor = { 255, 255, 255, 255 }, { 255, 255, 255, 255 }
+        local function bytes(color, usage)
+            if type(color) ~= "table" or type(color.r) ~= "number" or type(color.g) ~= "number"
+                or type(color.b) ~= "number" or type(color.a) ~= "number" then
+                error(usage, 3)
+            end
+            local function byte(v)
+                if v < 0 then v = 0 elseif v > 1 then v = 1 end
+                return math.floor(v * 255 + 0.5)
+            end
+            return { byte(color.r), byte(color.g), byte(color.b), byte(color.a) }
+        end
+        local function color(c) return CreateColor(c[1] / 255, c[2] / 255, c[3] / 255, c[4] / 255) end
+        function a.SetStartColor(self, c) self.__startColor = bytes(c, "Usage: self:SetStartColor(color)") end
+        function a.SetEndColor(self, c) self.__endColor = bytes(c, "Usage: self:SetEndColor(color)") end
+        function a.GetStartColor(self) return color(self.__startColor) end
+        function a.GetEndColor(self) return color(self.__endColor) end
+    end
+    if kind == "FlipBook" then
+        a.__flip = { 0, 0, 0, 0, 0 }
+        for i, field in pairs({ "Rows", "Columns", "Frames", "FrameWidth", "FrameHeight" }) do
+            local at, name = i, "FlipBook" .. field
+            a["Set" .. name] = function(self, n)
+                n = tonumber(n)
+                if not n or n < 0 then error("Usage: self:Set" .. name .. "(value)", 2) end
+                self.__flip[at] = math.floor(n)
+            end
+            a["Get" .. name] = function(self) return self.__flip[at] end
+        end
     end
     if kind == "Path" then
         a.__points = {}
@@ -608,6 +852,8 @@ local function newAnimation(group, kind, name)
     -- An animation has no clock of its own: its play state is its group's.
     function a.Play(self) self.__group:Play() end
     function a.Stop(self) self.__group:Stop() end
+    function a.Restart(self, reverse, offset) self.__group:Restart(reverse, offset) end
+    function a.SetPlaying(self, play) self.__group:SetPlaying(play) end
     function a.Pause(self) self.__group:Pause() end
     function a.IsStopped(self) return self.__group.__state == "stopped" end
     function a.IsPaused(self) return self.__group.__state == "paused" end
@@ -659,6 +905,7 @@ local function newGroup(owner, name)
         __looping = "NONE",
         __loopState = "NONE",
         __state = "stopped",
+        __speed = 1,
         __at = 0,
         __total = 0,
         __starts = {},
@@ -696,17 +943,31 @@ local function newGroup(owner, name)
     function g.SetToFinalAlpha(self, keep) self.__finalAlpha = flag(keep) end
     function g.IsSetToFinalAlpha(self) return self.__finalAlpha or false end
 
-    -- From the start, forwards or backwards. A paused group goes on from where it stands.
-    function g.Play(self, reverse)
-        if self.__state == "playing" then return end
+    -- Play([reverse [, offset]]): from the start, forwards or backwards, `offset` seconds in. A
+    -- paused group goes on from where it stands. A playing one that does not loop turns round
+    -- where it is when asked the other way.
+    function g.Play(self, reverse, offset)
+        if getn(self.__animations) == 0 then return end
+        local way = flag(reverse) and "REVERSE" or "FORWARD"
+        if self.__state == "playing" then
+            if way ~= self.__loopState and self.__looping == "NONE" then
+                self.__loopState = way
+                self.__at = self.__total - self.__at
+                rewind(self)
+            end
+            return
+        end
+        offset = num(offset, 0)
         if self.__state == "paused" then
             self.__state = "playing"
             enlist(self)
+            fire(self, "onplay")
+            if offset > 0 and self.__state == "playing" then step(self, offset) end
             return
         end
         self.__starts, self.__total = layout(self)
         self.__state = "playing"
-        self.__loopState = flag(reverse) and "REVERSE" or "FORWARD"
+        self.__loopState = way
         self.__at = 0
         self.__carried = 0
         self.__pendingFinish = false
@@ -717,6 +978,7 @@ local function newGroup(owner, name)
         paint(self)
         enlist(self)
         fire(self, "onplay")
+        if offset > 0 and self.__total > 0.0001 and self.__state == "playing" then step(self, offset) end
     end
     function g.Pause(self)
         if self.__state ~= "playing" then return end
@@ -727,22 +989,42 @@ local function newGroup(owner, name)
     function g.Resume(self)
         if self.__state == "paused" then self:Play() end
     end
-    function g.Stop(self)
+    local function stop(self, requested)
         if self.__state == "stopped" then return end
         release(self, false)
         settle(self)
-        for i = 1, getn(self.__animations) do fire(self.__animations[i], "onstop", true) end
-        fire(self, "onstop", true)
+        for i = 1, getn(self.__animations) do fire(self.__animations[i], "onstop", requested) end
+        fire(self, "onstop", requested)
+    end
+    function g.Stop(self) stop(self, true) end
+    function g.SetPlaying(self, play)
+        if flag(play) then self:Play() else self:Stop() end
+    end
+    -- The group has no animations and no duration left; what it was playing stops.
+    function g.RemoveAnimations(self)
+        stop(self, false)
+        self.__animations = {}
+        self.__starts, self.__total = {}, 0
     end
     -- End at the end of the loop in hand, where a looping group would have gone round again.
     function g.Finish(self)
         if self.__state == "stopped" then return end
         self.__pendingFinish = true
     end
-    function g.Restart(self)
+    function g.Restart(self, reverse, offset)
         self:Stop()
-        self:Play()
+        self:Play(reverse, offset)
     end
+    function g.IsReverse(self) return self.__loopState == "REVERSE" end
+    function g.GetElapsed(self) return self.__at end
+    function g.SetAnimationSpeedMultiplier(self, speed)
+        speed = tonumber(speed)
+        if not speed then
+            error("Usage: self:SetAnimationSpeedMultiplier(animationSpeedMultiplier)", 2)
+        end
+        self.__speed = speed
+    end
+    function g.GetAnimationSpeedMultiplier(self) return self.__speed end
     function g.IsPlaying(self) return self.__state == "playing" end
     function g.IsPaused(self) return self.__state == "paused" end
     function g.IsDone(self)

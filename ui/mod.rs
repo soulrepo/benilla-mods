@@ -19,6 +19,7 @@ pub mod items;
 pub mod stats;
 pub mod sysinfo;
 pub mod units2;
+pub mod widgets;
 pub mod talents;
 
 use mlua::{Lua, MultiValue, Value};
@@ -232,6 +233,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             }))
         })?,
     )?;
+    widgets::install(lua)?;
     // __classicapi_propagate_motion(frame, on): the core's motion propagation set.
     g.set(
         "__classicapi_propagate_motion",

@@ -1,7 +1,7 @@
 -- Ported from grom's benilla-octo (MIT OR Apache-2.0), classic_api/lua/widgets_flags.lua.
--- Setter and getter pairs for state this client keeps and does not act on: each getter answers
--- what its setter was given, in the shape the reference answers, and nothing drawn or delivered
--- changes. An addon that calls one reads back what it wrote; none of them reports an effect.
+-- Setter and getter pairs. The ones with a `__classicapi_*` call are acted on by the core
+-- (ui/widgets.rs); the rest are kept only: each getter answers what its setter was given, in the
+-- shape the reference answers, and nothing drawn or delivered changes.
 --
 -- The chunk returns its installer. `W` holds the method tables by class name.
 return function(W)
@@ -34,6 +34,7 @@ return function(W)
             if value == nil then return initial end
             return value
         end
+        return state
     end
 
     local function each(tables, install)
@@ -79,12 +80,66 @@ return function(W)
             gradients[self] = ends
         end
         ends[index] = { x = gradient.x, y = gradient.y }
+        local a, b = ends[0], ends[1]
+        __classicapi_alpha_gradient(self, a and a.x or 0, a and a.y or 0, b and b.x or 0, b and b.y or 0)
     end
     function m.ClearAlphaGradient(self)
         gradients[self] = nil
+        __classicapi_alpha_gradient(self)
     end
     function m.HasAlphaGradient(self)
         return gradients[self] ~= nil
+    end
+
+    -- What a clipping frame's children and regions draw, and where the mouse finds them, is cut to
+    -- its rect (frame/ClipChildren.cpp).
+    local clips = kept()
+    function m.SetClipsChildren(self, value)
+        if value == nil then error("Usage: self:SetClipsChildren(clipsChildren)", 2) end
+        clips[self] = value ~= false or nil
+        __classicapi_clips_children(self, clips[self] or false)
+    end
+    function m.DoesClipChildren(self)
+        return clips[self] or false
+    end
+
+    -- The click and the motion half of the mouse (frame/MouseInput.cpp). A press goes to the top
+    -- frame that takes clicks and does not let the button through.
+    local function halves(self, click, motion)
+        local on = click or motion
+        local c, m = __classicapi_mouse_halves(self)
+        if on ~= (c or m) then self:EnableMouse(on) end
+        __classicapi_set_mouse_halves(self, click, motion)
+    end
+    function m.SetMouseClickEnabled(self, value)
+        local _, motion = __classicapi_mouse_halves(self)
+        halves(self, flag(value, false), motion)
+    end
+    function m.SetMouseMotionEnabled(self, value)
+        halves(self, __classicapi_mouse_halves(self), flag(value, false))
+    end
+    function m.IsMouseClickEnabled(self)
+        local click = __classicapi_mouse_halves(self)
+        return click
+    end
+    function m.IsMouseMotionEnabled(self)
+        local _, motion = __classicapi_mouse_halves(self)
+        return motion
+    end
+    -- EnableMouseMotion([enable]): the motion half under its other name.
+    m.EnableMouseMotion = function(self, value) self:SetMouseMotionEnabled(value) end
+    local BUTTONS = { leftbutton = "LeftButton", rightbutton = "RightButton",
+        middlebutton = "MiddleButton", button4 = "Button4", button5 = "Button5" }
+    function m.SetPassThroughButtons(self, ...)
+        local names = {}
+        for i = 1, arg.n do
+            if type(arg[i]) ~= "string" then
+                error("Usage: self:SetPassThroughButtons([button1, ...])", 2)
+            end
+            local name = BUTTONS[string.lower(arg[i])]
+            if name then table.insert(names, name) end
+        end
+        __classicapi_pass_buttons(self, names)
     end
 
     local insets = kept()
@@ -94,6 +149,7 @@ return function(W)
             error("Usage: " .. label(self) .. ":SetClampRectInsets(left, right, top, bottom)", 2)
         end
         insets[self] = { left, right, top, bottom }
+        __classicapi_clamp_insets(self, left, right, top, bottom)
     end
     function m.GetClampRectInsets(self)
         local set = insets[self]
@@ -128,11 +184,9 @@ return function(W)
     -- ── FontString ───────────────────────────────────────────────────────────────────────────
     local lines = kept()
     function W.FontString.SetMaxLines(self, count)
-        if type(count) == "number" and count > 0 then
-            lines[self] = math.floor(count)
-        else
-            lines[self] = nil
-        end
+        count = tonumber(count)
+        lines[self] = count and count >= 1 and math.floor(count) or nil
+        __classicapi_max_lines(self, lines[self] or 0)
     end
     function W.FontString.GetMaxLines(self)
         return lines[self] or 0
@@ -140,8 +194,18 @@ return function(W)
 
     -- ── StatusBar ────────────────────────────────────────────────────────────────────────────
     local bar = W.StatusBar
-    pair(bar, "GetReverseFill", "SetReverseFill", false)
-    pair(bar, "GetRotatesTexture", "SetRotatesTexture", false)
+    local reversed = kept()
+    function bar.SetReverseFill(self, value)
+        reversed[self] = flag(value, false)
+        __classicapi_bar_mode(self, "reverse", reversed[self] and 1 or 0)
+    end
+    function bar.GetReverseFill(self) return reversed[self] or false end
+    local rotates = kept()
+    function bar.SetRotatesTexture(self, value)
+        rotates[self] = flag(value, false)
+        __classicapi_bar_mode(self, "rotates", rotates[self] and 1 or 0)
+    end
+    function bar.GetRotatesTexture(self) return rotates[self] or false end
 
     local STYLES = { STANDARD = 0, STANDARD_NO_RANGE_FILL = 1, CENTER = 2, REVERSE = 3 }
     local styles = kept()
@@ -156,6 +220,7 @@ return function(W)
             error("Usage: " .. label(self) .. ":SetFillStyle(fillStyle)", 2)
         end
         styles[self] = id
+        __classicapi_bar_mode(self, "style", id)
     end
     function bar.GetFillStyle(self)
         return styles[self] or 0

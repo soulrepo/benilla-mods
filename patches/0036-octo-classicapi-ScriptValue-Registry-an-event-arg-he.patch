@@ -1,4 +1,4 @@
-From 7383d64180be8b009fa2a938990f262be7f37d32 Mon Sep 17 00:00:00 2001
+From 4b109a00ea9d1ed26246c8b3f7b841fbf639f9ab Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:55:01 +0100
 Subject: [PATCH] octo/classicapi: ScriptValue::Registry, an event arg held in
@@ -10,27 +10,27 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 4 insertions(+)
 
 diff --git a/crates/benilla-ui/src/script/types.rs b/crates/benilla-ui/src/script/types.rs
-index aebf3cd98..a94bafc6d 100644
+index 97dcae9fc..199debeab 100644
 --- a/crates/benilla-ui/src/script/types.rs
 +++ b/crates/benilla-ui/src/script/types.rs
-@@ -14,6 +14,9 @@ pub enum ScriptValue {
-     Str(String),
-     /// benilla-octo (SuperWoW): a frame, as its Lua object (`CREATE_CHATBUBBLE`'s `%e`).
-     Frame(crate::widget::FrameHandle),
+@@ -7,6 +7,9 @@ use crate::order::ZTarget;
+ /// A value the host passes into Lua, such as a `fire_event` argument, without an mlua handle.
+ #[derive(Clone, Debug, PartialEq)]
+ pub enum ScriptValue {
 +    /// octo/classicapi: a value the VM's registry holds under this name, passed as it is, such as
 +    /// `UNIT_AURA_DELTA`'s reused info table.
 +    Registry(&'static str),
- }
- 
+     Nil,
+     Bool(bool),
+     Int(i64),
+@@ -17,6 +20,7 @@ pub enum ScriptValue {
  impl ScriptValue {
-@@ -28,6 +31,7 @@ impl ScriptValue {
-                 let id = lua.app_data_mut::<super::Model>().expect("model app_data").frame_id(h);
-                 Value::Table(super::object::frame_wrapper(lua, id)?)
-             }
+     pub(crate) fn into_lua(self, lua: &Lua) -> mlua::Result<Value> {
+         Ok(match self {
 +            ScriptValue::Registry(key) => lua.named_registry_value::<Value>(key)?,
-         })
-     }
- }
+             ScriptValue::Nil => Value::Nil,
+             ScriptValue::Bool(b) => Value::Boolean(b),
+             ScriptValue::Int(i) => Value::Integer(i),
 -- 
 2.56.1
 

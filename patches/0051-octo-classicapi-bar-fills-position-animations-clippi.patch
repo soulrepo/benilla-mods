@@ -1,0 +1,1526 @@
+From 28443a187918c2426eee34e6998ea7f9b6df727e Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 19:06:50 +0100
+Subject: [PATCH] octo/classicapi: bar fills, position animations, clipping,
+ gradients, tiling and the mouse's halves
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_pass.rs             | 123 ++++++++++++-
+ .../benilla-app/src/ui_script/extract/mod.rs  |  66 ++++++-
+ .../benilla-app/src/ui_script/extract/text.rs |   2 +
+ crates/benilla-ui/src/layout.rs               |  31 ++++
+ crates/benilla-ui/src/loader/mod.rs           |   4 +-
+ crates/benilla-ui/src/loader/octo_xml.rs      |  61 ++++++
+ crates/benilla-ui/src/loader/regions.rs       |   5 +
+ crates/benilla-ui/src/script/clip.rs          | 101 ++++++++++
+ crates/benilla-ui/src/script/extract.rs       |  83 ++++++++-
+ crates/benilla-ui/src/script/layout.rs        |   3 +
+ crates/benilla-ui/src/script/mod.rs           |   3 +-
+ crates/benilla-ui/src/script/model.rs         |  32 ++++
+ .../src/script/object/frame_state.rs          |   6 +-
+ crates/benilla-ui/src/script/octo_draw.rs     | 157 ++++++++++++++++
+ crates/benilla-ui/src/script/pointer.rs       |  35 +++-
+ crates/benilla-ui/src/script/statusbar.rs     | 173 ++++++++++++++++++
+ crates/benilla-ui/src/script/types.rs         |  15 ++
+ crates/benilla-ui/src/script/visibility.rs    |   4 +
+ crates/benilla-ui/src/widget/kinds/mod.rs     |  14 ++
+ 19 files changed, 900 insertions(+), 18 deletions(-)
+ create mode 100644 crates/benilla-ui/src/script/octo_draw.rs
+
+diff --git a/crates/benilla-app/src/ui_pass.rs b/crates/benilla-app/src/ui_pass.rs
+index ca29d491e..c4adde150 100644
+--- a/crates/benilla-app/src/ui_pass.rs
++++ b/crates/benilla-app/src/ui_pass.rs
+@@ -109,6 +109,8 @@ pub(crate) struct UiQuad {
+     pub uv_clamp: Option<[f32; 4]>,
+     /// CPU clip standing in for a scissor rect.
+     pub clip: Option<Rect>,
++    /// octo/classicapi: the alpha ramps of the fading frame it draws in (`SetAlphaGradient`).
++    pub fade: Option<UiQuadFade>,
+     /// Radians clockwise on screen about the rect centre (the minimap player arrow), the UVs
+     /// riding their corners; `clip` applies first, unrotated.
+     pub rotation: f32,
+@@ -120,6 +122,82 @@ pub(crate) struct UiQuad {
+     pub corners: Option<[Vec2; 4]>,
+ }
+ 
++/// octo/classicapi: an alpha gradient over a [`UiQuad`]: no alpha at an edge of `rect`, full alpha
++/// that edge's length in. The ramps multiply; a length of 0 has none.
++#[derive(Clone, Copy, PartialEq)]
++pub(crate) struct UiQuadFade {
++    /// In [`UiQuad::rect`]'s y-down logical px.
++    pub rect: Rect,
++    /// `[left, top, right, bottom]`.
++    pub lengths: [f32; 4],
++}
++
++impl UiQuadFade {
++    /// Where a ramp starts or stops on an axis (0 x, 1 y), in order.
++    fn cuts(&self, axis: usize) -> [f32; 4] {
++        let (lo, hi) = (self.rect.min[axis], self.rect.max[axis]);
++        let mut c = [lo, lo + self.lengths[axis], hi - self.lengths[axis + 2], hi];
++        c.sort_by(f32::total_cmp);
++        c
++    }
++
++    /// The share of its alpha a point keeps.
++    fn at(&self, p: Vec2) -> f32 {
++        let ramp = |d: f32, len: f32| if len > 0.0 { (d / len).clamp(0.0, 1.0) } else { 1.0 };
++        ramp(p.x - self.rect.min.x, self.lengths[0])
++            * ramp(p.y - self.rect.min.y, self.lengths[1])
++            * ramp(self.rect.max.x - p.x, self.lengths[2])
++            * ramp(self.rect.max.y - p.y, self.lengths[3])
++    }
++
++    /// `quad` as pieces over which each ramp is a straight line, their corner alphas faded. A
++    /// turned or free-cornered quad stays whole, faded at its corners.
++    fn split(
++        &self,
++        quad: (Rect, UvRect, [[f32; 4]; 4]),
++        rotation: f32,
++        mut piece: impl FnMut(Rect, UvRect, [[f32; 4]; 4]),
++    ) {
++        let (rect, uv, colors) = quad;
++        let faded = |r: Rect, mut c: [[f32; 4]; 4]| {
++            let corners = [
++                r.min,
++                Vec2::new(r.max.x, r.min.y),
++                r.max,
++                Vec2::new(r.min.x, r.max.y),
++            ];
++            for (c, p) in c.iter_mut().zip(corners) {
++                c[3] *= self.at(p);
++            }
++            c
++        };
++        if rotation != 0.0 {
++            piece(rect, uv, faded(rect, colors));
++            return;
++        }
++        let edges = |axis: usize| {
++            let mut e = vec![rect.min[axis]];
++            e.extend(
++                self.cuts(axis)
++                    .into_iter()
++                    .filter(|&c| c > rect.min[axis] && c < rect.max[axis]),
++            );
++            e.push(rect.max[axis]);
++            e.dedup();
++            e
++        };
++        let (xs, ys) = (edges(0), edges(1));
++        for y in ys.windows(2) {
++            for x in xs.windows(2) {
++                let cell = Rect::new(x[0], y[0], x[1], y[1]);
++                if let Some((r, uv, colors)) = clip_quad(rect, uv, colors, cell) {
++                    piece(r, uv, faded(r, colors));
++                }
++            }
++        }
++    }
++}
++
+ /// A screen-anchored alpha mask over a [`UiQuad`].
+ #[derive(Clone, PartialEq)]
+ pub(crate) struct UiQuadMask {
+@@ -149,6 +227,7 @@ impl Default for UiQuad {
+             alpha_test: None,
+             uv_clamp: None,
+             clip: None,
++            fade: None,
+             rotation: 0.0,
+             mask: None,
+             corners: None,
+@@ -1356,6 +1435,12 @@ fn rebuild_ui_mesh(
+         match (q.corners, plain) {
+             (Some(c), _) => {
+                 let [tl, tr, br, bl] = q.uv.corners;
++                let mut colors = q.vertex_colors();
++                if let Some(fade) = q.fade {
++                    for (color, p) in colors.iter_mut().zip(c) {
++                        color[3] *= fade.at(p);
++                    }
++                }
+                 run.push_corners(
+                     [
+                         (c[0], Vec2::from(tl)),
+@@ -1363,13 +1448,16 @@ fn rebuild_ui_mesh(
+                         (c[2], Vec2::from(br)),
+                         (c[3], Vec2::from(bl)),
+                     ],
+-                    q.vertex_colors(),
++                    colors,
+                     to_world,
+                 );
+             }
+-            (None, Some((rect, uv, colors))) => {
+-                run.push_quad(rect, uv, colors, q.rotation, to_world);
+-            }
++            (None, Some((rect, uv, colors))) => match q.fade {
++                Some(fade) => fade.split((rect, uv, colors), q.rotation, |rect, uv, colors| {
++                    run.push_quad(rect, uv, colors, q.rotation, to_world);
++                }),
++                None => run.push_quad(rect, uv, colors, q.rotation, to_world),
++            },
+             (None, None) => unreachable!("plain is Some when corners is None"),
+         }
+         true
+@@ -1704,6 +1792,33 @@ fn rebuild_ui_mesh(
+ mod tests {
+     use super::*;
+ 
++    /// octo/classicapi: a faded quad is cut where its ramps start and stop, its coordinates with
++    /// it, and each piece's corners carry the share of alpha the ramps leave there.
++    #[test]
++    fn a_fade_cuts_the_quad_at_its_ramps() {
++        let fade = UiQuadFade {
++            rect: Rect::new(0.0, 0.0, 100.0, 50.0),
++            lengths: [20.0, 0.0, 40.0, 0.0],
++        };
++        let mut out = Vec::new();
++        fade.split(
++            (Rect::new(10.0, 0.0, 100.0, 50.0), UvRect::FULL, [[1.0; 4]; 4]),
++            0.0,
++            |r, uv, c| out.push((r.min.x, r.max.x, uv.corners[0][0], c[0][3], c[1][3])),
++        );
++        let want = [
++            (10.0, 20.0, 0.0, 0.5, 1.0),
++            (20.0, 60.0, 10.0 / 90.0, 1.0, 1.0),
++            (60.0, 100.0, 50.0 / 90.0, 1.0, 0.0),
++        ];
++        assert_eq!(out.len(), want.len());
++        for (g, w) in out.iter().zip(want) {
++            for (g, w) in [(g.0, w.0), (g.1, w.1), (g.2, w.2), (g.3, w.3), (g.4, w.4)] {
++                assert!((g - w).abs() < 1e-4, "{out:?}");
++            }
++        }
++    }
++
+     /// The rebuild in isolation: real resources, no renderer.
+     fn rebuild_app() -> App {
+         let mut app = App::new();
+diff --git a/crates/benilla-app/src/ui_script/extract/mod.rs b/crates/benilla-app/src/ui_script/extract/mod.rs
+index 77ac02be8..0ca272908 100644
+--- a/crates/benilla-app/src/ui_script/extract/mod.rs
++++ b/crates/benilla-app/src/ui_script/extract/mod.rs
+@@ -1697,6 +1697,47 @@ fn convert_entry(
+     )>,
+     minimap_slot: &mut Option<crate::minimap::MinimapSlot>,
+     movies: &super::movie::MovieScreen,
++) {
++    // octo/classicapi: the entry's alpha gradient goes on each of its quads.
++    let fade = eq.fade.map(|f| crate::ui_pass::UiQuadFade {
++        rect: Rect::new(f.rect.left * s, h - f.rect.top * s, f.rect.right * s, h - f.rect.bottom * s),
++        lengths: f.lengths.map(|l| l * s),
++    });
++    let first = out.len();
++    convert_entry_whole(
++        eq, s, w, h, dpi, assets, images, font_atlas, booths, text_ui, caret_pinned, out, link_spans,
++        minimap_slot, movies,
++    );
++    if fade.is_some() {
++        out[first..].iter_mut().for_each(|q| q.fade = fade);
++    }
++}
++
++/// [`convert_entry`] without the entry's alpha gradient.
++#[allow(clippy::too_many_arguments)]
++fn convert_entry_whole(
++    eq: benilla_ui::script::ExtractedQuad,
++    s: f32,
++    // The window in logical px: `h` flips y, `w` gives model tiles the screen diagonal.
++    w: f32,
++    h: f32,
++    // The device scale, for the nameplate border resampled to physical pixels.
++    dpi: f32,
++    assets: &mut Option<ResMut<WorldAssets>>,
++    images: &mut Assets<Image>,
++    font_atlas: &mut Option<ResMut<UiFontAtlas>>,
++    booths: &mut crate::portrait::BoothBridge,
++    text_ui: Option<&benilla_ui::script::EditBoxTextUi>,
++    caret_pinned: bool,
++    out: &mut Vec<UiQuad>,
++    link_spans: &mut Vec<(
++        benilla_ui::widget::FrameHandle,
++        benilla_ui::layout::Rect,
++        String,
++        String,
++    )>,
++    minimap_slot: &mut Option<crate::minimap::MinimapSlot>,
++    movies: &super::movie::MovieScreen,
+ ) {
+     // A movie's picture is placed on the window, not on its frame's rect ([`super::movie`]).
+     if let QuadContent::Movie { handle } = eq.content {
+@@ -1940,7 +1981,7 @@ fn convert_entry(
+             //
+             // `SetTexCoord`'s edges map to raw UV corners, so a mirrored slice (`left > right`)
+             // keeps its flip. The coordinates never decide the wrap: the file's load did.
+-            let uv = match tex_coords {
++            let mut uv = match tex_coords {
+                 Some(TexCoords::Rect(edges)) => UvRect::from_tex_coords(edges),
+                 Some(TexCoords::Corners(corners)) => UvRect::from_corners(corners),
+                 None => UvRect::FULL,
+@@ -1976,7 +2017,8 @@ fn convert_entry(
+                         // The circle-masked variant (`SetPortraitToTexture`).
+                         a.portrait_texture(p, images)
+                     } else {
+-                        sprite_for_wrap(&mut **a, p, wrap, images)
++                        // octo/classicapi: a tiled axis repeats the image.
++                        sprite_for_wrap(&mut **a, p, wrap || eq.tile != [0.0; 2], images)
+                     };
+                     if resolved.is_none() {
+                         return;
+@@ -1985,6 +2027,26 @@ fn convert_entry(
+                 }
+                 _ => None,
+             };
++            // octo/classicapi (texture/Tile.cpp): each coordinate that is not 0 on a tiled axis is
++            // the texture's length over the image's, both in the owner's units.
++            if eq.tile != [0.0; 2] && eq.scale > 0.0 {
++                let size = handle
++                    .as_ref()
++                    .and_then(|h| images.get(h))
++                    .map(|img| img.texture_descriptor.size);
++                let spans = [(r.right - r.left) / eq.scale, (r.top - r.bottom) / eq.scale];
++                for axis in 0..2 {
++                    let repeat = match (eq.tile[axis], size) {
++                        (t, Some(sz)) if t < 0.0 => [sz.width, sz.height][axis] as f32,
++                        (t, _) => t.max(0.0),
++                    };
++                    if repeat > 0.0 && spans[axis] > 0.0 {
++                        for c in uv.corners.iter_mut().filter(|c| c[axis] != 0.0) {
++                            c[axis] = spans[axis] / repeat;
++                        }
++                    }
++                }
++            }
+             // A crop's magnified edge would filter in the neighbouring atlas cell.
+             let uv_clamp = handle
+                 .as_ref()
+diff --git a/crates/benilla-app/src/ui_script/extract/text.rs b/crates/benilla-app/src/ui_script/extract/text.rs
+index fc6ee3fda..6d3baf619 100644
+--- a/crates/benilla-app/src/ui_script/extract/text.rs
++++ b/crates/benilla-app/src/ui_script/extract/text.rs
+@@ -171,6 +171,7 @@ pub(super) fn emit(
+                 alpha_test: None,
+                 uv_clamp: None,
+                 clip: text_clip,
++                fade: None,
+                 rotation: 0.0,
+                 mask: None,
+                 corners: None,
+@@ -367,6 +368,7 @@ pub(super) fn emit(
+                 alpha_test: None,
+                 uv_clamp: None,
+                 clip: caret_clip,
++                fade: None,
+                 rotation: 0.0,
+                 mask: None,
+                 corners: None,
+diff --git a/crates/benilla-ui/src/layout.rs b/crates/benilla-ui/src/layout.rs
+index b9ab519e0..46593f933 100644
+--- a/crates/benilla-ui/src/layout.rs
++++ b/crates/benilla-ui/src/layout.rs
+@@ -354,6 +354,10 @@ pub struct LayoutInput {
+     pub scale: f32,
+     /// Clamp the rect into `[0, extent]` on each axis.
+     pub clamp: bool,
++    /// octo/classicapi (`SetClampRectInsets`): how far each edge of the rect the clamp keeps on
++    /// the screen lies from the frame's own, `[left, right, top, bottom]` in the frame's units,
++    /// right and up positive. [`Self::stored`] puts them in layout units, scaled.
++    pub clamp_insets: [f32; 4],
+     /// The clamp's X extent; the client's default is `0.8` (`0x41ae60`).
+     pub extent_x: f32,
+     /// The clamp's Y extent; the client's default is `0.6` (`0x41ae70`).
+@@ -368,6 +372,7 @@ impl Default for LayoutInput {
+             height: Len::Script(0.0),
+             scale: 1.0,
+             clamp: false,
++            clamp_insets: [0.0; 4],
+             extent_x: 0.8,
+             extent_y: 0.6,
+         }
+@@ -387,6 +392,11 @@ impl LayoutInput {
+             height: Len::Layout(self.height.layout(units)),
+             scale: self.scale,
+             clamp: self.clamp,
++            clamp_insets: if self.clamp_insets == [0.0; 4] {
++                self.clamp_insets
++            } else {
++                self.clamp_insets.map(|v| Len::Script(v).layout(units) * self.scale)
++            },
+             extent_x,
+             extent_y,
+         }
+@@ -599,6 +609,7 @@ struct EdgeInput {
+     height: f64,
+     scale: f32,
+     clamp: bool,
++    clamp_insets: [f32; 4],
+     extent_x: f32,
+     extent_y: f32,
+     /// The point ids whose anchor a scan read, a bit each: the anchors whose `ResolveX` or
+@@ -799,6 +810,24 @@ fn resolve_edges(f: &EdgeInput) -> ResolveOutcome {
+         return ResolveOutcome::Unresolvable;
+     }
+     let edges = [bottom as f32, left as f32, top as f32, right as f32];
++    if f.clamp && f.clamp_insets != [0.0; 4] {
++        // octo/classicapi: the grown rect slides onto the screen, and the frame with it.
++        let [left, right, top, bottom] = f.clamp_insets;
++        let grown = [
++            edges[0] + bottom,
++            edges[1] + left,
++            edges[2] + top,
++            edges[3] + right,
++        ];
++        let a = assemble_rect(grown, true, f.extent_x, f.extent_y);
++        let (dx, dy) = (a.rect[1] - grown[1], a.rect[0] - grown[0]);
++        return ResolveOutcome::Resolved(Rect::from_array([
++            edges[0] + dy,
++            edges[1] + dx,
++            edges[2] + dy,
++            edges[3] + dx,
++        ]));
++    }
+     let a = assemble_rect(edges, f.clamp, f.extent_x, f.extent_y);
+     ResolveOutcome::Resolved(Rect::from_array(a.rect))
+ }
+@@ -851,6 +880,7 @@ fn build_edge_input(
+         height,
+         scale: frame.scale,
+         clamp: frame.clamp,
++        clamp_insets: frame.clamp_insets,
+         extent_x: frame.extent_x,
+         extent_y: frame.extent_y,
+         reads: std::cell::Cell::new(0),
+@@ -1151,6 +1181,7 @@ impl LayoutSolver {
+         dst.height = src.height;
+         dst.scale = src.scale;
+         dst.clamp = src.clamp;
++        dst.clamp_insets = src.clamp_insets;
+         dst.extent_x = src.extent_x;
+         dst.extent_y = src.extent_y;
+     }
+diff --git a/crates/benilla-ui/src/loader/mod.rs b/crates/benilla-ui/src/loader/mod.rs
+index 85dee95a2..b9cb9f9ac 100644
+--- a/crates/benilla-ui/src/loader/mod.rs
++++ b/crates/benilla-ui/src/loader/mod.rs
+@@ -155,7 +155,8 @@ pub fn apply_template(lua: &mlua::Lua, wrapper: &Table, kind: &str, template: &s
+     {
+         let model = loader.model();
+         let templates = model.framexml_templates.borrow();
+-        for name in [template].into_iter().filter(|s| !s.is_empty()) {
++        // benilla-octo (ClassicAPI): `inherits` may be a list, as the levels below read it.
++        for name in template.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+             let Some(el) = templates.get(name) else {
+                 continue;
+             };
+@@ -1067,6 +1068,7 @@ impl Loader<'_> {
+             }
+         }
+         self.typed_level(level, kind, wrapper, self_name, dbg);
++        octo_xml::apply_widget_attrs(self.lua(), level, wrapper);
+     }
+ 
+     /// Apply one anchor as it is read: a named `relativeTo` is looked up now (`0x767964` →
+diff --git a/crates/benilla-ui/src/loader/octo_xml.rs b/crates/benilla-ui/src/loader/octo_xml.rs
+index 6522bcb3e..6f6dde5c1 100644
+--- a/crates/benilla-ui/src/loader/octo_xml.rs
++++ b/crates/benilla-ui/src/loader/octo_xml.rs
+@@ -81,6 +81,67 @@ pub(super) fn apply_parent_key(lua: &mlua::Lua, el: &Element, obj: &Table, owner
+     }
+ }
+ 
++/// A widget flag given as an attribute, through the method ClassicAPI gives the widget; nothing
++/// without the method.
++fn call_flag(lua: &mlua::Lua, obj: &Table, method: &str, args: impl mlua::IntoLuaMulti) {
++    if let Ok(Value::Function(f)) = obj.get::<Value>(method) {
++        if let Ok(mut args) = args.into_lua_multi(lua) {
++            args.push_front(Value::Table(obj.clone()));
++            let _ = f.call::<()>(args);
++        }
++    }
++}
++
++/// The later clients' frame attributes the DLL reads after the engine's own: clipping, the mouse's
++/// halves and, on a StatusBar, the fill modes.
++pub(super) fn apply_widget_attrs(lua: &mlua::Lua, el: &Element, obj: &Table) {
++    let set = |attr: &str| el.attr(attr).filter(|v| !v.is_empty());
++    if let Some(on) = el.attr_bool_opt("clipChildren") {
++        call_flag(lua, obj, "SetClipsChildren", on);
++    }
++    for (attr, method) in [
++        ("enableMouseClicks", "SetMouseClickEnabled"),
++        ("enableMouseMotion", "SetMouseMotionEnabled"),
++    ] {
++        if el.attr_bool_opt(attr) == Some(true) {
++            call_flag(lua, obj, method, true);
++        }
++    }
++    if let Some(how) = set("propagateMouseInput") {
++        let both = how.eq_ignore_ascii_case("Both");
++        if both || how.eq_ignore_ascii_case("Clicks") {
++            call_flag(lua, obj, "SetPropagateMouseClicks", true);
++        }
++        if both || how.eq_ignore_ascii_case("Motion") {
++            call_flag(lua, obj, "SetPropagateMouseMotion", true);
++        }
++    }
++    if let Some(list) = set("passThroughButtons") {
++        let names: Vec<&str> = names(list).collect();
++        call_flag(lua, obj, "SetPassThroughButtons", mlua::Variadic::from_iter(names));
++    }
++    for (attr, method) in [
++        ("rotatesTexture", "SetRotatesTexture"),
++        ("reverseFill", "SetReverseFill"),
++    ] {
++        if let Some(on) = el.attr_bool_opt(attr) {
++            call_flag(lua, obj, method, on);
++        }
++    }
++    if let Some(style) = set("fillStyle") {
++        call_flag(lua, obj, "SetFillStyle", style);
++    }
++}
++
++/// `horizTile` / `vertTile` on a `<Texture>`.
++pub(super) fn apply_tile_attrs(lua: &mlua::Lua, el: &Element, obj: &Table) {
++    for (attr, method) in [("horizTile", "SetHorizTile"), ("vertTile", "SetVertTile")] {
++        if let Some(on) = el.attr_bool_opt(attr) {
++            call_flag(lua, obj, method, on);
++        }
++    }
++}
++
+ /// `<KeyValues><KeyValue key= value= type=/></KeyValues>`: typed values set on `obj`.
+ pub(super) fn apply_key_values(lua: &mlua::Lua, kvs: &Element, obj: &Table) {
+     for kv in &kvs.children {
+diff --git a/crates/benilla-ui/src/loader/regions.rs b/crates/benilla-ui/src/loader/regions.rs
+index 595b28368..7ed04d9e0 100644
+--- a/crates/benilla-ui/src/loader/regions.rs
++++ b/crates/benilla-ui/src/loader/regions.rs
+@@ -141,6 +141,10 @@ impl Loader<'_> {
+             .attr("maxLines")
+             .filter(|v| !v.is_empty())
+             .map(leading_digits);
++        // octo/classicapi: 4.3.4's `wordwrap`, as `SetWordWrap` sets it.
++        if let Some(on) = region.attr_bool_opt("wordwrap") {
++            self.call_region(wrapper, "SetWordWrap", on, dbg);
++        }
+         if non_space_wrap.is_none() && max_lines.is_none() {
+             return;
+         }
+@@ -366,6 +370,7 @@ impl Loader<'_> {
+                 }
+             }
+         }
++        super::octo_xml::apply_tile_attrs(self.lua, node, wrapper);
+         if let Some(mode) = node.attr("alphaMode") {
+             if let Err(e) = crate::script::load_blend_mode(self.lua, wrapper, mode) {
+                 self.report.fault(format!("{dbg}: region alphaMode: {e}"));
+diff --git a/crates/benilla-ui/src/script/clip.rs b/crates/benilla-ui/src/script/clip.rs
+index 94b028d2a..ff7898867 100644
+--- a/crates/benilla-ui/src/script/clip.rs
++++ b/crates/benilla-ui/src/script/clip.rs
+@@ -34,6 +34,18 @@ pub(super) struct DrawClips<'a> {
+     scope_of: &'a FastHashMap<FrameHandle, FrameHandle>,
+     /// A ScrollFrame's callback clip, `None` when its callback draws nothing.
+     memo: &'a mut FastHashMap<FrameHandle, Option<Rect>>,
++    /// octo/classicapi: [`NodeDraw`] per frame; empty while no frame clips or fades.
++    nodes: FastHashMap<FrameHandle, NodeDraw>,
++}
++
++/// octo/classicapi: what the clipping frames and alpha gradients at and above a frame do to its
++/// draw (`frame/ClipChildren.cpp`, `frame/AlphaGradient.cpp`).
++#[derive(Clone, Copy, Default)]
++struct NodeDraw {
++    /// A clipping frame above has no resolved rect: nothing under it draws.
++    undrawn: bool,
++    clip: Option<Rect>,
++    fade: Option<super::QuadFade>,
+ }
+ 
+ impl<'a> DrawClips<'a> {
+@@ -47,7 +59,70 @@ impl<'a> DrawClips<'a> {
+             model,
+             scope_of,
+             memo,
++            nodes: FastHashMap::default(),
++        }
++    }
++
++    /// octo/classicapi: [`Self::clip`] narrowed by the clipping frames at and above `owner`, and
++    /// the fade of the nearest node there. A clipped frame keeps its own strata and level, so only
++    /// the rect changes, never the order.
++    pub(super) fn clip_in(
++        &mut self,
++        scope: Option<FrameHandle>,
++        owner: Option<FrameHandle>,
++    ) -> Option<(Option<Rect>, Option<super::QuadFade>)> {
++        let clip = self.clip(scope)?;
++        if self.model.octo_clip_children.is_empty() && self.model.octo_alpha_gradients.is_empty() {
++            return Some((clip, None));
+         }
++        let Some(owner) = owner else {
++            return Some((clip, None));
++        };
++        let node = self.node(owner);
++        if node.undrawn {
++            return None;
++        }
++        let clip = match (clip, node.clip) {
++            (Some(a), Some(b)) => Some(intersect_rect(a, b)),
++            (a, b) => a.or(b),
++        };
++        if clip.is_some_and(|c| !(c.right > c.left && c.top > c.bottom)) {
++            return None;
++        }
++        Some((clip, node.fade))
++    }
++
++    fn node(&mut self, fh: FrameHandle) -> NodeDraw {
++        if let Some(&n) = self.nodes.get(&fh) {
++            return n;
++        }
++        let Some(frame) = self.model.arena.frame(fh) else {
++            return NodeDraw::default();
++        };
++        let mut n = frame.parent.map_or_else(NodeDraw::default, |p| self.node(p));
++        let clips = self.model.octo_clip_children.contains(&fh);
++        if clips {
++            match self.model.frame_rect(fh) {
++                Some(r) => {
++                    let own = hit_rect(self.model, fh, r);
++                    n.clip = Some(n.clip.map_or(own, |c| intersect_rect(c, own)));
++                }
++                None => n.undrawn = true,
++            }
++        }
++        // A node fades by its own gradient alone: an outer one stops at it.
++        if clips || is_scroll_child(self.model, frame.parent, fh) {
++            n.fade = self.model.octo_alpha_gradients.get(&fh).and_then(|l| {
++                let s = super::object::eff_scale(self.model, fh);
++                Some(super::QuadFade {
++                    rect: self.model.frame_rect(fh)?,
++                    lengths: l.map(|v| v.max(0.0) * s),
++                })
++                .filter(|f| f.lengths.iter().any(|&v| v > 0.0))
++            });
++        }
++        self.nodes.insert(fh, n);
++        n
+     }
+ 
+     /// The clip of an entry under `scope`: `Some(None)` unclipped, `Some(Some(rect))` clipped, and
+@@ -79,6 +154,32 @@ impl<'a> DrawClips<'a> {
+     }
+ }
+ 
++fn is_scroll_child(model: &Model, parent: Option<FrameHandle>, fh: FrameHandle) -> bool {
++    parent.and_then(|p| model.arena.frame(p)).is_some_and(|p| {
++        matches!(&p.kind_state, crate::widget::KindState::Scroll(s) if s.child == Some(fh))
++    })
++}
++
++/// octo/classicapi: whether the point is inside every clipping frame at and above `h`, every edge
++/// counting as inside.
++pub(super) fn inside_clipping(model: &Model, h: FrameHandle, x: f32, y: f32) -> bool {
++    if model.octo_clip_children.is_empty() {
++        return true;
++    }
++    let mut cur = Some(h);
++    while let Some(f) = cur {
++        if model.octo_clip_children.contains(&f)
++            && !model
++                .frame_rect(f)
++                .is_some_and(|r| super::pointer::point_in_rect(hit_rect(model, f, r), x, y))
++        {
++            return false;
++        }
++        cur = model.arena.frame(f).and_then(|f| f.parent);
++    }
++    true
++}
++
+ /// The hit clip of `h`, as the probe `0x76b020` reads it: none for a frame outside every scroll
+ /// child's subtree (`0x76b041`); otherwise the mouse rect of its first ancestor without the scroll
+ /// flag (`0x76b047`–`0x76b069`), which the point must also be in. `None` is a miss whatever the
+diff --git a/crates/benilla-ui/src/script/extract.rs b/crates/benilla-ui/src/script/extract.rs
+index b3c21c00a..204a54f40 100644
+--- a/crates/benilla-ui/src/script/extract.rs
++++ b/crates/benilla-ui/src/script/extract.rs
+@@ -60,6 +60,7 @@ struct CachedTarget {
+     idx: usize,
+     zkey: order::ZKey,
+     clip: Option<Rect>,
++    fade: Option<super::QuadFade>,
+     batch_rank: Option<u64>,
+ }
+ 
+@@ -151,6 +152,8 @@ fn eval_paint_target(
+             };
+             SingleTarget::One {
+                 quad: ExtractedQuad {
++                    fade: None,
++                    tile: [0.0; 2],
+                     target,
+                     z,
+                     rect,
+@@ -203,7 +206,7 @@ fn eval_paint_target(
+             if let Some(f) = owner_frame {
+                 match &f.kind_state {
+                     crate::widget::KindState::StatusBar(sb) => {
+-                        if sb.bar == Some(rh) {
++                        if sb.bar == Some(rh) && data.tex_coord_modifies_rect {
+                             rect = owner.and_then(|o| model.frame_rect(o));
+                             custom_rect = true;
+                         }
+@@ -310,6 +313,8 @@ fn eval_paint_target(
+                 let batch_rank = order::quad_batch(z).map(|_| 0u64);
+                 SingleTarget::One {
+                     quad: ExtractedQuad {
++                        fade: None,
++                        tile: [0.0; 2],
+                         target,
+                         z,
+                         rect,
+@@ -328,6 +333,8 @@ fn eval_paint_target(
+                 let (edit_line, edit_multi_wrap) = edit_box_flags;
+                 SingleTarget::One {
+                     quad: ExtractedQuad {
++                        fade: None,
++                        tile: [0.0; 2],
+                         target,
+                         z,
+                         rect,
+@@ -375,6 +382,8 @@ fn eval_paint_target(
+                     .and_then(|_| region_tex.map(|id| model.texels.stamp(id)));
+                 SingleTarget::One {
+                     quad: ExtractedQuad {
++                        fade: None,
++                        tile: [0.0; 2],
+                         target,
+                         z,
+                         rect,
+@@ -422,6 +431,16 @@ fn eval_paint_target(
+     }
+ }
+ 
++/// octo/classicapi: [`ExtractedQuad::tile`] of a region.
++fn octo_tile(model: &Model, target: ZTarget) -> [f32; 2] {
++    match target {
++        ZTarget::Region(rh) if !model.octo_tiles.is_empty() => {
++            model.octo_tiles.get(&rh).copied().unwrap_or_default()
++        }
++        _ => [0.0; 2],
++    }
++}
++
+ /// Copy `src` into `dst`, reusing `dst`'s heap allocation (and skipping the copy when equal).
+ #[inline]
+ fn reuse_opt_string(dst: &mut Option<String>, src: Option<&str>) {
+@@ -444,11 +463,22 @@ fn reuse_opt_string(dst: &mut Option<String>, src: Option<&str>) {
+ pub(super) struct QuadSink<'a> {
+     out: &'a mut Vec<ExtractedQuad>,
+     len: usize,
++    /// octo/classicapi: the fade of the entry being written, which every quad of it takes.
++    fade: Option<super::QuadFade>,
++    tile: [f32; 2],
++    /// octo/classicapi: entries before this one are posed ([`super::octo_draw::pose`]).
++    posed: usize,
+ }
+ 
+ impl<'a> QuadSink<'a> {
+     fn new(out: &'a mut Vec<ExtractedQuad>) -> Self {
+-        Self { out, len: 0 }
++        Self {
++            out,
++            len: 0,
++            fade: None,
++            tile: [0.0; 2],
++            posed: 0,
++        }
+     }
+ 
+     #[inline]
+@@ -456,6 +486,16 @@ impl<'a> QuadSink<'a> {
+         self.len
+     }
+ 
++    /// octo/classicapi: pose what was written since the last call.
++    fn pose(&mut self, model: &Model) {
++        if !model.octo_anim_poses.is_empty() {
++            for q in &mut self.out[self.posed..self.len] {
++                super::octo_draw::pose(model, q);
++            }
++        }
++        self.posed = self.len;
++    }
++
+     #[inline]
+     pub(super) fn reverse_from(&mut self, first: usize) {
+         self.out[first..self.len].reverse();
+@@ -466,7 +506,8 @@ impl<'a> QuadSink<'a> {
+         self.out
+     }
+ 
+-    fn push_other(&mut self, quad: ExtractedQuad) {
++    fn push_other(&mut self, mut quad: ExtractedQuad) {
++        quad.fade = self.fade;
+         if self.len < self.out.len() {
+             self.out[self.len] = quad;
+         } else {
+@@ -503,6 +544,8 @@ impl<'a> QuadSink<'a> {
+             slot.alpha = alpha;
+             slot.clip = clip;
+             slot.scale = scale;
++            slot.fade = self.fade;
++            slot.tile = self.tile;
+             if let QuadContent::Texture {
+                 path: dst_path,
+                 color: dst_color,
+@@ -543,6 +586,8 @@ impl<'a> QuadSink<'a> {
+             };
+         } else {
+             self.out.push(ExtractedQuad {
++                fade: self.fade,
++                tile: self.tile,
+                 target,
+                 z,
+                 rect,
+@@ -601,6 +646,8 @@ impl<'a> QuadSink<'a> {
+             slot.alpha = alpha;
+             slot.clip = clip;
+             slot.scale = scale;
++            slot.fade = self.fade;
++            slot.tile = self.tile;
+             if let QuadContent::Text {
+                 text: dst_text,
+                 color: dst_color,
+@@ -662,6 +709,8 @@ impl<'a> QuadSink<'a> {
+             };
+         } else {
+             self.out.push(ExtractedQuad {
++                fade: self.fade,
++                tile: self.tile,
+                 target,
+                 z,
+                 rect,
+@@ -856,7 +905,9 @@ impl UiScript {
+                         crate::widget::KindState::Message(_)
+                             | crate::widget::KindState::ScrollingMessage(_)
+                             | crate::widget::KindState::Scroll(_)
+-                    ) {
++                    ) || model.octo_clip_children.contains(&fh)
++                        || model.octo_alpha_gradients.contains_key(&fh)
++                    {
+                         need_full = true;
+                         break;
+                     }
+@@ -903,6 +954,9 @@ impl UiScript {
+                                 mut quad,
+                                 batch_rank,
+                             } if batch_rank == meta.batch_rank => {
++                                quad.fade = meta.fade;
++                                quad.tile = octo_tile(&model, target);
++                                super::octo_draw::pose(&model, &mut quad);
+                                 // Preserve post-`sort_batches` z key.
+                                 quad.z = cache.entries[meta.idx].z;
+                                 if cache.entries[meta.idx] != quad {
+@@ -1044,9 +1098,16 @@ impl UiScript {
+                     continue;
+                 }
+                 // Under a ScrollFrame with no rect the callback draws nothing (`0x787253`).
+-                let Some(clip) = clips.clip(scope) else {
++                let owner = match target {
++                    ZTarget::Frame(fh) => Some(fh),
++                    ZTarget::Region(rh) => model.arena.region(rh).map(|r| r.owner),
++                };
++                let Some((clip, fade)) = clips.clip_in(scope, owner) else {
+                     continue;
+                 };
++                sink.pose(&model);
++                sink.fade = fade;
++                sink.tile = octo_tile(&model, target);
+                 match target {
+                     ZTarget::Frame(fh) => {
+                         let frame = model.arena.frame(fh);
+@@ -1130,12 +1191,15 @@ impl UiScript {
+                                         idx: sink.len(),
+                                         zkey,
+                                         clip,
++                                        fade,
+                                         batch_rank: None,
+                                     },
+                                 );
+                             }
+                         }
+                         sink.push_other(ExtractedQuad {
++                            fade: None,
++                            tile: [0.0; 2],
+                             target,
+                             z,
+                             rect,
+@@ -1222,7 +1286,8 @@ impl UiScript {
+                                 // every point); its coordinates cut it to the fill (`0x7833c0`,
+                                 // `modified_rect` below).
+                                 crate::widget::KindState::StatusBar(sb) => {
+-                                    if sb.bar == Some(rh) {
++                                    // Off the crop (octo/classicapi), its points are the fill.
++                                    if sb.bar == Some(rh) && data.tex_coord_modifies_rect {
+                                         rect = owner.and_then(|o| model.frame_rect(o));
+                                         custom_rect = true;
+                                     }
+@@ -1380,11 +1445,14 @@ impl UiScript {
+                                         idx: sink.len(),
+                                         zkey,
+                                         clip,
++                                        fade,
+                                         batch_rank,
+                                     },
+                                 );
+                             }
+                             sink.push_other(ExtractedQuad {
++                                fade: None,
++                                tile: [0.0; 2],
+                                 target,
+                                 z,
+                                 rect,
+@@ -1406,6 +1474,7 @@ impl UiScript {
+                                         idx: sink.len(),
+                                         zkey,
+                                         clip,
++                                        fade,
+                                         batch_rank: None,
+                                     },
+                                 );
+@@ -1480,6 +1549,7 @@ impl UiScript {
+                                         idx: sink.len(),
+                                         zkey,
+                                         clip,
++                                        fade,
+                                         batch_rank,
+                                     },
+                                 );
+@@ -1531,6 +1601,7 @@ impl UiScript {
+                     }
+                 }
+             }
++            sink.pose(&model);
+             let out = sink.finish();
+             // Each layer batch's End sorts its quads by texture (`0x7731a0`).
+             layer_batch::sort_batches(out, &sc.batch_quads, &mut sc.sort);
+diff --git a/crates/benilla-ui/src/script/layout.rs b/crates/benilla-ui/src/script/layout.rs
+index 9e9525845..8a2677562 100644
+--- a/crates/benilla-ui/src/script/layout.rs
++++ b/crates/benilla-ui/src/script/layout.rs
+@@ -99,6 +99,9 @@ impl InputFingerprint {
+         self.feed(i.height.bits());
+         self.f32(i.scale);
+         self.feed(u64::from(i.clamp));
++        if i.clamp_insets != [0.0; 4] {
++            i.clamp_insets.iter().for_each(|&v| self.f32(v));
++        }
+         self.f32(i.extent_x);
+         self.f32(i.extent_y);
+     }
+diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
+index 316b838b6..24199bfc5 100644
+--- a/crates/benilla-ui/src/script/mod.rs
++++ b/crates/benilla-ui/src/script/mod.rs
+@@ -169,6 +169,7 @@ pub use nameplate::{
+ mod model;
+ // benilla-octo: the mods in `mods/`, built into the script host (`octo/mods_build.rs`).
+ #[doc(hidden)]
++pub(crate) mod octo_draw;
+ pub mod octo_mods;
+ mod modelframe;
+ mod mouseover;
+@@ -514,7 +515,7 @@ pub(crate) use types::{monochrome_flag, FontMask, MeasuredText, RegionData};
+ pub use types::{
+     BlendMode, EditAction, EditBoxAdvanceRequest, EditBoxTextUi, EditOutcome, EditUnit,
+     ExtractedQuad, FontObject, FontShadow, Gradient, JustifyH, JustifyV, LineMeasureRequest,
+-    MeasureRequest, Outline, QuadContent, ScriptValue, TexCoords, TextShadow,
++    MeasureRequest, Outline, QuadContent, QuadFade, ScriptValue, TexCoords, TextShadow,
+ };
+ pub use unit::by_name::{
+     self, HeldCandidatesQuery, LiveCandidate, LiveCandidates, NameCandidate, SeatedSelection,
+diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
+index 365e91c5d..d52f7275a 100644
+--- a/crates/benilla-ui/src/script/model.rs
++++ b/crates/benilla-ui/src/script/model.rs
+@@ -461,6 +461,29 @@ pub(crate) struct Model {
+     /// frames under [`Self::mouseover`] that the motion reached, which also hold the hover.
+     pub(crate) octo_propagate_motion: std::collections::HashSet<FrameHandle>,
+     pub(crate) octo_motion_foci: Vec<FrameHandle>,
++    /// octo/classicapi: frames that clip what they hold (`SetClipsChildren`), and each frame's
++    /// alpha gradient (`SetAlphaGradient`): `[left, top, right, bottom]` fade lengths in its own
++    /// units. Both reach the draw through [`super::clip`].
++    pub(crate) octo_clip_children: std::collections::HashSet<FrameHandle>,
++    pub(crate) octo_alpha_gradients: FastHashMap<FrameHandle, [f32; 4]>,
++    /// octo/classicapi: what each region's or frame's playing position animations do to its draw.
++    pub(crate) octo_anim_poses: FastHashMap<crate::order::ZTarget, Vec<super::octo_draw::AnimOp>>,
++    /// octo/classicapi: textures that repeat their image (`SetHorizTile`, `SetVertTile`), as
++    /// [`super::ExtractedQuad::tile`].
++    pub(crate) octo_tiles: FastHashMap<RegionHandle, [f32; 2]>,
++    /// octo/classicapi: the part of its file a texture's atlas is (`SetAtlas`), `[left, right, top,
++    /// bottom]`, with that file. It holds while the texture still shows the file.
++    pub(crate) octo_atlas_parts: FastHashMap<RegionHandle, ([f32; 4], String)>,
++    /// octo/classicapi: mouse-enabled frames that take no clicks or no motion
++    /// (`SetMouseClickEnabled`, `SetMouseMotionEnabled`), and the buttons a frame lets through to
++    /// what is under it (`SetPassThroughButtons`).
++    pub(crate) octo_click_off: std::collections::HashSet<FrameHandle>,
++    pub(crate) octo_motion_off: std::collections::HashSet<FrameHandle>,
++    pub(crate) octo_pass_buttons: FastHashMap<FrameHandle, Vec<String>>,
++    /// octo/classicapi: with ClassicAPI on, a StatusBar's fill is laid out by its texture's
++    /// points instead of 1.12's crop (`super::statusbar`); each bar's fill modes and the size it
++    /// was last laid out at. `None` keeps the crop.
++    pub(crate) octo_bar_fill: Option<FastHashMap<FrameHandle, super::statusbar::OctoBar>>,
+     /// The hovered frame hid, or a mouse-enabled frame showed, so the tick re-runs the hover walk
+     /// at the saved position and a newly exposed frame gets `OnEnter` without a mouse move: the
+     /// reference's `[root+0x1100]` flag (set at `0x764cbb`/`0x764b8d`, pumped at `0x7657a1` into
+@@ -1544,6 +1567,15 @@ impl Model {
+             mouseover: None,
+             octo_propagate_motion: Default::default(),
+             octo_motion_foci: Vec::new(),
++            octo_clip_children: Default::default(),
++            octo_alpha_gradients: FastHashMap::default(),
++            octo_bar_fill: None,
++            octo_anim_poses: FastHashMap::default(),
++            octo_tiles: FastHashMap::default(),
++            octo_atlas_parts: FastHashMap::default(),
++            octo_click_off: Default::default(),
++            octo_motion_off: Default::default(),
++            octo_pass_buttons: FastHashMap::default(),
+             hover_repick: false,
+             world_mouseover: None,
+             minimap_blip: None,
+diff --git a/crates/benilla-ui/src/script/object/frame_state.rs b/crates/benilla-ui/src/script/object/frame_state.rs
+index b437a79ce..c5558876c 100644
+--- a/crates/benilla-ui/src/script/object/frame_state.rs
++++ b/crates/benilla-ui/src/script/object/frame_state.rs
+@@ -582,7 +582,11 @@ pub(super) fn install(lua: &Lua, m: &Table) -> mlua::Result<()> {
+         "IsMouseEnabled",
+         lua.create_app_function::<Model, _>("IsMouseEnabled", |model, vm, nargs| {
+             let h = raw_frame_handle(model, vm, nargs)?;
+-            let v = if model.arena.is_mouse_enabled(h) {
++            // octo/classicapi: nor with its click or its motion half off.
++            let v = if model.arena.is_mouse_enabled(h)
++                && !model.octo_click_off.contains(&h)
++                && !model.octo_motion_off.contains(&h)
++            {
+                 mlua::benilla_lua::Value::Num(1.0)
+             } else {
+                 mlua::benilla_lua::Value::Nil
+diff --git a/crates/benilla-ui/src/script/octo_draw.rs b/crates/benilla-ui/src/script/octo_draw.rs
+new file mode 100644
+index 000000000..b95db37c8
+--- /dev/null
++++ b/crates/benilla-ui/src/script/octo_draw.rs
+@@ -0,0 +1,157 @@
++//! octo/classicapi: what the later clients' widgets add to a region's draw, for the mod's Lua to
++//! set (`mods/classicapi/ui/widgets.rs`) and [`super::extract`] to apply.
++
++use super::{ExtractedQuad, Model, QuadContent};
++use crate::layout::{Point, Rect};
++use crate::order::ZTarget;
++
++/// One position animation's share of a draw (ClassicAPI's `animation/Region.cpp`). It moves only
++/// what is drawn, never a rect a script or an anchor reads.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub(crate) enum AnimOp {
++    /// `AddAnimTranslation`: x and y in screen units, at no frame's scale.
++    Move(f32, f32),
++    /// `AddAnimScale`: about the point of the drawn quad, offset along it.
++    Scale(Point, [f32; 2], [f32; 2]),
++    /// `AddAnimRotation`: radians, counter-clockwise.
++    Turn(Point, [f32; 2], f32),
++}
++
++/// A drawn quad as its centre, spans and turn.
++struct Pose {
++    at: [f32; 2],
++    size: [f32; 2],
++    turn: f32,
++}
++
++impl Pose {
++    /// A vector of the quad's own axes, on the screen.
++    fn turned(&self, x: f32, y: f32) -> [f32; 2] {
++        let (s, c) = self.turn.sin_cos();
++        [x * c - y * s, x * s + y * c]
++    }
++
++    /// `GetOriginOffset`: the point on the quad as it is drawn now, then the offset along its
++    /// edges.
++    fn origin(&self, point: Point, offset: [f32; 2]) -> [f32; 2] {
++        let id = point.id();
++        let fx = f32::from(id % 3) * 0.5 - 0.5;
++        let fy = 0.5 - f32::from(id / 3) * 0.5;
++        let v = self.turned(fx * self.size[0] + offset[0], fy * self.size[1] + offset[1]);
++        [self.at[0] + v[0], self.at[1] + v[1]]
++    }
++
++    fn apply(&mut self, op: AnimOp) {
++        match op {
++            AnimOp::Move(x, y) => {
++                self.at[0] += x;
++                self.at[1] += y;
++            }
++            AnimOp::Scale(point, offset, by) => {
++                let o = self.origin(point, offset);
++                for i in 0..2 {
++                    self.at[i] = o[i] + (self.at[i] - o[i]) * by[i];
++                    self.size[i] *= by[i];
++                }
++            }
++            AnimOp::Turn(point, offset, radians) => {
++                let o = self.origin(point, offset);
++                let (s, c) = radians.sin_cos();
++                let (x, y) = (self.at[0] - o[0], self.at[1] - o[1]);
++                self.at = [o[0] + x * c - y * s, o[1] + x * s + y * c];
++                self.turn += radians;
++            }
++        }
++    }
++}
++
++/// Move `quad` by the animations on its region, then by those on the frames around it, which a
++/// frame hands to every region below it. A string is moved, and grows from its rect's low corner;
++/// its turn is not drawn.
++pub(super) fn pose(model: &Model, quad: &mut ExtractedQuad) {
++    if model.octo_anim_poses.is_empty() {
++        return;
++    }
++    let ZTarget::Region(rh) = quad.target else { return };
++    let Some(r) = quad.rect else { return };
++    let mut p = Pose {
++        at: [(r.left + r.right) * 0.5, (r.bottom + r.top) * 0.5],
++        size: [r.right - r.left, r.top - r.bottom],
++        turn: 0.0,
++    };
++    let is_text = matches!(quad.content, QuadContent::Text { .. });
++    let mut moved = false;
++    let mut grow = 1.0f32;
++    let mut take = |ops: &[AnimOp]| {
++        for &op in ops {
++            moved = true;
++            match op {
++                AnimOp::Scale(_, _, by) if is_text => grow = by[0],
++                AnimOp::Turn(..) if is_text => {}
++                op => p.apply(op),
++            }
++        }
++    };
++    if let Some(ops) = model.octo_anim_poses.get(&ZTarget::Region(rh)) {
++        take(ops);
++    }
++    let mut up = model.arena.region(rh).map(|r| r.owner);
++    while let Some(f) = up {
++        if let Some(ops) = model.octo_anim_poses.get(&ZTarget::Frame(f)) {
++            take(ops);
++        }
++        up = model.arena.frame(f).and_then(|f| f.parent);
++    }
++    if !moved {
++        return;
++    }
++    let (hx, hy) = (p.size[0] * 0.5, p.size[1] * 0.5);
++    let mut out = Rect::new(p.at[1] - hy, p.at[0] - hx, p.at[1] + hy, p.at[0] + hx);
++    if is_text && (grow - 1.0).abs() > f32::EPSILON {
++        out = Rect::new(
++            out.bottom,
++            out.left,
++            out.bottom + p.size[1] * grow,
++            out.left + p.size[0] * grow,
++        );
++        quad.scale *= grow;
++    }
++    quad.rect = Some(out);
++    if let QuadContent::Texture { rotation, .. } = &mut quad.content {
++        *rotation += p.turn;
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn unit() -> Pose {
++        Pose {
++            at: [10.0, 10.0],
++            size: [4.0, 2.0],
++            turn: 0.0,
++        }
++    }
++
++    #[test]
++    fn a_scale_keeps_its_origin_point_in_place() {
++        let mut p = unit();
++        p.apply(AnimOp::Scale(Point::Center, [0.0; 2], [2.0, 2.0]));
++        assert_eq!((p.at, p.size), ([10.0, 10.0], [8.0, 4.0]));
++        let mut p = unit();
++        p.apply(AnimOp::Scale(Point::BottomLeft, [0.0; 2], [2.0, 1.0]));
++        assert_eq!((p.at, p.size), ([12.0, 10.0], [8.0, 2.0]), "the left edge stays at 8");
++        let mut p = unit();
++        p.apply(AnimOp::Scale(Point::TopRight, [0.0; 2], [0.5, 0.5]));
++        assert_eq!((p.at, p.size), ([11.0, 10.5], [2.0, 1.0]));
++    }
++
++    #[test]
++    fn a_turn_about_a_corner_carries_the_centre() {
++        let mut p = unit();
++        p.apply(AnimOp::Turn(Point::BottomLeft, [0.0; 2], std::f32::consts::FRAC_PI_2));
++        // The corner is (8, 9); the centre was (2, 1) from it and is now (-1, 2).
++        assert!((p.at[0] - 7.0).abs() < 1e-4 && (p.at[1] - 11.0).abs() < 1e-4, "{:?}", p.at);
++    }
++}
+diff --git a/crates/benilla-ui/src/script/pointer.rs b/crates/benilla-ui/src/script/pointer.rs
+index 9cce954b5..897e7cc5b 100644
+--- a/crates/benilla-ui/src/script/pointer.rs
++++ b/crates/benilla-ui/src/script/pointer.rs
+@@ -15,7 +15,7 @@ use crate::layout::Rect;
+ use crate::order;
+ use crate::widget::{ButtonState, FrameHandle};
+ 
+-use super::clip::{hit_clip, hit_rect};
++use super::clip::{hit_clip, hit_rect, inside_clipping};
+ use super::model::StoredMouseEvent;
+ use super::tick::verb;
+ use super::{button, cursor, editbox, event, protected, Model, UiScript};
+@@ -166,7 +166,9 @@ impl UiScript {
+             // The nameplate's `+0x3c` veto (`0x7cba30`), not its mouse-enabled bit: while a
+             // ground-targeted spell is armed a plate refuses the hit before its rect is tested,
+             // so the reticle is placed through it.
+-            let hit = !model.nameplates.vetoes(fh) && frame_contains(&model, fh, x, y);
++            let hit = !model.nameplates.vetoes(fh)
++                && !model.octo_motion_off.contains(&fh)
++                && frame_contains(&model, fh, x, y);
+             if blip_held && !hit && is_minimap_handle(&model, fh) {
+                 minimap_missed.set(true);
+             }
+@@ -378,6 +380,29 @@ impl UiScript {
+         new_id
+     }
+ 
++    /// octo/classicapi (`frame/MouseInput.cpp`): the top frame under the cursor that takes a click
++    /// of `button`, whatever holds the motion. `None` while no frame has its clicks or motion off
++    /// or lets a button through: the press then goes to the hover, as ever.
++    fn octo_click_target(&self, x: f32, y: f32, button: &str) -> Option<Option<FrameHandle>> {
++        let model = self.model_ref();
++        if model.octo_click_off.is_empty()
++            && model.octo_motion_off.is_empty()
++            && model.octo_pass_buttons.is_empty()
++        {
++            return None;
++        }
++        let sorted = order::mouse_pick_order(&model.arena);
++        Some(order::hit_test(&sorted, |fh| {
++            !model.nameplates.vetoes(fh)
++                && !model.octo_click_off.contains(&fh)
++                && !model
++                    .octo_pass_buttons
++                    .get(&fh)
++                    .is_some_and(|b| b.iter().any(|b| b == button))
++                && frame_contains(&model, fh, x, y)
++        }))
++    }
++
+     /// octo/classicapi: the later clients' motion propagation. While the hovered frame passes
+     /// motion on (`SetPropagateMouseMotion`), the next frame under the cursor holds the hover too,
+     /// and so on down: those frames, below `top`.
+@@ -398,6 +423,7 @@ impl UiScript {
+                     && Some(fh) != top
+                     && !chain.contains(&fh)
+                     && model.arena.is_mouse_enabled(fh)
++                    && !model.octo_motion_off.contains(&fh)
+                     && frame_contains(&model, fh, x, y)
+             });
+             if let Some(n) = next {
+@@ -612,6 +638,7 @@ impl UiScript {
+             }
+         }
+         let hit_id = self.hit_test(x, y);
++        let octo_click = down.then(|| self.octo_click_target(x, y, button)).flatten();
+         // ── The press target: the capture, else the hover ──────────────────────────────────────
+         //
+         // The press handler `0x7662c0` takes `root+0x80` first (`0x76637f`) and the hover
+@@ -647,6 +674,8 @@ impl UiScript {
+                     .filter(|&c| model.arena.frame(c).is_some());
+                 let hover = if model.moving.is_some() {
+                     model.mouseover.filter(|&h| model.arena.frame(h).is_some())
++                } else if let Some(click) = octo_click {
++                    click
+                 } else {
+                     hit_id.and_then(|id| model.id_to_frame.get(&id).copied())
+                 };
+@@ -1073,7 +1102,7 @@ pub(super) fn frame_contains(model: &Model, fh: FrameHandle, x: f32, y: f32) ->
+     let Some(clip) = hit_clip(model, fh) else {
+         return false;
+     };
+-    clip.is_none_or(|c| point_in_rect(c, x, y))
++    clip.is_none_or(|c| point_in_rect(c, x, y)) && inside_clipping(model, fh, x, y)
+ }
+ 
+ /// Point-in-rect in UI space (y-up), inclusive on all four edges, as the reference's probe
+diff --git a/crates/benilla-ui/src/script/statusbar.rs b/crates/benilla-ui/src/script/statusbar.rs
+index cbb330ae4..2cbaa455b 100644
+--- a/crates/benilla-ui/src/script/statusbar.rs
++++ b/crates/benilla-ui/src/script/statusbar.rs
+@@ -157,6 +157,10 @@ pub(super) fn set_bar_path_model(
+ /// texture's coordinates ([`StatusBarState::take_fill`]), replacing any the texture held, so an
+ /// addon's `SetTexCoord` on the bar lasts until the next range, value, orientation or texture.
+ pub(super) fn update(model: &mut Model, h: crate::widget::FrameHandle) {
++    if model.octo_bar_fill.is_some() {
++        octo_fill(model, h);
++        return;
++    }
+     if !matches!(
+         model.arena.frame(h).map(|f| &f.kind_state),
+         Some(KindState::StatusBar(sb)) if sb.has_pending_fill()
+@@ -179,6 +183,175 @@ pub(super) fn update(model: &mut Model, h: crate::widget::FrameHandle) {
+     }
+ }
+ 
++/// octo/classicapi: a bar's fill modes (`SetReverseFill`, `SetRotatesTexture`, `SetFillStyle`:
++/// 0 standard, 1 standard without a range, 2 center, 3 reverse) and the size it was laid out at.
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++pub(crate) struct OctoBar {
++    pub(crate) reverse: bool,
++    pub(crate) rotates: bool,
++    pub(crate) style: u8,
++    laid: Option<[f32; 2]>,
++}
++
++/// octo/classicapi: coordinates in a bar image's own space, in its file's. They differ for an
++/// atlas, one sprite of a sheet (`Texture::Atlas::ToFile`).
++fn octo_to_file(
++    model: &Model,
++    bar: crate::widget::RegionHandle,
++    coords: super::TexCoords,
++) -> super::TexCoords {
++    use super::TexCoords;
++    let Some(([l, r, t, b], file)) = model.octo_atlas_parts.get(&bar) else {
++        return coords;
++    };
++    let shown = model.region_data.get(&bar).and_then(|d| d.tex.path().as_deref());
++    if shown != Some(file.as_str()) {
++        return coords;
++    }
++    let (u, v) = (|u: f32| l + u * (r - l), |v: f32| t + v * (b - t));
++    match coords {
++        TexCoords::Rect([x0, x1, y0, y1]) => TexCoords::Rect([u(x0), u(x1), v(y0), v(y1)]),
++        TexCoords::Corners(c) => TexCoords::Corners(c.map(|[x, y]| [u(x), v(y)])),
++    }
++}
++
++/// octo/classicapi: the fill as ClassicAPI lays it out (`statusbar/Fill.cpp`, 4.3.4's
++/// `OnLayerUpdate`), in place of 1.12's crop: the bar texture's four corner points move in by the
++/// empty part, so a region anchored to `GetStatusBarTexture()` rides the fill. A change of the
++/// bar's size lays it out again, as the points' offsets are lengths.
++fn octo_fill(model: &mut Model, h: crate::widget::FrameHandle) {
++    use crate::layout::{Anchor, Point};
++    use super::TexCoords;
++
++    let Some(KindState::StatusBar(sb)) = model.arena.frame(h).map(|f| &f.kind_state) else {
++        return;
++    };
++    let Some(bar) = sb.bar else { return };
++    let (ready, marked, vertical, mut v) =
++        (sb.fill_ready(), sb.fill_marked(), sb.vertical(), sb.fraction());
++    let (min, max) = sb.min_max();
++    // Each texture is installed on the crop.
++    if model.region_data.get(&bar).is_some_and(|d| d.tex_coord_modifies_rect) {
++        model.region_data.entry(bar).or_default().tex_coord_modifies_rect = false;
++    }
++    if !ready {
++        return;
++    }
++    let mode = model
++        .octo_bar_fill
++        .as_ref()
++        .and_then(|m| m.get(&h).copied())
++        .unwrap_or_default();
++    let Some(rect) = model.frame_rect(h) else { return };
++    let scale = super::object::eff_scale(model, h);
++    if !(scale > 0.0) {
++        return;
++    }
++    let (width, height) = ((rect.right - rect.left) / scale, (rect.top - rect.bottom) / scale);
++    if !marked && mode.laid == Some([width, height]) {
++        return;
++    }
++
++    if mode.style == 1 && (max - min).abs() < 0.001 {
++        v = 1.0;
++    }
++    // [s0, s1] is the filled part of the bar from its start edge, [t0, t1] the part of the image
++    // drawn there.
++    let (s0, s1, t0, t1) = match mode.style {
++        2 => ((1.0 - v) * 0.5, (1.0 + v) * 0.5, (1.0 - v) * 0.5, (1.0 + v) * 0.5),
++        style if mode.reverse || style == 3 => (1.0 - v, 1.0, 0.0, v),
++        _ => (0.0, v, 0.0, v),
++    };
++    let (mut left, mut right, mut top, mut bottom) = (0.0, 0.0, 0.0, 0.0);
++    let coords = match (vertical, mode.rotates) {
++        (true, true) => TexCoords::Corners([[t1, 0.0], [t1, 1.0], [t0, 1.0], [t0, 0.0]]),
++        (true, false) => TexCoords::Rect([0.0, 1.0, 1.0 - t1, 1.0 - t0]),
++        (false, true) => TexCoords::Corners([
++            [0.0, 1.0 - t0],
++            [0.0, 1.0 - t1],
++            [1.0, 1.0 - t1],
++            [1.0, 1.0 - t0],
++        ]),
++        (false, false) => TexCoords::Rect([t0, t1, 0.0, 1.0]),
++    };
++    let coords = octo_to_file(model, bar, coords);
++    if vertical {
++        bottom = s0 * height;
++        top = -((1.0 - s1) * height);
++    } else {
++        left = s0 * width;
++        right = -((1.0 - s1) * width);
++    }
++
++    let units = model.layout_units();
++    let id = model.frame_id(h);
++    let data = model.region_data.get(&bar);
++    // A tiled texture keeps its coordinates, which its repeat count owns.
++    let tiled = model.octo_tiles.get(&bar).is_some_and(|t| *t != [0.0; 2]);
++    if !tiled && data.and_then(|d| d.tex_coords) != Some(coords) {
++        model.region_data.entry(bar).or_default().tex_coords = Some(coords);
++    }
++    let mut anchors = model
++        .region_data
++        .get(&bar)
++        .map(|d| d.anchors.clone())
++        .unwrap_or_default();
++    let before = anchors.clone();
++    for (p, x, y) in [
++        (Point::TopLeft, left, top),
++        (Point::TopRight, right, top),
++        (Point::BottomLeft, left, bottom),
++        (Point::BottomRight, right, bottom),
++    ] {
++        anchors.set(Anchor::new(p, id, p, x, y), units);
++    }
++    if !before.bits_eq(&anchors) {
++        model.region_data.entry(bar).or_default().anchors = anchors;
++        model.invalidate_region(bar, true);
++    }
++
++    if let Some(KindState::StatusBar(sb)) =
++        model.arena.frame_mut_untracked(h).map(|f| &mut f.kind_state)
++    {
++        sb.mark_fill(false);
++    }
++    if let Some(bars) = model.octo_bar_fill.as_mut() {
++        bars.entry(h).or_default().laid = Some([width, height]);
++    }
++}
++
++/// octo/classicapi: change a bar's fill modes; its next update lays it out again. Turning the
++/// image shows at once, as the reference sets the whole image's coordinates there.
++pub(crate) fn octo_set_mode(
++    model: &mut Model,
++    h: crate::widget::FrameHandle,
++    change: impl FnOnce(&mut OctoBar),
++) -> bool {
++    let Some(KindState::StatusBar(sb)) =
++        model.arena.frame_mut_untracked(h).map(|f| &mut f.kind_state)
++    else {
++        return false;
++    };
++    sb.mark_fill(true);
++    let bar = sb.bar;
++    let modes = model.octo_bar_fill.get_or_insert_with(Default::default).entry(h).or_default();
++    let before = modes.rotates;
++    change(modes);
++    let rotates = modes.rotates;
++    if let Some(bar) = bar.filter(|_| before != rotates) {
++        let coords = if rotates {
++            super::TexCoords::Corners([[1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]])
++        } else {
++            super::TexCoords::Rect([0.0, 1.0, 0.0, 1.0])
++        };
++        let coords = octo_to_file(model, bar, coords);
++        let data = model.region_data.entry(bar).or_default();
++        data.tex_coord_modifies_rect = false;
++        data.tex_coords = Some(coords);
++    }
++    true
++}
++
+ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+     let m = lua.create_table()?;
+ 
+diff --git a/crates/benilla-ui/src/script/types.rs b/crates/benilla-ui/src/script/types.rs
+index 87c3b62a5..83c630196 100644
+--- a/crates/benilla-ui/src/script/types.rs
++++ b/crates/benilla-ui/src/script/types.rs
+@@ -399,6 +399,21 @@ pub struct ExtractedQuad {
+     /// The owner's `effective_scale` (`0x76ac90`), already in `rect`; a `Text` quad's font and
+     /// shadow offset must be scaled by it too.
+     pub scale: f32,
++    /// octo/classicapi: the alpha gradient of the node it draws in (`Frame:SetAlphaGradient`).
++    pub fade: Option<QuadFade>,
++    /// octo/classicapi: per axis, the length in the owner's units a texture's image repeats at:
++    /// 0 does not repeat, below 0 repeats at the image's own size, one unit to a texel.
++    pub tile: [f32; 2],
++}
++
++/// octo/classicapi: a frame's alpha gradient on the screen. What is drawn at an edge of `rect` has
++/// no alpha, and full alpha that edge's length in; a length of 0 fades nothing. The four ramps
++/// multiply.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct QuadFade {
++    pub rect: Rect,
++    /// `[left, top, right, bottom]`, in `rect`'s units.
++    pub lengths: [f32; 4],
+ }
+ 
+ /// A two-stop gradient (`SetGradientAlpha`/`SetGradient`, XML `<Gradient>`): the four-colour form
+diff --git a/crates/benilla-ui/src/script/visibility.rs b/crates/benilla-ui/src/script/visibility.rs
+index a6375b5bb..486782790 100644
+--- a/crates/benilla-ui/src/script/visibility.rs
++++ b/crates/benilla-ui/src/script/visibility.rs
+@@ -210,6 +210,10 @@ fn takes_mouse(model: &Model, h: FrameHandle) -> bool {
+ pub(super) fn set_mouse_enabled(lua: &Lua, h: FrameHandle, enabled: bool) {
+     let left = {
+         let mut model = model_mut(lua);
++        // octo/classicapi: `EnableMouse` sets the click and the motion half alike.
++        if model.octo_click_off.remove(&h) | model.octo_motion_off.remove(&h) {
++            model.hover_cache = None;
++        }
+         let in_index = model.arena.is_mouse_enabled(h)
+             && model.arena.frame(h).is_some_and(|f| f.effective_visible);
+         if enabled || !in_index {
+diff --git a/crates/benilla-ui/src/widget/kinds/mod.rs b/crates/benilla-ui/src/widget/kinds/mod.rs
+index 5189163cb..40a8bd9b0 100644
+--- a/crates/benilla-ui/src/widget/kinds/mod.rs
++++ b/crates/benilla-ui/src/widget/kinds/mod.rs
+@@ -1488,6 +1488,20 @@ impl StatusBarState {
+         self.fill_dirty && self.bar.is_some() && self.range_valid && self.has_value
+     }
+ 
++    /// octo/classicapi: the two halves of [`Self::has_pending_fill`] and its mark, for the fill
++    /// ClassicAPI lays out by points (`script::statusbar`).
++    pub fn fill_ready(&self) -> bool {
++        self.range_valid && self.has_value
++    }
++
++    pub fn fill_marked(&self) -> bool {
++        self.fill_dirty
++    }
++
++    pub fn mark_fill(&mut self, dirty: bool) {
++        self.fill_dirty = dirty;
++    }
++
+     pub fn take_fill(&mut self) -> Option<[f32; 4]> {
+         if !(self.fill_dirty && self.bar.is_some() && self.range_valid && self.has_value) {
+             return None;
+-- 
+2.56.1
+
