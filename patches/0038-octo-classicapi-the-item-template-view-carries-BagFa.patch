@@ -1,4 +1,4 @@
-From 0025eaebabff85fcb6339953d2d204f1d9f2fd1d Mon Sep 17 00:00:00 2001
+From d2f5874faf47f3099e6a9a0a4194da36cba088c9 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 18:25:35 +0100
 Subject: [PATCH] octo/classicapi: the item template view carries BagFamily

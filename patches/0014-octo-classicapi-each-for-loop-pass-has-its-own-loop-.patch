@@ -1,4 +1,4 @@
-From 5f5401774188eef282d90842a3be8e4a34cd5825 Mon Sep 17 00:00:00 2001
+From 892f9e7a374d9e24417b90cee4c99f48f1fd2995 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 18:18:06 +0100
 Subject: [PATCH] octo/classicapi: each for-loop pass has its own loop

@@ -1,4 +1,4 @@
-From 61aade22d07b4fa6424dee624bcec7bf2212f983 Mon Sep 17 00:00:00 2001
+From 07ee368f898d360378b16107da01463421a69f94 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:14:52 +0100
 Subject: [PATCH] octo/classicapi: 5.1's 60 upvalues, not 5.0's 32

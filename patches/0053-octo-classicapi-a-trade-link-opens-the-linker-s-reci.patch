@@ -1,0 +1,778 @@
+From bc15e06f981c9ee96a6332456807602e22c4fb18 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 20:59:31 +0100
+Subject: [PATCH] octo/classicapi: a trade: link opens the linker's recipes in
+ the profession windows
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/script_calls.rs        |   3 +
+ crates/benilla-app/src/ui_craft.rs            |  69 ++++-
+ crates/benilla-app/src/ui_tradeskill.rs       | 270 +++++++++++++++++-
+ crates/benilla-formats/src/skill_lines/mod.rs |  27 ++
+ crates/benilla-ui/src/script/mod.rs           |   2 +-
+ .../benilla-ui/src/script/tradeskill/mod.rs   |  18 +-
+ 6 files changed, 359 insertions(+), 30 deletions(-)
+
+diff --git a/crates/benilla-app/src/script_calls.rs b/crates/benilla-app/src/script_calls.rs
+index b01ca97ae..0a50792ac 100644
+--- a/crates/benilla-app/src/script_calls.rs
++++ b/crates/benilla-app/src/script_calls.rs
+@@ -1450,6 +1450,9 @@ impl CallHost for ScriptCallHost<'_, '_> {
+                 crate::ui_tradeskill::do_trade_skill(&mut appliers.cast(), spell_id, count);
+             }
+             ScriptCall::TradeSkill(TradeSkillCall::Close) => appliers.trade_skill().close(),
++            ScriptCall::TradeSkill(TradeSkillCall::OctoLink(link)) => {
++                appliers.trade_skill().octo_queue_link(link);
++            }
+             ScriptCall::Craft(CraftCall::Do { spell_id }) => {
+                 crate::ui_craft::do_craft(&mut appliers.cast(), spell_id);
+             }
+diff --git a/crates/benilla-app/src/ui_craft.rs b/crates/benilla-app/src/ui_craft.rs
+index 2f8aa0f60..302c571e4 100644
+--- a/crates/benilla-app/src/ui_craft.rs
++++ b/crates/benilla-app/src/ui_craft.rs
+@@ -37,6 +37,8 @@ use crate::ui_tradeskill::SpellFocus;
+ pub(crate) struct CraftOpen {
+     pub(crate) line: Option<u32>,
+     pub(crate) craft_type: u32,
++    /// octo (classicapi): whose craft the window shows.
++    pub(crate) octo: crate::ui_tradeskill::OctoShown,
+ }
+ 
+ /// A craft getter's lookup of a record in flight, inside its call
+@@ -132,6 +134,8 @@ fn craft_bucket(
+     known: &std::collections::BTreeSet<u32>,
+     pet: Option<&PetView>,
+     objects: &impl ItemObjects,
++    // octo: another player's rank from a link, in place of the player's skill total.
++    rank: Option<u32>,
+ ) -> CraftDifficulty {
+     if let Some(sla) = sla.filter(|a| a.trivial_high != 0) {
+         let high = sla.trivial_high as i32;
+@@ -139,7 +143,7 @@ fn craft_bucket(
+             0 => high - 25,
+             low => low,
+         };
+-        let total = skill_total(store, sla.skill_id);
++        let total = rank.map_or_else(|| skill_total(store, sla.skill_id), |r| r as i32);
+         return if total < low {
+             CraftDifficulty::Optimal
+         } else if total < (low + high) / 2 {
+@@ -346,7 +350,12 @@ impl CraftReads<'_, '_> {
+     /// a catalog or our player is missing. The list only reads the item cache: the build asks
+     /// nothing (`0x4f60c0`), and a reagent or a totem is asked by its getter's call, inside it
+     /// (`0x4f75f2`, `0x4f7a0a`).
+-    pub(crate) fn state(&self, line: u32, craft_type: u32) -> Option<CraftState> {
++    pub(crate) fn state(
++        &self,
++        line: u32,
++        craft_type: u32,
++        linked: Option<&crate::ui_tradeskill::OctoLinked>,
++    ) -> Option<CraftState> {
+         let spells = self.spells.as_deref()?;
+         let skill_lines = self.skill_lines.as_deref()?;
+         let store = self.player()?;
+@@ -355,15 +364,18 @@ impl CraftReads<'_, '_> {
+             .line(line)
+             .map(|l| l.name.clone())
+             .unwrap_or_else(|| format!("Skill {line}"));
+-        let listed = self.listed(spells, craft_type);
++        let listed = match linked {
++            Some(l) => l.spells.clone(),
++            None => self.listed(spells, craft_type),
++        };
+         let (display_line, rank, max_rank) = (craft_type == 3)
+-            .then(|| display_line(listed.first().copied(), skill_lines, store))
++            .then(|| self.display_line_now(linked).flatten())
+             .flatten()
+             .map_or((None, 0, 0), |(n, r, m)| (Some(n), r, m));
+         let recipes: Vec<CraftRecipe> = self.with_contexts(spells, skill_lines, store, |ctxs| {
+             listed
+                 .iter()
+-                .filter_map(|&s| self.recipe(s, spells, skill_lines, store, craft_type, ctxs))
++                .filter_map(|&s| self.recipe(s, spells, skill_lines, store, craft_type, linked, ctxs))
+                 .collect()
+         });
+         // No sort here: the engine orders the rows by the craft type's own comparator
+@@ -383,7 +395,8 @@ impl CraftReads<'_, '_> {
+     fn book(&self, open: &CraftOpen) -> Option<Option<CraftState>> {
+         self.spells.as_deref()?;
+         self.skill_lines.as_deref()?;
+-        Some(open.line.and_then(|line| self.state(line, open.craft_type)))
++        let linked = open.octo.built(open.craft_type);
++        Some(open.line.and_then(|line| self.state(line, open.craft_type, linked)))
+     }
+ 
+     /// The player's list of `craft_type` (`CGPlayer_C + 0x1cd0 + 0x10*type`, `0x5ea330`), in learn
+@@ -406,12 +419,17 @@ impl CraftReads<'_, '_> {
+     /// `spell_id`'s row as its getters read it at the call, `open_type` the window's type
+     /// (`[0xbdcfb8]`, 0 while closed) for the description's pet flag; `None` declines, with a
+     /// catalog, our player or the spell's record missing.
+-    fn recipe_now(&self, spell_id: u32, open_type: u32) -> Option<CraftRecipe> {
++    fn recipe_now(
++        &self,
++        spell_id: u32,
++        open_type: u32,
++        linked: Option<&crate::ui_tradeskill::OctoLinked>,
++    ) -> Option<CraftRecipe> {
+         let spells = self.spells.as_deref()?;
+         let skill_lines = self.skill_lines.as_deref()?;
+         let store = self.player()?;
+         self.with_contexts(spells, skill_lines, store, |ctxs| {
+-            self.recipe(spell_id, spells, skill_lines, store, open_type, ctxs)
++            self.recipe(spell_id, spells, skill_lines, store, open_type, linked, ctxs)
+         })
+     }
+ 
+@@ -432,9 +450,16 @@ impl CraftReads<'_, '_> {
+ 
+     /// `GetCraftDisplaySkillLine`'s answer past its type test (`0x4f6ce3`); `Some(None)` with no
+     /// player, `None` while a catalog is missing.
+-    fn display_line_now(&self) -> Option<Option<(String, u32, u32)>> {
++    fn display_line_now(
++        &self,
++        linked: Option<&crate::ui_tradeskill::OctoLinked>,
++    ) -> Option<Option<(String, u32, u32)>> {
+         let spells = self.spells.as_deref()?;
+         let skill_lines = self.skill_lines.as_deref()?;
++        if let Some(l) = linked.filter(|l| l.other) {
++            let name = skill_lines.catalog.line(l.skill_line)?.name.clone();
++            return Some(Some((name, l.rank, l.max_rank)));
++        }
+         Some(self.player().and_then(|store| {
+             display_line(self.listed(spells, 3).first().copied(), skill_lines, store)
+         }))
+@@ -450,13 +475,14 @@ impl CraftReads<'_, '_> {
+         skill_lines: &SkillLines,
+         store: &ObjectStore,
+         open_type: u32,
++        linked: Option<&crate::ui_tradeskill::OctoLinked>,
+         ctxs: crate::spell::TokenContexts<'_, '_>,
+     ) -> Option<CraftRecipe> {
+         let d = spells.catalog.get(s)?;
+         let objects = self.stores.item_objects(&self.objects);
+         let pet = self.pet.view(&skill_lines.catalog, &spells.catalog);
+         // A spell with no ability row keeps its row, in group 0 (`0x4f61b6`).
+-        let (race, class) = store.race_class();
++        let (race, class) = linked.map_or_else(|| store.race_class(), |l| (l.race, l.class));
+         let sla = skill_lines.catalog.ability(s, race, class);
+         let mut reagents = Vec::new();
+         let mut num_available = u32::MAX;
+@@ -513,7 +539,15 @@ impl CraftReads<'_, '_> {
+             spell_id: s,
+             name: d.name.clone(),
+             sub_name: d.rank.clone().unwrap_or_default(),
+-            difficulty: craft_bucket(d, sla, store, &self.actions.spells, pet.as_ref(), &objects),
++            difficulty: craft_bucket(
++                d,
++                sla,
++                store,
++                &self.actions.spells,
++                pet.as_ref(),
++                &objects,
++                linked.filter(|l| l.other).map(|l| l.rank),
++            ),
+             num_available,
+             icon: craft_icon(d),
+             description: craft_description(d, &spells.catalog, open_type, ctxs),
+@@ -553,10 +587,17 @@ impl crate::script_calls::live::LiveFamily for CraftLive<'_, '_> {
+         let (open, reads) = (&*self.open, &self.reads);
+         // The type a close zeroes (`0x4f5fe0`).
+         let open_type = open.line.map_or(0, |_| open.craft_type);
++        let linked = open.octo.built(open_type);
+         ask.answer(|_: &CraftBookQuery| reads.book(open))
+-            || ask.answer(|q: &CraftRecipeQuery| reads.recipe_now(q.0, open_type))
+-            || ask.answer(|q: &CraftNameQuery| reads.name_now(q.0))
+-            || ask.answer(|_: &CraftDisplayLineQuery| reads.display_line_now())
++            || ask.answer(|q: &CraftRecipeQuery| reads.recipe_now(q.0, open_type, linked))
++            || ask.answer(|q: &CraftNameQuery| {
++                linked
++                    .filter(|l| l.other)
++                    .and_then(|_| reads.spells.as_deref()?.catalog.get(open.octo.spell_id))
++                    .map(|d| Some(d.name.clone()))
++                    .or_else(|| reads.name_now(q.0))
++            })
++            || ask.answer(|_: &CraftDisplayLineQuery| reads.display_line_now(linked))
+     }
+ }
+ 
+diff --git a/crates/benilla-app/src/ui_tradeskill.rs b/crates/benilla-app/src/ui_tradeskill.rs
+index f1c1f8060..fec9a3283 100644
+--- a/crates/benilla-app/src/ui_tradeskill.rs
++++ b/crates/benilla-app/src/ui_tradeskill.rs
+@@ -44,6 +44,56 @@ pub(crate) struct TradeSkillOpens(pub(crate) Vec<u32>);
+ #[derive(Resource, Default)]
+ pub(crate) struct TradeSkillOpen {
+     pub(crate) line: Option<u32>,
++    /// octo (classicapi): whose profession the window shows.
++    pub(crate) octo: OctoShown,
++    /// octo (classicapi): a link the running call opened, taken by
++    /// [`TradeSkillSteps::toggle_opens`].
++    pub(crate) octo_link: Option<benilla_ui::script::OctoTradeLink>,
++}
++
++/// octo (classicapi): whose profession a window shows, the player's own or a `trade:` link's
++/// (`tradeskill/Window.cpp`). A close keeps it, until the next open.
++#[derive(Clone, Debug, Default)]
++pub(crate) struct OctoShown {
++    /// The spell the window was opened with, which its own link names.
++    pub(crate) spell_id: u32,
++    pub(crate) linked: Option<OctoLinked>,
++}
++
++/// octo (classicapi): the link a window shows.
++#[derive(Clone, Debug)]
++pub(crate) struct OctoLinked {
++    pub(crate) guid: u64,
++    /// Another player's, whose ranks the window answers with.
++    pub(crate) other: bool,
++    /// The line, or the craft type, the window opened on.
++    pub(crate) opened: u32,
++    pub(crate) skill_line: u32,
++    pub(crate) race: u8,
++    pub(crate) class: u8,
++    pub(crate) rank: u32,
++    pub(crate) max_rank: u32,
++    pub(crate) spells: Vec<u32>,
++}
++
++impl OctoShown {
++    /// The link, while the window is open on what it opened.
++    pub(crate) fn built(&self, open: u32) -> Option<&OctoLinked> {
++        self.linked.as_ref().filter(|l| open != 0 && l.opened == open)
++    }
++}
++
++/// octo (classicapi): the bit of a link's row, whose unknown characters read 0.
++fn octo_link_bit(bits: &[u8], index: usize) -> bool {
++    let v = match bits[index / 6] {
++        c @ b'A'..=b'Z' => c - b'A',
++        c @ b'a'..=b'z' => c - b'a' + 26,
++        c @ b'0'..=b'9' => c - b'0' + 52,
++        b'+' => 62,
++        b'/' => 63,
++        _ => 0,
++    };
++    v & (1 << (index % 6)) != 0
+ }
+ 
+ /// The repeat count (`[0xbde060]`) a dying VM left, seated in the next: the world-enter init a
+@@ -126,7 +176,7 @@ fn on_session_end(
+     mut carry: ResMut<TradeSkillRepeatCarry>,
+ ) {
+     opens.0.clear();
+-    open.line = None;
++    *open = TradeSkillOpen::default();
+     carry.0 = 0;
+ }
+ 
+@@ -160,7 +210,7 @@ fn skill_slot(
+ 
+ /// `GetTradeSkillLine`'s rank and maximum (`0x4fdd40`): each half of the slot plus the permanent
+ /// bonus, read unsigned, when the half is above 0 (`0x4fddf0`-`0x4fddff`, `0x4fde63`-`0x4fde71`).
+-fn skill_rank(store: &ObjectStore, skill_id: u32) -> (u32, u32) {
++pub(crate) fn skill_rank(store: &ObjectStore, skill_id: u32) -> (u32, u32) {
+     let Some(s) = skill_slot(store, skill_id) else {
+         return (0, 0);
+     };
+@@ -238,9 +288,10 @@ fn resolve_recipe(
+     // The frame's one clock pair ([`crate::ui_script::UiClock`]): a running cooldown then pushes
+     // the same start every frame.
+     (anchor, ui_now): (Instant, f64),
++    // octo: whose ability rows, a link's linker or the player.
++    (race, class): (u8, u8),
+ ) -> Option<TradeSkillRecipe> {
+     let d = spells.catalog.get(spell_id)?;
+-    let (race, class) = store.race_class();
+     let sla = skill_lines.catalog.ability(spell_id, race, class)?;
+ 
+     // Reagents: `(entry, need)` pairs off `Spell.dbc`; have is the mask-0 count (`0x622130`, `0x4fccfc`).
+@@ -571,6 +622,7 @@ pub(crate) struct TradeSkillReads<'w, 's> {
+     items: Res<'w, Items>,
+     commands: Res<'w, NetCommands>,
+     cooldowns: Res<'w, crate::spell::Cooldowns>,
++    octo_me: Option<Res<'w, crate::net::SelfGuid>>,
+ }
+ 
+ impl TradeSkillReads<'_, '_> {
+@@ -586,12 +638,19 @@ impl TradeSkillReads<'_, '_> {
+         &self,
+         line: u32,
+         clock: &crate::ui_script::UiClock,
++        linked: Option<&OctoLinked>,
+     ) -> Option<TradeSkillState> {
+         let spells = self.spells.as_deref()?;
+         let skill_lines = self.skill_lines.as_deref()?;
+         let store = self.player()?;
+         let (race, class) = store.race_class();
+-        let (line_name, line_rank, max_rank) = self.line_now(line);
++        let (line_name, line_rank, max_rank) = self.line_now(line, linked);
++        if let Some(l) = linked {
++            let recipes = (l.spells.iter())
++                .filter_map(|&s| self.recipe_of(s, line, true, clock, linked))
++                .collect();
++            return Some(TradeSkillState { line, line_name, rank: line_rank, max_rank, recipes });
++        }
+         // The line's list in learn order (`0x5e9d72`), which the build walks (`0x4fcbb7`).
+         let recipes: Vec<TradeSkillRecipe> = self
+             .actions
+@@ -604,7 +663,7 @@ impl TradeSkillReads<'_, '_> {
+                     .is_some_and(|d| d.attributes & SPELL_ATTR_IS_TRADESKILL != 0)
+                     && skill_lines.catalog.spell_to_line(s, race, class) == Some(line)
+             })
+-            .filter_map(|&s| self.recipe_of(s, line, true, clock))
++            .filter_map(|&s| self.recipe_of(s, line, true, clock, None))
+             .collect();
+         // No sort here: the engine orders the book (`0x4fd180`).
+         Some(TradeSkillState {
+@@ -622,10 +681,11 @@ impl TradeSkillReads<'_, '_> {
+         &self,
+         line: Option<u32>,
+         clock: &crate::ui_script::UiClock,
++        linked: Option<&OctoLinked>,
+     ) -> Option<Option<TradeSkillState>> {
+         self.spells.as_deref()?;
+         self.skill_lines.as_deref()?;
+-        Some(line.and_then(|line| self.state(line, clock)))
++        Some(line.and_then(|line| self.state(line, clock, linked)))
+     }
+ 
+     /// `spell_id`'s row of `line`'s book as it stands, the build's lookup of its product made
+@@ -636,12 +696,16 @@ impl TradeSkillReads<'_, '_> {
+         line: u32,
+         build: bool,
+         clock: &crate::ui_script::UiClock,
++        linked: Option<&OctoLinked>,
+     ) -> Option<TradeSkillRecipe> {
+         let store = self.player()?;
+         let objects = self.stores.item_objects(&self.objects);
+         let recipe = resolve_recipe(
+             spell_id,
+-            skill_value(store, line),
++            match linked.filter(|l| l.other) {
++                Some(l) => l.rank,
++                None => skill_value(store, line),
++            },
+             self.spells.as_deref()?,
+             self.skill_lines.as_deref()?,
+             self.focus.as_deref(),
+@@ -653,6 +717,7 @@ impl TradeSkillReads<'_, '_> {
+             Ask::at(build, &self.commands),
+             &self.cooldowns,
+             (clock.anchor, clock.ui_now),
++            linked.map_or_else(|| store.race_class(), |l| (l.race, l.class)),
+         )?;
+         if build {
+             if let Some(item) = recipe.icon_pending {
+@@ -665,7 +730,7 @@ impl TradeSkillReads<'_, '_> {
+ 
+     /// `GetTradeSkillLine`'s answer for `line` (`0x4fdd40`): its `SkillLine` name, `UNKNOWN` for
+     /// none (`0x4fde92`), and the slot's rank and maximum, 0 and 0 with no player.
+-    fn line_now(&self, line: u32) -> (String, u32, u32) {
++    fn line_now(&self, line: u32, linked: Option<&OctoLinked>) -> (String, u32, u32) {
+         let Some(name) = self
+             .skill_lines
+             .as_deref()
+@@ -674,10 +739,59 @@ impl TradeSkillReads<'_, '_> {
+         else {
+             return ("UNKNOWN".to_string(), 0, 0);
+         };
+-        let (rank, max) = self.player().map_or((0, 0), |s| skill_rank(s, line));
++        let (rank, max) = match linked.filter(|l| l.other) {
++            Some(l) => (l.rank, l.max_rank),
++            None => self.player().map_or((0, 0), |s| skill_rank(s, line)),
++        };
+         (name, rank, max)
+     }
+ 
++    /// octo (classicapi): what a link shows and the craft type of its window (0 the TradeSkill
++    /// one), `None` for a link that shows nothing (`Window::ShowLinked`).
++    fn octo_linked(&self, link: &benilla_ui::script::OctoTradeLink) -> Option<(OctoShown, u32)> {
++        self.player()?;
++        let spells = self.spells.as_deref()?;
++        let skill_lines = self.skill_lines.as_deref()?;
++        let d = spells.catalog.get(link.spell_id)?;
++        if d.effects[0] != benilla_formats::SPELL_EFFECT_TRADE_SKILL {
++            return None;
++        }
++        let line = skill_lines.catalog.spell_to_line(link.spell_id, link.race, link.class)?;
++        skill_lines.catalog.line(line)?;
++        let rows = skill_lines.catalog.octo_line_rows(line);
++        if rows.is_empty() || rows.len().div_ceil(6) != link.bits.len() {
++            return None;
++        }
++        let craft_type = u32::try_from(d.effect_misc_value[0]).unwrap_or(0);
++        // The rows the player's own list would hold once learned.
++        let listed = |spell: u32| {
++            spells.catalog.get(spell).is_some_and(|d| {
++                let trade = d.attributes & SPELL_ATTR_IS_TRADESKILL != 0;
++                if craft_type == 0 {
++                    trade
++                } else {
++                    !trade && d.cast_ui == craft_type
++                }
++            })
++        };
++        let spells = (rows.iter().enumerate())
++            .filter(|(i, r)| octo_link_bit(link.bits.as_bytes(), *i) && listed(r.1))
++            .map(|(_, r)| r.1)
++            .collect();
++        let linked = OctoLinked {
++            guid: link.guid,
++            other: self.octo_me.as_deref().and_then(|g| g.0) != Some(link.guid),
++            opened: if craft_type == 0 { line } else { craft_type },
++            skill_line: line,
++            race: link.race,
++            class: link.class,
++            rank: link.rank.max(0) as u32,
++            max_rank: link.max_rank.max(0) as u32,
++            spells,
++        };
++        Some((OctoShown { spell_id: link.spell_id, linked: Some(linked) }, craft_type))
++    }
++
+     /// The opener's line (`SkillLineRecIndex_Find` `0x6de040` at `0x6e4bf3`) and its craft type,
+     /// `EffectMiscValue[0]` (`0x6e4bd7`), which routes a nonzero type to the Craft window
+     /// (Enchanting 3, Beast Training 1) and zero to this one (3908 Tailoring is line 197).
+@@ -724,9 +838,14 @@ impl crate::script_calls::live::LiveFamily for TradeSkillLive<'_, '_> {
+         let unticked = crate::ui_script::UiClock::default();
+         let clock = self.clock.as_deref().map_or(&unticked, |c| &c.0);
+         let (line, reads) = (self.open.line, &self.reads);
+-        ask.answer(|_: &TradeSkillBookQuery| reads.book(line, clock))
+-            || ask.answer(|q: &TradeSkillRecipeQuery| reads.recipe_of(q.0, line?, false, clock))
+-            || ask.answer(|_: &TradeSkillLineQuery| Some(reads.line_now(line.unwrap_or(0))))
++        let linked = self.open.octo.built(line.unwrap_or(0));
++        ask.answer(|_: &TradeSkillBookQuery| reads.book(line, clock, linked))
++            || ask.answer(|q: &TradeSkillRecipeQuery| {
++                reads.recipe_of(q.0, line?, false, clock, linked)
++            })
++            || ask.answer(|_: &TradeSkillLineQuery| {
++                Some(reads.line_now(line.unwrap_or(0), linked))
++            })
+     }
+ }
+ 
+@@ -844,11 +963,22 @@ impl TradeSkillSteps<'_, '_> {
+         }
+     }
+ 
++    /// octo (classicapi): a clicked `trade:` link, opened once the call is applied.
++    pub(crate) fn octo_queue_link(&mut self, link: benilla_ui::script::OctoTradeLink) {
++        if let Some(open) = self.open.as_deref_mut() {
++            open.octo_link = Some(link);
++        }
++    }
++
+     /// Each opener a cast of this call intercepted, toggled as the cast does (`0x6e4c22` →
+     /// `ToggleTradeSkill 0x4fc910`, `0x6e4c34` → `ToggleCraftWindow 0x4f6000`): its window opened
+     /// and built, or closed, and its events raised for the call's next signal point. Whether any
+     /// was raised.
+     pub(crate) fn toggle_opens(&mut self, script: &mut UiScript) -> bool {
++        if self.open.as_deref().is_some_and(|o| o.octo_link.is_some()) {
++            let link = self.open.as_deref_mut().and_then(|o| o.octo_link.take());
++            return link.is_some_and(|link| self.octo_show_link(script, &link));
++        }
+         // Read before it is taken, so a call that cast no opener writes nothing here: the
+         // census counts a mutable borrow as a write ([`benilla_ui::script::census`]).
+         if !self.opens.as_deref().is_some_and(|o| !o.0.is_empty()) {
+@@ -863,6 +993,7 @@ impl TradeSkillSteps<'_, '_> {
+             else {
+                 continue;
+             };
++            self.octo_own(spell_id, line, craft_type);
+             raised |= match craft_type {
+                 0 => self.toggle_trade_skill(script, line),
+                 _ => self.toggle_craft(script, line, craft_type),
+@@ -871,6 +1002,56 @@ impl TradeSkillSteps<'_, '_> {
+         raised
+     }
+ 
++    /// octo (classicapi): the player cast opener `spell_id`: the window is their own again, and a
++    /// link it showed is replaced, not closed (`Window.cpp` `Cast`).
++    fn octo_own(&mut self, spell_id: u32, line: u32, craft_type: u32) {
++        if craft_type == 0 {
++            let Some(open) = self.open.as_deref_mut() else { return };
++            if open.octo.linked.take().is_some() && open.line == Some(line) {
++                open.line = None;
++            }
++            open.octo.spell_id = spell_id;
++        } else {
++            let Some(open) = self.craft_open.as_deref_mut() else { return };
++            if open.octo.linked.take().is_some() && open.craft_type == craft_type {
++                open.line = None;
++            }
++            open.octo.spell_id = spell_id;
++        }
++    }
++
++    /// octo (classicapi): `Window::ShowLinked`: the window the link's profession opens, on the
++    /// rows whose bits are set, built for the linker. A link to the line already open replaces it.
++    /// Bits whose length is not this client's row count, and a spell that opens no profession,
++    /// show nothing.
++    fn octo_show_link(
++        &mut self,
++        script: &mut UiScript,
++        link: &benilla_ui::script::OctoTradeLink,
++    ) -> bool {
++        let Some(reads) = self.reads.as_ref() else { return false };
++        let Some((shown, craft_type)) = reads.octo_linked(link) else {
++            return false;
++        };
++        let line = shown.linked.as_ref().map_or(0, |l| l.skill_line);
++        if craft_type == 0 {
++            let Some(open) = self.open.as_deref_mut() else { return false };
++            script.trade_skill_disarm();
++            if open.line == Some(line) {
++                open.line = None;
++            }
++            open.octo = shown;
++            self.toggle_trade_skill(script, line)
++        } else {
++            let Some(open) = self.craft_open.as_deref_mut() else { return false };
++            if open.craft_type == craft_type {
++                open.line = None;
++            }
++            open.octo = shown;
++            self.toggle_craft(script, line, craft_type)
++        }
++    }
++
+     /// `0x4fc910`: the pending requests cancelled (`0x4fc913`); the open line closes with
+     /// `TRADE_SKILL_CLOSE` (`0x4fc918`-`0x4fc930`); any other is stored and built with flag 1
+     /// (`0x4fc985`), its products looked up, whose build signals `TRADE_SKILL_UPDATE` when nothing
+@@ -890,7 +1071,8 @@ impl TradeSkillSteps<'_, '_> {
+         debug!("ui_tradeskill: the opener opens skill line {line}");
+         open.line = Some(line);
+         let unticked = crate::ui_script::UiClock::default();
+-        let fresh = reads.state(line, self.clock.as_deref().map_or(&unticked, |c| &c.0));
++        let linked = open.octo.built(line);
++        let fresh = reads.state(line, self.clock.as_deref().map_or(&unticked, |c| &c.0), linked);
+         let (update, show) = script.open_trade_skill(fresh);
+         if update {
+             script.fire_event("TRADE_SKILL_UPDATE", vec![]);
+@@ -923,7 +1105,8 @@ impl TradeSkillSteps<'_, '_> {
+         debug!("ui_tradeskill: the opener opens the CraftFrame (line {line}, type {craft_type})");
+         (open.line, open.craft_type) = (Some(line), craft_type);
+         // With no player to build for (`0x4f6109`), the build leaves before its signal.
+-        let fresh = self.craft.as_ref().and_then(|c| c.state(line, craft_type));
++        let linked = open.octo.built(craft_type);
++        let fresh = self.craft.as_ref().and_then(|c| c.state(line, craft_type, linked));
+         if script.open_craft(craft_type, fresh) {
+             script.fire_event("CRAFT_UPDATE", vec![]);
+         }
+@@ -1124,6 +1307,7 @@ mod tests {
+                     Ask::New(commands),
+                     &cooldowns,
+                     (t0 + elapsed, 50.0 + elapsed.as_secs_f64()),
++                    store.race_class(),
+                 )
+                 .expect("a recipe")
+             })
+@@ -1230,6 +1414,7 @@ mod tests {
+                     Ask::New(commands),
+                     &cooldowns,
+                     (Instant::now(), 0.0),
++                    store.race_class(),
+                 )
+                 .expect("a recipe");
+                 (r.reagents[0].have, r.tools[0].1)
+@@ -2246,6 +2431,63 @@ mod tests {
+         app.insert_non_send_resource(script);
+     }
+ 
++    /// octo (classicapi): a clicked link opens the book on the linker's recipes and ranks, over
++    /// the player's own book; a cast of the opener brings the player's back, without closing.
++    #[test]
++    fn a_link_shows_the_linkers_book_until_the_opener_is_cast() {
++        use bevy::ecs::system::RunSystemOnce;
++        let mut app = silk_book();
++        let lines = app.world_mut().remove_resource::<SkillLines>().unwrap();
++        app.insert_resource(SkillLines {
++            catalog: (lines.catalog).octo_with_line_rows(197, vec![(1, 3839, 0, 0), (2, 3908, 0, 0)]),
++        });
++        let mut click = |app: &mut App, bits: &str| {
++            let link = benilla_ui::script::OctoTradeLink {
++                spell_id: 3908,
++                guid: 0x77,
++                race: 1,
++                class: 1,
++                rank: 250,
++                max_rank: 300,
++                bits: bits.into(),
++            };
++            app.world_mut()
++                .run_system_once(
++                    move |mut steps: TradeSkillSteps, mut script: NonSendMut<UiScript>| {
++                        steps.octo_queue_link(link.clone());
++                        steps.toggle_opens(&mut script);
++                    },
++                )
++                .expect("the link opens");
++            heard(app)
++        };
++        assert_eq!(cast_opener(&mut app), ["TRADE_SKILL_SHOW"]);
++        // "BB" is two characters for two rows: another client's table, so nothing shows.
++        assert!(click(&mut app, "BB").is_empty());
++        assert!(app.world().resource::<TradeSkillOpen>().octo.linked.is_none());
++
++        // Bit 0 is the bolt; bit 1, the opener itself, is no recipe.
++        assert_eq!(click(&mut app, "D"), ["TRADE_SKILL_SHOW"]);
++        let open = app.world().resource::<TradeSkillOpen>();
++        let linked = open.octo.built(197).expect("the linker's book");
++        assert_eq!((open.line, linked.other, linked.rank), (Some(197), true, 250));
++        assert_eq!(linked.spells, [3839]);
++        let seen = app
++            .world_mut()
++            .run_system_once(|live: TradeSkillLive| {
++                let clock = crate::ui_script::UiClock::default();
++                let linked = live.open.octo.built(197);
++                let book = live.reads.book(Some(197), &clock, linked).unwrap().unwrap();
++                (book.rank, book.max_rank, book.recipes.len(), book.recipes[0].difficulty)
++            })
++            .unwrap();
++        assert_eq!(seen, (250, 300, 1, TradeSkillDifficulty::Trivial));
++
++        assert_eq!(cast_opener(&mut app), ["TRADE_SKILL_SHOW"], "the player's own, not a close");
++        assert!(app.world().resource::<TradeSkillOpen>().octo.linked.is_none());
++        assert_eq!(cast_opener(&mut app), ["TRADE_SKILL_CLOSE"]);
++    }
++
+     /// A `/reload` with the book open keeps its line (`[0xbde040]`) and signals nothing, so the
+     /// new interface shows no window and reads an empty list under the line.
+     #[test]
+diff --git a/crates/benilla-formats/src/skill_lines/mod.rs b/crates/benilla-formats/src/skill_lines/mod.rs
+index 3169a90f6..6c6fb3781 100644
+--- a/crates/benilla-formats/src/skill_lines/mod.rs
++++ b/crates/benilla-formats/src/skill_lines/mod.rs
+@@ -236,6 +236,9 @@ pub struct SkillLineCatalog {
+     race_class: HashMap<u32, Vec<SrciRow>>,
+     /// `forward_spellid` inverted, next rank to previous; injective on the 5875 data.
+     rank_prev: HashMap<u32, u32>,
++    /// octo (classicapi): each skill line's `SkillLineAbility.dbc` rows in row-id order, as
++    /// `(row id, spell, race mask, class mask)`: what a profession link has a bit for.
++    octo_line_rows: HashMap<u32, Vec<(u32, u32, u32, u32)>>,
+ }
+ 
+ impl SkillLineCatalog {
+@@ -265,6 +268,7 @@ impl SkillLineCatalog {
+             categories: HashMap::new(),
+             race_class: HashMap::new(),
+             rank_prev: HashMap::new(),
++            octo_line_rows: HashMap::new(),
+         }
+     }
+ 
+@@ -352,6 +356,17 @@ impl SkillLineCatalog {
+         self.line_abilities.get(&(line, spell))
+     }
+ 
++    /// octo (classicapi): `line`'s rows in row-id order, `(row id, spell, race mask, class mask)`.
++    pub fn octo_line_rows(&self, line: u32) -> &[(u32, u32, u32, u32)] {
++        self.octo_line_rows.get(&line).map_or(&[], Vec::as_slice)
++    }
++
++    /// octo (classicapi): this catalog with rows for [`Self::octo_line_rows`], for tests.
++    pub fn octo_with_line_rows(mut self, line: u32, rows: Vec<(u32, u32, u32, u32)>) -> Self {
++        self.octo_line_rows.insert(line, rows);
++        self
++    }
++
+     /// `FindSkillLineAbility` (`0x6de040`), the row the client indexes for a spell, a 1-based
+     /// race and a class: of the spell's rows whose masks admit them ([`masks_admit`]) on a line
+     /// with a `SkillRaceClassInfo` row admitting them (`0x6ddbf4`), the later in file order, as
+@@ -448,6 +463,7 @@ impl SkillLineCatalog {
+             categories: HashMap::new(),
+             race_class: HashMap::new(),
+             rank_prev,
++            octo_line_rows: HashMap::new(),
+         }
+     }
+ 
+@@ -689,10 +705,17 @@ pub fn load_skill_line_catalog(chain: &mut Chain) -> Result<SkillLineCatalog> {
+     let mut abilities: HashMap<u32, SlaInfo> = HashMap::new();
+     let mut sla_rows: HashMap<u32, Vec<SlaRow>> = HashMap::new();
+     let mut line_abilities: HashMap<(u32, u32), LineAbility> = HashMap::new();
++    let mut octo_line_rows: HashMap<u32, Vec<(u32, u32, u32, u32)>> = HashMap::new();
+     for r in sla_set.records() {
+         if let (Some(skill_id), Some(spell_id)) =
+             (u32_at(r, COL_SLA_SKILL_ID), u32_at(r, COL_SLA_SPELL_ID))
+         {
++            octo_line_rows.entry(skill_id).or_default().push((
++                u32_at(r, 0).unwrap_or(0),
++                spell_id,
++                u32_at(r, COL_SLA_RACE_MASK).unwrap_or(0),
++                u32_at(r, COL_SLA_CLASS_MASK).unwrap_or(0),
++            ));
+             let forward_spell_id = u32_at(r, COL_SLA_FORWARD_SPELL).unwrap_or(0);
+             let col = |c| u32_at(r, c).unwrap_or(0);
+             let info = SlaInfo {
+@@ -733,6 +756,9 @@ pub fn load_skill_line_catalog(chain: &mut Chain) -> Result<SkillLineCatalog> {
+     let race_class = load_race_class_info(chain);
+     let categories = load_categories(chain);
+ 
++    for rows in octo_line_rows.values_mut() {
++        rows.sort_by_key(|r| r.0);
++    }
+     Ok(SkillLineCatalog {
+         lines,
+         sla_rows,
+@@ -741,6 +767,7 @@ pub fn load_skill_line_catalog(chain: &mut Chain) -> Result<SkillLineCatalog> {
+         categories,
+         race_class,
+         rank_prev,
++        octo_line_rows,
+     })
+ }
+ 
+diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
+index 24199bfc5..1a8d18a59 100644
+--- a/crates/benilla-ui/src/script/mod.rs
++++ b/crates/benilla-ui/src/script/mod.rs
+@@ -502,7 +502,7 @@ pub use trade::{
+     TradeSlotQuery, TradeState, TRADE_SLOTS,
+ };
+ pub use tradeskill::{
+-    TradeSkillBookQuery, TradeSkillCall, TradeSkillDifficulty, TradeSkillLineQuery,
++    OctoTradeLink, TradeSkillBookQuery, TradeSkillCall, TradeSkillDifficulty, TradeSkillLineQuery,
+     TradeSkillReagent, TradeSkillRecipe, TradeSkillRecipeQuery, TradeSkillState,
+ };
+ pub use trainer::{
+diff --git a/crates/benilla-ui/src/script/tradeskill/mod.rs b/crates/benilla-ui/src/script/tradeskill/mod.rs
+index a4346d204..0b71302bf 100644
+--- a/crates/benilla-ui/src/script/tradeskill/mod.rs
++++ b/crates/benilla-ui/src/script/tradeskill/mod.rs
+@@ -12,13 +12,29 @@ use std::collections::HashSet;
+ mod api;
+ 
+ /// A profession window verb the host applies inside its call ([`super::ScriptCall::TradeSkill`]).
+-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[derive(Clone, Debug, PartialEq, Eq)]
+ pub enum TradeSkillCall {
+     /// `DoTradeSkill(index, count)` past its gate (`0x500280`): the recipe's cast (`0x500314` →
+     /// `TryCastSpell 0x6e5a90`), `count` the clamped repeat it armed.
+     Do { spell_id: u32, count: u32 },
+     /// `CloseTradeSkill()` (`0x4fd7f0` → `0x4fc870`): the open marker `[0xbde040]` zeroed.
+     Close,
++    /// octo (classicapi): a clicked `trade:` link, whose window the host opens on the linker's
++    /// recipes.
++    OctoLink(OctoTradeLink),
++}
++
++/// octo (classicapi): a `trade:` link read, with its linker's race and class.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct OctoTradeLink {
++    pub spell_id: u32,
++    pub guid: u64,
++    pub race: u8,
++    pub class: u8,
++    pub rank: i32,
++    pub max_rank: i32,
++    /// Six rows of the skill line per character, low bit first.
++    pub bits: String,
+ }
+ 
+ /// Hand `call` to the host, which applies it before this returns ([`super::calls::submit`]).
+-- 
+2.56.1
+

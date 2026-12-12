@@ -4,6 +4,7 @@
 
 pub mod auras;
 pub mod aura_rules;
+pub mod bindings;
 pub mod combatfile;
 pub mod creature;
 pub mod encoding;
@@ -18,6 +19,7 @@ pub mod spellchecks;
 pub mod items;
 pub mod stats;
 pub mod sysinfo;
+pub mod tradelinks;
 pub mod units2;
 pub mod widgets;
 pub mod talents;
@@ -74,6 +76,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("ref_unit_misc.lua", include_str!("lua/ref_unit_misc.lua")),
     ("ref_action_bar.lua", include_str!("lua/ref_action_bar.lua")),
     ("ref_input.lua", include_str!("lua/ref_input.lua")),
+    ("bindings.lua", include_str!("lua/bindings.lua")),
     ("ref_social.lua", include_str!("lua/ref_social.lua")),
     ("ref_quest.lua", include_str!("lua/ref_quest.lua")),
     ("ref_autocomplete.lua", include_str!("lua/ref_autocomplete.lua")),
@@ -105,6 +108,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("basics3.lua", include_str!("lua/basics3.lua")),
     ("totems.lua", include_str!("lua/totems.lua")),
     ("quests.lua", include_str!("lua/quests.lua")),
+    ("tradelinks.lua", include_str!("lua/tradelinks.lua")),
     ("capi_natives.lua", include_str!("lua/capi_natives.lua")),
 ];
 
@@ -191,7 +195,9 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     combatfile::install(lua)?;
     player::install(lua)?;
     units2::install(lua)?;
+    bindings::install(lua)?;
     links::install(lua)?;
+    tradelinks::install(lua)?;
     sysinfo::install(lua)?;
     talents::install(lua)?;
     map::install(lua)?;

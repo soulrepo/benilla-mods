@@ -1,4 +1,4 @@
-From 28443a187918c2426eee34e6998ea7f9b6df727e Mon Sep 17 00:00:00 2001
+From abc4cf63737d887f8068330d141cd582408e9ecb Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 19:06:50 +0100
 Subject: [PATCH] octo/classicapi: bar fills, position animations, clipping,
@@ -29,7 +29,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 crates/benilla-ui/src/script/octo_draw.rs
 
 diff --git a/crates/benilla-app/src/ui_pass.rs b/crates/benilla-app/src/ui_pass.rs
-index ca29d491e..c4adde150 100644
+index f77adbbbe..2db86d8e9 100644
 --- a/crates/benilla-app/src/ui_pass.rs
 +++ b/crates/benilla-app/src/ui_pass.rs
 @@ -109,6 +109,8 @@ pub(crate) struct UiQuad {
@@ -132,7 +132,7 @@ index ca29d491e..c4adde150 100644
              rotation: 0.0,
              mask: None,
              corners: None,
-@@ -1356,6 +1435,12 @@ fn rebuild_ui_mesh(
+@@ -1357,6 +1436,12 @@ fn rebuild_ui_mesh(
          match (q.corners, plain) {
              (Some(c), _) => {
                  let [tl, tr, br, bl] = q.uv.corners;
@@ -145,7 +145,7 @@ index ca29d491e..c4adde150 100644
                  run.push_corners(
                      [
                          (c[0], Vec2::from(tl)),
-@@ -1363,13 +1448,16 @@ fn rebuild_ui_mesh(
+@@ -1364,13 +1449,16 @@ fn rebuild_ui_mesh(
                          (c[2], Vec2::from(br)),
                          (c[3], Vec2::from(bl)),
                      ],
@@ -166,7 +166,7 @@ index ca29d491e..c4adde150 100644
              (None, None) => unreachable!("plain is Some when corners is None"),
          }
          true
-@@ -1704,6 +1792,33 @@ fn rebuild_ui_mesh(
+@@ -1705,6 +1793,33 @@ fn rebuild_ui_mesh(
  mod tests {
      use super::*;
  
@@ -926,7 +926,7 @@ index 9e9525845..8a2677562 100644
          self.f32(i.extent_y);
      }
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index 316b838b6..24199bfc5 100644
+index 211789816..1fa87ccf2 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
 @@ -169,6 +169,7 @@ pub use nameplate::{
@@ -947,7 +947,7 @@ index 316b838b6..24199bfc5 100644
  pub use unit::by_name::{
      self, HeldCandidatesQuery, LiveCandidate, LiveCandidates, NameCandidate, SeatedSelection,
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index 365e91c5d..d52f7275a 100644
+index e2bfc9886..c49d29575 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
 @@ -461,6 +461,29 @@ pub(crate) struct Model {
@@ -980,7 +980,7 @@ index 365e91c5d..d52f7275a 100644
      /// The hovered frame hid, or a mouse-enabled frame showed, so the tick re-runs the hover walk
      /// at the saved position and a newly exposed frame gets `OnEnter` without a mouse move: the
      /// reference's `[root+0x1100]` flag (set at `0x764cbb`/`0x764b8d`, pumped at `0x7657a1` into
-@@ -1544,6 +1567,15 @@ impl Model {
+@@ -1542,6 +1565,15 @@ impl Model {
              mouseover: None,
              octo_propagate_motion: Default::default(),
              octo_motion_foci: Vec::new(),
@@ -1456,10 +1456,10 @@ index cbb330ae4..2cbaa455b 100644
      let m = lua.create_table()?;
  
 diff --git a/crates/benilla-ui/src/script/types.rs b/crates/benilla-ui/src/script/types.rs
-index 87c3b62a5..83c630196 100644
+index cfbf75598..07dfa7ac6 100644
 --- a/crates/benilla-ui/src/script/types.rs
 +++ b/crates/benilla-ui/src/script/types.rs
-@@ -399,6 +399,21 @@ pub struct ExtractedQuad {
+@@ -393,6 +393,21 @@ pub struct ExtractedQuad {
      /// The owner's `effective_scale` (`0x76ac90`), already in `rect`; a `Text` quad's font and
      /// shadow offset must be scaled by it too.
      pub scale: f32,

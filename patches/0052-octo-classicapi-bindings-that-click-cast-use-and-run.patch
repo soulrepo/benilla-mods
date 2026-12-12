@@ -1,0 +1,519 @@
+From 3f83a3cacefdd34016d573ddad258217dab88441 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 20:43:23 +0100
+Subject: [PATCH] octo/classicapi: bindings that click, cast, use and run
+ macros, the later clients' key lookup, AnyUp and AnyDown clicks
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/bindings.rs          |  32 ++--
+ crates/benilla-app/src/bindings/chord.rs    |  44 +++---
+ crates/benilla-app/src/bindings/store.rs    |  44 +++++-
+ crates/benilla-ui/src/loader/octo_xml.rs    |   4 +
+ crates/benilla-ui/src/script/button.rs      |  21 ++-
+ crates/benilla-ui/src/script/input_verbs.rs |   4 +
+ crates/benilla-ui/src/script/keybind.rs     | 167 ++++++++++++++++++--
+ 7 files changed, 259 insertions(+), 57 deletions(-)
+
+diff --git a/crates/benilla-app/src/bindings.rs b/crates/benilla-app/src/bindings.rs
+index c76a862fa..1ef5fb75a 100644
+--- a/crates/benilla-app/src/bindings.rs
++++ b/crates/benilla-app/src/bindings.rs
+@@ -7,8 +7,8 @@
+ //! Dispatch ([`WorldFrameBindings`], the world frame's leg of each input record, in
+ //! [`crate::ui_script::UiInput`] after the interface's walk of that record), as
+ //! `CBindings::ExecuteBinding` (`0x4b7990`) and `RunCommand` (`0x4b7b50`) do:
+-//! - a press probes its exact chord, then once more with its leftmost modifier dropped
+-//!   ([`Chord::fallback`]);
++//! - a press probes its exact chord, then with ever fewer of its modifiers
++//!   ([`Chord::octo_reduced`]; the reference drops the leftmost one, once);
+ //! - the resolved command's body runs with `keystate = "down"`, and the base key's release runs a
+ //!   `runOnUp` body again with `"up"`. UI focus suppresses presses and releases nothing already
+ //!   held; a latch ends only on its base key's release, the stuck-latch sweep (OS focus loss, the
+@@ -57,21 +57,23 @@ pub(crate) struct BindingDispatch {
+ }
+ 
+ impl BindingDispatch {
+-    /// Resolve a press as the reference's `CBindings::ExecuteBinding` (`0x4b7990`) does: the exact
+-    /// chord, then one retry with the leftmost modifier dropped ([`Chord::fallback`]).
++    /// Resolve a press: the exact chord, then it with ever fewer modifiers.
+     ///
+     /// Deviation, dev builds only: `dev_plane` suppresses the keyboard retry, because
+     /// `Ctrl`+`Shift` is the dev overlays' plane ([`benilla_world::modkeys::DEV_CHORD`]) and
+     /// `Ctrl`+`Shift`+`P` would otherwise fall back to `SHIFT-P` (`TOGGLECHARACTER3`). An exact
+     /// `CTRL-SHIFT-` binding still dispatches; mouse and wheel are never suppressed.
++    ///
++    /// octo/classicapi: the order is the later clients' ([`Chord::octo_reduced`]), which the DLL
++    /// puts over `CBindings::ExecuteBinding` (`0x4b7990`), whose one retry drops the leftmost
++    /// modifier.
+     fn resolve(&self, chord: Chord, dev_plane: bool) -> Option<&str> {
+-        if let Some(command) = self.map.get(&chord) {
+-            return Some(command);
+-        }
+         if dev_plane {
+-            return None;
++            return self.map.get(&chord).map(String::as_str);
+         }
+-        self.map.get(&chord.fallback()?).map(String::as_str)
++        chord
++            .octo_reduced()
++            .find_map(|c| self.map.get(&c).map(String::as_str))
+     }
+ }
+ 
+@@ -2112,10 +2114,9 @@ mod tests {
+         assert!(!state(&app).just_pressed(Input::MoveForward));
+     }
+ 
+-    /// The two-probe lookup: the exact chord, then one retry with the leftmost modifier dropped,
+-    /// never a third.
++    /// The exact chord first, then it with ever fewer modifiers (octo/classicapi's order).
+     #[test]
+-    fn a_press_probes_its_chord_then_falls_back_once() {
++    fn a_press_probes_its_chord_then_fewer_modifiers() {
+         // Shift held, W pressed: `SHIFT-W` is unbound, so the retry drops SHIFT and MOVEFORWARD
+         // runs (the reference's `strchr` step, `0x4b7990`).
+         let mut app = harness();
+@@ -2148,15 +2149,14 @@ mod tests {
+             "ALT-Z is TOGGLEUI: the exact chord probes first"
+         );
+         assert!(!state(&app).fired(Input::ToggleSheath));
+-        // CTRL-ALT-Z runs nothing: the single strip drops the leftmost modifier (`ALT-CTRL-Z`
+-        // to `CTRL-Z`, unbound) and stops, never reaching ALT-Z or Z.
++        // CTRL-ALT-Z: `ALT-CTRL-Z` and `CTRL-Z` are unbound, then ALT-Z runs, ahead of Z.
+         release_key(&mut app, KeyCode::KeyZ);
+         press_key(&mut app, KeyCode::ControlLeft);
+         press_key(&mut app, KeyCode::KeyZ);
+         app.update();
+         assert!(
+-            lua_count(&app, "UITOGGLES") == 1 && !state(&app).fired(Input::ToggleSheath),
+-            "ALT-CTRL-Z probes CTRL-Z and stops — no second strip to ALT-Z or Z"
++            lua_count(&app, "UITOGGLES") == 2 && !state(&app).fired(Input::ToggleSheath),
++            "ALT-CTRL-Z goes on past CTRL-Z to ALT-Z"
+         );
+         // TAB and SHIFT-TAB are both bound, so each resolves exactly.
+         let mut app = harness();
+diff --git a/crates/benilla-app/src/bindings/chord.rs b/crates/benilla-app/src/bindings/chord.rs
+index e1dc21a6e..fc3f6284a 100644
+--- a/crates/benilla-app/src/bindings/chord.rs
++++ b/crates/benilla-app/src/bindings/chord.rs
+@@ -1,9 +1,9 @@
+ //! The chord codec: Bevy input to and from the 1.12 binding strings `[ALT-][CTRL-][SHIFT-]<TOKEN>`,
+ //! with 1.12's own token set. These strings are what the table stores, the window shows and the
+-//! files save; a press matches by equality, then once more with its leftmost modifier dropped.
++//! files save; a press matches by equality, then with ever fewer modifiers (`Chord::octo_reduced`).
+ //!
+ //! Prefix order is ALT-CTRL-SHIFT (`Blizzard_BindingUI.lua:176-182`; the emitter `0x4b6630` walks
+-//! the table at `0x846bd0`), and it decides which modifier the fallback drops. Super/Cmd is not a
++//! the table at `0x846bd0`), and it decides which modifiers a retry drops. Super/Cmd is not a
+ //! 1.12 modifier, so a chord never carries it; that a press with it held runs nothing is
+ //! `crate::bindings`'s deviation.
+ 
+@@ -77,26 +77,26 @@ impl Chord {
+         })
+     }
+ 
+-    /// The one retry after an exact miss: drop the leftmost modifier (ALT, then CTRL, then SHIFT).
+-    /// `0x4b7990` re-probes the text after the first `'-'` (`0x4b7a2b`-`0x4b7a49`) and never
+-    /// again (`0x4b7b41`), so `ALT-CTRL-Z` reaches `CTRL-Z` and stops. A bare `-` retries the
+-    /// empty string there and misses, the `None` here.
+-    pub(crate) fn fallback(self) -> Option<Chord> {
+-        if self.alt {
+-            Some(Chord { alt: false, ..self })
+-        } else if self.ctrl {
+-            Some(Chord {
+-                ctrl: false,
+-                ..self
+-            })
+-        } else if self.shift {
+-            Some(Chord {
+-                shift: false,
+-                ..self
+-            })
+-        } else {
+-            None
+-        }
++    /// octo/classicapi: this chord, then it with ever fewer of its modifiers, in the order a press
++    /// tries them ([`benilla_ui::script::keybind::octo_reductions`]).
++    pub(crate) fn octo_reduced(self) -> impl Iterator<Item = Chord> {
++        let n = [self.alt, self.ctrl, self.shift].iter().filter(|m| **m).count();
++        benilla_ui::script::keybind::octo_reductions(n).iter().map(move |keep| {
++            let mut bit = 0;
++            let mut kept = |held: bool| {
++                if !held {
++                    return false;
++                }
++                bit += 1;
++                keep & (1 << (bit - 1)) != 0
++            };
++            Chord {
++                alt: kept(self.alt),
++                ctrl: kept(self.ctrl),
++                shift: kept(self.shift),
++                key: self.key,
++            }
++        })
+     }
+ }
+ 
+diff --git a/crates/benilla-app/src/bindings/store.rs b/crates/benilla-app/src/bindings/store.rs
+index 45fe06df3..7f665b466 100644
+--- a/crates/benilla-app/src/bindings/store.rs
++++ b/crates/benilla-app/src/bindings/store.rs
+@@ -10,6 +10,8 @@
+ //!
+ //! `bind <COMMAND> [key...]` replaces the command's key list; no tokens means unbound, an absent
+ //! command keeps its defaults. Tokens are canonical chord strings and never contain spaces.
++//! `bindkey <key> <COMMAND>` is octo/classicapi's, for a command of more than one word (`SPELL Fire
++//! Blast`, `CLICK MyButton:LeftButton`), whose letters keep their case.
+ //! Deviation: the reference saves a full snapshot (`bindings-cache.wtf`); a diff is stored
+ //! because a full snapshot would leave every command added later unbound for a saved file.
+ 
+@@ -50,6 +52,12 @@ pub(crate) fn to_diff(snapshot: &[(String, Vec<String>)], defaults: &[KeyBinding
+         if default_of(&name) == keys.as_slice() {
+             continue;
+         }
++        if name.contains(' ') {
++            for k in keys {
++                out.push_str(&format!("bindkey {k} {name}\n"));
++            }
++            continue;
++        }
+         out.push_str("bind ");
+         out.push_str(&name);
+         for k in keys {
+@@ -64,12 +72,23 @@ pub(crate) fn to_diff(snapshot: &[(String, Vec<String>)], defaults: &[KeyBinding
+ /// Parse a diff file into `(command, keys)` overrides; unknown commands are kept, malformed lines
+ /// skipped.
+ pub(crate) fn from_diff(text: &str) -> Vec<(String, Vec<String>)> {
+-    let mut out = Vec::new();
++    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+     for line in text.lines() {
+         let line = line.trim();
+         if line.is_empty() || line.starts_with('#') {
+             continue;
+         }
++        if let Some((key, command)) = line
++            .strip_prefix("bindkey ")
++            .and_then(|rest| rest.split_once(' '))
++        {
++            let key = key.to_ascii_uppercase();
++            match out.iter_mut().find(|(c, _)| c == command) {
++                Some((_, keys)) => keys.push(key),
++                None => out.push((command.to_owned(), vec![key])),
++            }
++            continue;
++        }
+         let mut it = line.split_whitespace();
+         if it.next() != Some("bind") {
+             continue;
+@@ -231,6 +250,29 @@ mod tests {
+         );
+     }
+ 
++    /// octo/classicapi: a direct action's command has spaces and a frame's name keeps its case.
++    #[test]
++    fn a_direct_action_round_trips_with_its_words_and_case() {
++        let mut table = defaults();
++        for (k, c) in [
++            ("ALT-1", "SPELL Fire Blast"),
++            ("ALT-2", "SPELL Fire Blast"),
++            ("Q", "CLICK MyButton:w3"),
++        ] {
++            table.retain(|(key, _)| key != k);
++            table.push((k.to_string(), c.to_string()));
++        }
++        let text = to_diff(&by_command(&table), &defaults());
++        assert!(text.contains("bindkey ALT-1 SPELL Fire Blast\n"), "{text}");
++        let resolved = resolve(&from_diff(&text), &defaults());
++        assert_eq!(keys(&resolved, "SPELL Fire Blast"), ["ALT-1", "ALT-2"]);
++        assert_eq!(keys(&resolved, "CLICK MyButton:w3"), ["Q"]);
++        assert!(keys(&resolved, "STRAFELEFT").is_empty());
++        let cache = to_cache(&from_diff(&text), &defaults());
++        assert!(cache.contains("bind ALT-2 SPELL Fire Blast\r\n"), "{cache}");
++        assert_eq!(from_cache(&cache, &defaults()).as_deref(), Some(text.as_str()));
++    }
++
+     /// The section is the whole table in the reference's line form: every default key not moved,
+     /// then the overrides, each `bind <key> <command>` with CR LF (`0x846e5c`).
+     #[test]
+diff --git a/crates/benilla-ui/src/loader/octo_xml.rs b/crates/benilla-ui/src/loader/octo_xml.rs
+index 6f6dde5c1..3ad113d05 100644
+--- a/crates/benilla-ui/src/loader/octo_xml.rs
++++ b/crates/benilla-ui/src/loader/octo_xml.rs
+@@ -120,6 +120,10 @@ pub(super) fn apply_widget_attrs(lua: &mlua::Lua, el: &Element, obj: &Table) {
+         let names: Vec<&str> = names(list).collect();
+         call_flag(lua, obj, "SetPassThroughButtons", mlua::Variadic::from_iter(names));
+     }
++    if let Some(list) = set("registerForClicks") {
++        let names: Vec<&str> = names(list).collect();
++        call_flag(lua, obj, "RegisterForClicks", mlua::Variadic::from_iter(names));
++    }
+     for (attr, method) in [
+         ("rotatesTexture", "SetRotatesTexture"),
+         ("reverseFill", "SetReverseFill"),
+diff --git a/crates/benilla-ui/src/script/button.rs b/crates/benilla-ui/src/script/button.rs
+index 8139d4869..d9ff88ab8 100644
+--- a/crates/benilla-ui/src/script/button.rs
++++ b/crates/benilla-ui/src/script/button.rs
+@@ -1019,9 +1019,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+             let mut set = std::collections::HashSet::new();
+             for v in args.iter() {
+                 match v {
+-                    Value::String(s) => {
+-                        set.insert(s.to_str()?.to_string());
+-                    }
++                    Value::String(s) => octo_click_names(&mut set, &s.to_str()?),
+                     Value::Integer(_) | Value::Number(_) => {}
+                     _ => break,
+                 }
+@@ -1136,6 +1134,23 @@ fn click_arg_name(arg: &Value) -> &'static str {
+     }
+ }
+ 
++/// octo/classicapi: a `RegisterForClicks` name into `set`: `AnyUp` and `AnyDown` are the five
++/// buttons' names, any other stands for itself.
++pub(super) fn octo_click_names(set: &mut std::collections::HashSet<String>, name: &str) {
++    let edge = ["Up", "Down"]
++        .into_iter()
++        .find(|e| name.len() == e.len() + 3 && name.eq_ignore_ascii_case(&format!("Any{e}")));
++    match edge {
++        Some(edge) => set.extend(
++            ["LeftButton", "MiddleButton", "RightButton", "Button4", "Button5"]
++                .map(|b| format!("{b}{edge}")),
++        ),
++        None => {
++            set.insert(name.to_owned());
++        }
++    }
++}
++
+ /// Whether `h` fires `OnClick` for the transition `name` (e.g. `"RightButtonDown"`): a Button
+ /// checks its `RegisterForClicks` set, ignoring case; any other kind fires on release only.
+ pub(super) fn wants_click(model: &Model, h: FrameHandle, name: &str) -> bool {
+diff --git a/crates/benilla-ui/src/script/input_verbs.rs b/crates/benilla-ui/src/script/input_verbs.rs
+index 911a4ba17..99350bd25 100644
+--- a/crates/benilla-ui/src/script/input_verbs.rs
++++ b/crates/benilla-ui/src/script/input_verbs.rs
+@@ -210,6 +210,10 @@ impl UiScript {
+     pub fn execute_binding(&self, command: &str, down: bool) -> mlua::Result<bool> {
+         let _event = protected::raise(self.lua(), Event::Binding);
+         super::host::unheld(&self.lua, || {
++            // octo/classicapi: `SPELL x`, `ITEM x`, `MACRO x` and `CLICK frame:button`.
++            if let Some(ran) = super::keybind::octo_run_direct(&self.lua, command, down) {
++                return ran;
++            }
+             super::keybind::run_command(&self.lua, command, down)
+         })
+     }
+diff --git a/crates/benilla-ui/src/script/keybind.rs b/crates/benilla-ui/src/script/keybind.rs
+index 336d59594..f0dff4d72 100644
+--- a/crates/benilla-ui/src/script/keybind.rs
++++ b/crates/benilla-ui/src/script/keybind.rs
+@@ -276,9 +276,6 @@ impl KeybindState {
+         }
+     }
+ 
+-    /// `SetBinding(key[, command])` on the live set: refused only for a key string the validator
+-    /// rejects (`0x4b762c`). The command is never read (`0x4b7490`), so a name no `Bindings.xml`
+-    /// declared is stored and answered like any other.
+     /// octo/classicapi: `SetOverrideBinding(owner, priority, key[, command])`; no command removes
+     /// that owner's override of the key. Whether the key was one.
+     pub(crate) fn octo_set_override(
+@@ -308,24 +305,76 @@ impl KeybindState {
+         }
+     }
+ 
+-    /// The live table with the overrides over it: normal ones, then priority ones, newest last,
+-    /// so for one key the newest priority override wins, then the newest normal one.
++    /// octo/classicapi: the override on `key` (normalized): the newest priority one, else the
++    /// newest normal one.
++    fn octo_override(&self, key: &str) -> Option<&str> {
++        [true, false].into_iter().find_map(|prio| {
++            self.octo_overrides
++                .iter()
++                .rev()
++                .find(|(_, p, k, _)| *p == prio && k == key)
++                .map(|(_, _, _, c)| c.as_str())
++        })
++    }
++
++    /// octo/classicapi: whether a press can run `command`: a direct action, or a name a
++    /// `Bindings.xml` declared. A key holding anything else counts as free, so the press goes on
++    /// to the key with fewer modifiers.
++    fn octo_runs(&self, command: &str) -> bool {
++        octo_is_direct(command) || self.by_name.contains_key(&command.to_ascii_uppercase())
++    }
++
++    /// The live table with the overrides over it, without the commands nothing can run. A direct
++    /// action is [marked](octo_mark) with its key's modifiers, for [`octo_unmark`].
+     fn octo_effective(&self) -> Vec<KeyBinding> {
+-        if self.octo_overrides.is_empty() {
+-            return self.live.clone();
+-        }
+         let mut out = self.live.clone();
+-        for prio in [false, true] {
+-            for (_, p, key, command) in &self.octo_overrides {
+-                if *p == prio {
+-                    out.retain(|(k, _)| k != key);
+-                    out.push((key.clone(), command.clone()));
+-                }
++        for (_, _, key, _) in &self.octo_overrides {
++            let Some(command) = self.octo_override(key) else {
++                continue;
++            };
++            out.retain(|(k, _)| k != key);
++            out.push((key.clone(), command.to_owned()));
++        }
++        out.retain(|(_, command)| self.octo_runs(command));
++        for (key, command) in &mut out {
++            if octo_is_direct(command) {
++                *command = octo_mark(key, command);
+             }
+         }
+         out
+     }
+ 
++    /// octo/classicapi: `GetBindingAction(key, true)`: the override on `key`, if one stands.
++    pub(crate) fn octo_active_override(&self, key: &str) -> Option<String> {
++        self.octo_override(&normalize_binding_key(key)?).map(str::to_owned)
++    }
++
++    /// octo/classicapi: `GetBindingByKey(key)`: the command a press of `key` runs, tried with
++    /// ever fewer modifiers ([`octo_reductions`]).
++    pub(crate) fn octo_by_key(&self, key: &str) -> Option<String> {
++        let key = normalize_binding_key(key)?;
++        let (mods, base) = octo_split(&key);
++        octo_reductions(mods.len()).iter().find_map(|keep| {
++            let mut reduced = String::new();
++            for (i, m) in mods.iter().enumerate() {
++                if keep & (1 << i) != 0 {
++                    reduced.push_str(m);
++                }
++            }
++            reduced.push_str(base);
++            let command = self.octo_override(&reduced).or_else(|| {
++                self.live
++                    .iter()
++                    .find(|(k, _)| *k == reduced)
++                    .map(|(_, c)| c.as_str())
++            })?;
++            self.octo_runs(command).then(|| command.to_owned())
++        })
++    }
++
++    /// `SetBinding(key[, command])` on the live set: refused only for a key string the validator
++    /// rejects (`0x4b762c`). The command is never read (`0x4b7490`), so a name no `Bindings.xml`
++    /// declared is stored and answered like any other.
+     pub(super) fn set_binding(&mut self, key: &str, command: Option<&str>) -> bool {
+         let Some(key) = normalize_binding_key(key) else {
+             return false;
+@@ -523,6 +572,88 @@ pub(crate) fn register_addon_bindings(lua: &Lua, addon: &str, bindings: &[Bindin
+         .register(Some(addon), context.as_deref(), bindings);
+ }
+ 
++/// octo/classicapi: the later clients' bindings that name no `Bindings.xml` command: `SPELL x`,
++/// `ITEM x`, `MACRO x` and `CLICK frame:button`.
++pub(crate) fn octo_is_direct(command: &str) -> bool {
++    ["SPELL ", "ITEM ", "MACRO ", "CLICK "].iter().any(|p| {
++        command
++            .get(..p.len())
++            .is_some_and(|c| c.eq_ignore_ascii_case(p))
++    })
++}
++
++/// octo/classicapi: a key's leading modifiers, each with its `-`, and the rest.
++fn octo_split(key: &str) -> (Vec<&str>, &str) {
++    let (mut mods, mut rest) = (Vec::new(), key);
++    while mods.len() < 3 {
++        let Some(at) = rest.find('-').filter(|&at| at > 0) else {
++            break;
++        };
++        mods.push(&rest[..=at]);
++        rest = &rest[at + 1..];
++    }
++    (mods, rest)
++}
++
++/// octo/classicapi: which of a key's `n` modifiers each try of a press keeps (bit j, modifier j in
++/// `ALT-CTRL-SHIFT-` order), first to last: `ALT-SHIFT-Q` tries itself, `SHIFT-Q`, `ALT-Q`, `Q`.
++pub fn octo_reductions(n: usize) -> &'static [u8] {
++    match n {
++        0 => &[0],
++        1 => &[1, 0],
++        2 => &[3, 2, 1, 0],
++        _ => &[7, 6, 5, 3, 4, 2, 1, 0],
++    }
++}
++
++/// octo/classicapi: a direct action as dispatch carries it: a 1 byte, its key's modifiers as a
++/// digit (1 shift, 2 ctrl, 4 alt), the command. They read as up while it runs.
++fn octo_mark(key: &str, command: &str) -> String {
++    let bits: u8 = octo_split(key)
++        .0
++        .iter()
++        .map(|m| match *m {
++            "SHIFT-" => 1,
++            "CTRL-" => 2,
++            "ALT-" => 4,
++            _ => 0,
++        })
++        .sum();
++    format!("\u{1}{bits}{command}")
++}
++
++/// The direct action [`octo_mark`] made and its key's `(shift, ctrl, alt)`.
++fn octo_unmark(command: &str) -> Option<((bool, bool, bool), &str)> {
++    let rest = command.strip_prefix('\u{1}')?;
++    let bits = rest.as_bytes().first()?.wrapping_sub(b'0');
++    Some(((bits & 1 != 0, bits & 2 != 0, bits & 4 != 0), rest.get(1..)?))
++}
++
++/// The registry name of the function that runs a direct action, `(command, down)`.
++pub(crate) const OCTO_DIRECT: &str = "octo_direct_action";
++
++/// octo/classicapi: a key's direct action, run with that key's own modifiers reading as up. `None`
++/// when `command` is not one. Only a key reaches this: `RunBinding` knows no direct action.
++pub(crate) fn octo_run_direct(
++    lua: &Lua,
++    command: &str,
++    down: bool,
++) -> Option<mlua::Result<bool>> {
++    let ((shift, ctrl, alt), command) = octo_unmark(command)?;
++    let Ok(Value::Function(run)) = lua.named_registry_value::<Value>(OCTO_DIRECT) else {
++        return Some(Ok(false));
++    };
++    let held = {
++        let mut model = lua.app_data_mut::<Model>().expect("model app_data");
++        let held = model.modifiers;
++        model.modifiers = (held.0 && !shift, held.1 && !ctrl, held.2 && !alt);
++        held
++    };
++    let ran = run.call::<bool>((command, down));
++    lua.app_data_mut::<Model>().expect("model app_data").modifiers = held;
++    Some(ran)
++}
++
+ /// `CBindings::RunCommand` (`0x4b7b50`): look the command up by name (`0x4b7b77`); on a release
+ /// run nothing unless it is `runOnUp` (`0x4b7bf1`); else set the global `keystate` to `"down"` or
+ /// `"up"` (`0x4b7c0f`), run the body, and set `keystate` to nil (`0x4b7c42`-`0x4b7c4e`), since the
+@@ -653,9 +784,15 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+     )?;
+     lua.globals().set(
+         "GetBindingAction",
+-        lua.create_function(|lua, key: Value| {
++        lua.create_function(|lua, (key, octo_override): (Value, Value)| {
+             let key = super::binding_abi::string_arg(lua, key, "Usage: GetBindingAction(\"KEY\")")?;
+             let model = lua.app_data_mut::<Model>().expect("model app_data");
++            // octo/classicapi: the second argument asks for a standing override first.
++            if super::binding_abi::bool_or_default(Some(&octo_override), false) {
++                if let Some(command) = model.keybinds.octo_active_override(&key) {
++                    return lua.create_string(command);
++                }
++            }
+             let key = key.to_ascii_uppercase();
+             let name = model
+                 .keybinds
+-- 
+2.56.1
+

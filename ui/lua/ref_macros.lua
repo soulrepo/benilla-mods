@@ -170,6 +170,18 @@ function M.run(index, body, button, mouse)
     return run_body({ index = index, button = button, mouse = mouse }, body)
 end
 
+-- A saved macro by name, or by index when `macro` is all digits (Macro::Execute::Saved). Whether
+-- there is one.
+function M.saved(macro, button)
+    macro = tostring(macro)
+    if macro == "" then return false end
+    local index = strfind(macro, "^%d+$") and tonumber(macro) or GetMacroIndexByName(macro)
+    local body = index and index > 0 and GetMacroInfo(index) and host.body(index)
+    if not body then return false end
+    run_body({ index = index, button = button }, body)
+    return true
+end
+
 ------------------------------------------------------------------------------------------------
 -- Conditions
 ------------------------------------------------------------------------------------------------

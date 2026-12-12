@@ -25,6 +25,7 @@ mod usable;
 mod charcvars;
 mod stats;
 mod sysinfo;
+mod tradelinks;
 
 pub(crate) use spellinfo::ClassicapiLive;
 

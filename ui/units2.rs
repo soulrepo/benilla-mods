@@ -129,30 +129,5 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
     g.set("C_NamePlate", ns)?;
 
-    // SetOverrideBinding(owner, isPriority, "KEY"[, "COMMAND"]) and ClearOverrideBindings(owner):
-    // unsaved bindings a frame owns, over the saved ones while they stand (the core's
-    // `KeybindState::octo_set_override`). No UPDATE_BINDINGS: pfUI rebuilds its overrides on it.
-    g.set(
-        "SetOverrideBinding",
-        lua.create_function(
-            |lua, (owner, priority, key, command): (Table, Value, String, Option<String>)| {
-                let owner = crate::script::object::decode_id(&owner)
-                    .map_err(|_| mlua::Error::runtime("Usage: SetOverrideBinding(owner, isPriority, \"KEY\" [, \"COMMAND\"])"))?;
-                let priority = !matches!(priority, Value::Nil | Value::Boolean(false));
-                let mut model = lua.app_data_mut::<Model>().expect("model app_data");
-                model.keybinds.octo_set_override(owner, priority, &key, command.as_deref());
-                Ok(())
-            },
-        )?,
-    )?;
-    g.set(
-        "ClearOverrideBindings",
-        lua.create_function(|lua, owner: Table| {
-            let owner = crate::script::object::decode_id(&owner)
-                .map_err(|_| mlua::Error::runtime("Usage: ClearOverrideBindings(owner)"))?;
-            lua.app_data_mut::<Model>().expect("model app_data").keybinds.octo_clear_overrides(owner);
-            Ok(())
-        })?,
-    )?;
     Ok(())
 }

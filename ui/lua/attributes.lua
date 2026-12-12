@@ -111,7 +111,7 @@ local function DispatchVerb(self, prefix, suffix, verb, unit, button)
             handled = true
         else
             local m = ReadModAttr(self, prefix, "macro", suffix)
-            if m and RunMacro then RunMacro(tonumber(m) or m, button) handled = true end
+            if m then handled = __classicapi_macros.saved(m, button) end
         end
         if unit then
             if prev then TargetUnit(prev) else ClearTarget() end

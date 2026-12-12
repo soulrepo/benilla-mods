@@ -422,6 +422,9 @@ do
                     if enchant and __classicapi_is_trade_spell(tonumber(enchant)) then
                         return __classicapi_spell_tooltip(self, tonumber(enchant), false, true)
                     end
+                    -- trade: opens the profession window and leaves the tooltip alone.
+                    local _, _, trade = string.find(link, "^[Tt][Rr][Aa][Dd][Ee]:(.*)")
+                    if trade then return __classicapi_open_trade_link(trade) end
                     local _, _, quest = string.find(link, "^quest:(%-?%d+)")
                     if quest then
                         self:ClearLines()

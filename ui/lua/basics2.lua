@@ -288,20 +288,6 @@ function GetMouseButtonClicked()
     return nil
 end
 
-local MODIFIED = { SELFCAST = "ALT", FOCUSCAST = "NONE", AUTOLOOTTOGGLE = "SHIFT",
-    MAILAUTOLOOTTOGGLE = "SHIFT", STICKYCAMERA = "CTRL", CHATLINK = "SHIFT", DRESSUP = "CTRL",
-    SOCKETITEM = "SHIFT", SPLITSTACK = "SHIFT", PICKUPACTION = "SHIFT", PICKUPITEM = "SHIFT",
-    COMPAREITEMS = "SHIFT", OPENALLBAGS = "SHIFT", QUESTWATCHTOGGLE = "SHIFT" }
-function IsModifiedClick(action)
-    local want = MODIFIED[action or ""] or "NONE"
-    if want == "NONE" then return false end
-    local _, _, mod = string.find(want, "^(%a+)")
-    if mod == "SHIFT" then return IsShiftKeyDown() and true or false end
-    if mod == "CTRL" then return IsControlKeyDown() and true or false end
-    if mod == "ALT" then return IsAltKeyDown() and true or false end
-    return false
-end
-
 function FlashClientIcon() end
 
 -- ── Units ────────────────────────────────────────────────────────────────────────────────
