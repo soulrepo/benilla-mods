@@ -17,14 +17,6 @@ fn model_mut(lua: &Lua) -> mlua::AppDataRefMut<'_, Model> {
     lua.app_data_mut::<Model>().expect("model app_data")
 }
 
-/// The frame, or the texture or font string, `this` wraps.
-fn target_of(lua: &Lua, this: &Table) -> Option<ZTarget> {
-    match frame_handle_of(lua, this) {
-        Ok(h) => Some(ZTarget::Frame(h)),
-        Err(_) => region_handle_of(lua, this).ok().map(ZTarget::Region),
-    }
-}
-
 /// Every region at or below `target` draws again.
 fn repaint(model: &mut Model, target: ZTarget) {
     match target {
@@ -78,12 +70,32 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, (bar, mode, value): (Table, String, u8)| {
             let h = frame_handle_of(lua, &bar)?;
             let mut model = model_mut(lua);
+            let mut changed = false;
             statusbar::octo_set_mode(&mut model, h, |m| match mode.as_str() {
-                "reverse" => m.reverse = value != 0,
-                "rotates" => m.rotates = value != 0,
-                _ => m.style = value,
+                "reverse" => {
+                    let v = value != 0;
+                    if m.reverse != v {
+                        m.reverse = v;
+                        changed = true;
+                    }
+                }
+                "rotates" => {
+                    let v = value != 0;
+                    if m.rotates != v {
+                        m.rotates = v;
+                        changed = true;
+                    }
+                }
+                _ => {
+                    if m.style != value {
+                        m.style = value;
+                        changed = true;
+                    }
+                }
             });
-            model.paint_full_dirty = true;
+            if changed {
+                model.paint_full_dirty = true;
+            }
             Ok(())
         })?,
     )?;
@@ -93,13 +105,15 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, (frame, on): (Table, bool)| {
             let h = frame_handle_of(lua, &frame)?;
             let mut model = model_mut(lua);
-            if on {
-                model.octo_clip_children.insert(h);
+            let changed = if on {
+                model.octo_clip_children.insert(h)
             } else {
-                model.octo_clip_children.remove(&h);
+                model.octo_clip_children.remove(&h)
+            };
+            if changed {
+                model.hover_cache = None;
+                model.paint_full_dirty = true;
             }
-            model.hover_cache = None;
-            model.paint_full_dirty = true;
             Ok(())
         })?,
     )?;
@@ -110,15 +124,16 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             |lua, (frame, l, t, r, b): (Table, Option<f32>, Option<f32>, Option<f32>, Option<f32>)| {
                 let h = frame_handle_of(lua, &frame)?;
                 let mut model = model_mut(lua);
-                match (l, t, r, b) {
+                let changed = match (l, t, r, b) {
                     (Some(l), Some(t), Some(r), Some(b)) => {
-                        model.octo_alpha_gradients.insert(h, [l, t, r, b]);
+                        let next = [l, t, r, b];
+                        model.octo_alpha_gradients.insert(h, next) != Some(next)
                     }
-                    _ => {
-                        model.octo_alpha_gradients.remove(&h);
-                    }
+                    _ => model.octo_alpha_gradients.remove(&h).is_some(),
+                };
+                if changed {
+                    model.paint_full_dirty = true;
                 }
-                model.paint_full_dirty = true;
                 Ok(())
             },
         )?,
@@ -198,20 +213,58 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     // __classicapi_anim_pose(object, ops): what the playing position animations do to its draw.
     g.set(
         "__classicapi_anim_pose",
-        lua.create_function(|lua, (object, flat): (Table, Option<Vec<f32>>)| {
-            let Some(target) = target_of(lua, &object) else { return Ok(()) };
-            let ops = flat.map(|f| read_ops(&f)).unwrap_or_default();
-            let mut model = model_mut(lua);
+        lua.create_app_function_mut::<Model, _>("__classicapi_anim_pose", |model, vm, nargs| {
+            let id = match Lua::receiver_of(vm, nargs) {
+                mlua::Receiver::Object(p) => p as u32,
+                _ => return Ok(0),
+            };
+            let target = if let Some(&h) = model.id_to_frame.get(&id) {
+                ZTarget::Frame(h)
+            } else if let Some(&rh) = model.id_to_region.get(&id) {
+                ZTarget::Region(rh)
+            } else {
+                return Ok(0);
+            };
+            let mut flat = [0.0f32; 32];
+            let mut flat_vec = Vec::new();
+            let slice: &[f32] = if nargs >= 2 {
+                if let Some(tid) = vm.arg(nargs, 1).as_table() {
+                    let tbl = vm.heap.table(tid);
+                    let mut n = 0usize;
+                    let mut spill = false;
+                    loop {
+                        let v = tbl.get_int((n + 1) as i32);
+                        let Some(f) = v.as_num() else { break };
+                        let f = f as f32;
+                        if !spill && n < flat.len() {
+                            flat[n] = f;
+                        } else {
+                            if !spill {
+                                spill = true;
+                                flat_vec.extend_from_slice(&flat[..n]);
+                            }
+                            flat_vec.push(f);
+                        }
+                        n += 1;
+                    }
+                    if spill { &flat_vec } else { &flat[..n] }
+                } else {
+                    &[]
+                }
+            } else {
+                &[]
+            };
+            let ops = read_ops(slice);
             if model.octo_anim_poses.get(&target).map_or(&[][..], |v| v) == ops.as_slice() {
-                return Ok(());
+                return Ok(0);
             }
             if ops.is_empty() {
                 model.octo_anim_poses.remove(&target);
             } else {
                 model.octo_anim_poses.insert(target, ops);
             }
-            repaint(&mut model, target);
-            Ok(())
+            repaint(model, target);
+            Ok(0)
         })?,
     )?;
     // __classicapi_tile(texture, x, y) (texture/Tile.cpp): ExtractedQuad::tile.
@@ -220,12 +273,14 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, (tex, x, y): (Table, f32, f32)| {
             let rh = region_handle_of(lua, &tex)?;
             let mut model = model_mut(lua);
-            if x == 0.0 && y == 0.0 {
-                model.octo_tiles.remove(&rh);
+            let changed = if x == 0.0 && y == 0.0 {
+                model.octo_tiles.remove(&rh).is_some()
             } else {
-                model.octo_tiles.insert(rh, [x, y]);
+                model.octo_tiles.insert(rh, [x, y]) != Some([x, y])
+            };
+            if changed {
+                repaint(&mut model, ZTarget::Region(rh));
             }
-            repaint(&mut model, ZTarget::Region(rh));
             Ok(())
         })?,
     )?;

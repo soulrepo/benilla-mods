@@ -125,16 +125,20 @@ local clockFrame
 local groupsOf = setmetatable({}, { __mode = "k" })   -- region -> its groups, in creation order
 -- region -> { alpha = the alpha to put back, users = how many playing groups hold it }
 local held = setmetatable({}, { __mode = "k" })
+local tickNow = {}      -- reused per-frame snapshot table (avoids a table alloc every tick)
+local tickNowLen = 0
 
 local advance
 
 local function tick()
     local elapsed = arg1 or 0
     -- A snapshot: a script may start or stop groups while the walk runs.
-    local now = {}
-    for i = 1, getn(playing) do now[i] = playing[i] end
-    for i = 1, getn(now) do
-        local group = now[i]
+    local n = getn(playing)
+    for i = 1, n do tickNow[i] = playing[i] end
+    for i = n + 1, tickNowLen do tickNow[i] = nil end
+    tickNowLen = n
+    for i = 1, n do
+        local group = tickNow[i]
         if group.__state == "playing" then advance(group, elapsed) end
     end
     if getn(playing) == 0 and clockFrame then
@@ -421,11 +425,14 @@ local function apply(group)
             end
         end
     end
-    for texture, at in pairs(group.__coords or {}) do
-        local c = at.base
-        texture:SetTexCoord(c[1] + at.u, c[2] + at.v, c[3] + at.u, c[4] + at.v,
-            c[5] + at.u, c[6] + at.v, c[7] + at.u, c[8] + at.v)
-        at.u, at.v = 0, 0
+    local coords = group.__coords
+    if coords then
+        for texture, at in pairs(coords) do
+            local c = at.base
+            texture:SetTexCoord(c[1] + at.u, c[2] + at.v, c[3] + at.u, c[4] + at.v,
+                c[5] + at.u, c[6] + at.v, c[7] + at.u, c[8] + at.v)
+            at.u, at.v = 0, 0
+        end
     end
     local poses = group.__poses
     if not moved and not poses then return end
@@ -434,16 +441,18 @@ local function apply(group)
     for region in pairs(poses) do
         if not (moved and moved[region]) then poses[region].ops = {} pushPose(region) end
     end
-    for region, ops in pairs(moved or {}) do
-        local entry = poses[region]
-        if not entry then
-            entry = {}
-            poses[region] = entry
-            posed[region] = posed[region] or {}
-            insert(posed[region], entry)
+    if moved then
+        for region, ops in pairs(moved) do
+            local entry = poses[region]
+            if not entry then
+                entry = {}
+                poses[region] = entry
+                posed[region] = posed[region] or {}
+                insert(posed[region], entry)
+            end
+            entry.ops = ops
+            pushPose(region)
         end
-        entry.ops = ops
-        pushPose(region)
     end
 end
 
@@ -451,7 +460,9 @@ end
 local function unpose(group)
     local coords = group.__coords
     group.__coords = nil
-    for texture, at in pairs(coords or {}) do texture:SetTexCoord(unpack(at.base)) end
+    if coords then
+        for texture, at in pairs(coords) do texture:SetTexCoord(unpack(at.base)) end
+    end
     local poses = group.__poses
     if not poses then return end
     group.__poses = nil

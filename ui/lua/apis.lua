@@ -654,7 +654,9 @@ do
     if ok and probe.Hide then probe:Hide() end
     if type(m) == "table" and m.GetThumbTexture and not m.__classicapi_thumbs then
         m.__classicapi_thumbs = true
+        local floor, max = math.floor, math.max
         local sliders = setmetatable({}, { __mode = "k" })
+        local thumbs = setmetatable({}, { __mode = "k" })
         local stock = m.GetThumbTexture
         local function place(s, thumb)
             local lo, hi = s:GetMinMaxValues()
@@ -663,15 +665,16 @@ do
             if f < 0 then f = 0 elseif f > 1 then f = 1 end
             local key
             if s.GetOrientation and s:GetOrientation() == "HORIZONTAL" then
-                local x = f * math.max(0, (s:GetWidth() or 0) - (thumb:GetWidth() or 0))
-                key = "h" .. math.floor(x * 10)
+                local x = f * max(0, (s:GetWidth() or 0) - (thumb:GetWidth() or 0))
+                -- Negative integers distinguish horizontal from vertical (>= 0) with zero string alloc.
+                key = -1 - floor(x * 10)
                 if sliders[s] ~= key then
                     thumb:ClearAllPoints()
                     thumb:SetPoint("LEFT", s, "LEFT", x, 0)
                 end
             else
-                local y = f * math.max(0, (s:GetHeight() or 0) - (thumb:GetHeight() or 0))
-                key = "v" .. math.floor(y * 10)
+                local y = f * max(0, (s:GetHeight() or 0) - (thumb:GetHeight() or 0))
+                key = floor(y * 10)
                 if sliders[s] ~= key then
                     thumb:ClearAllPoints()
                     thumb:SetPoint("TOP", s, "TOP", 0, -y)
@@ -683,16 +686,22 @@ do
         ticker:SetScript("OnUpdate", function()
             for s in pairs(sliders) do
                 if s:IsVisible() then
-                    local thumb = stock(s)
-                    if thumb then place(s, thumb) end
+                    local thumb = thumbs[s] or stock(s)
+                    if thumb then
+                        thumbs[s] = thumb
+                        place(s, thumb)
+                    end
                 end
             end
         end)
         m.GetThumbTexture = function(self)
             local thumb = stock(self)
-            if thumb and not sliders[self] then
-                sliders[self] = ""
-                place(self, thumb)
+            if thumb then
+                thumbs[self] = thumb
+                if not sliders[self] then
+                    sliders[self] = false
+                    place(self, thumb)
+                end
             end
             return thumb
         end

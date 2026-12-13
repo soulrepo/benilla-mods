@@ -60,6 +60,20 @@ return function(W)
         return s.paused and s.pausedAt or GetTime()
     end
 
+    local function countdownBucket(s, left)
+        if left < s.millisecondsThreshold then
+            return -1 - ceil(left * 10)
+        end
+        local seconds = ceil(left)
+        if seconds < 60 then return seconds end
+        if seconds < 3600 then
+            if seconds < s.abbrevThreshold then return seconds end
+            return 100000 + ceil(seconds / 60)
+        end
+        if seconds < 86400 then return 200000 + ceil(seconds / 3600) end
+        return 300000 + ceil(seconds / 86400)
+    end
+
     local function countdownText(s, left)
         if s.formatter then
             local ok, text = pcall(s.formatter.FormatNumber, s.formatter, left)
@@ -121,14 +135,33 @@ return function(W)
             end
         end
 
-        local text = ""
-        if phase == "sweep" and not s.hideNumbers and s.duration * 1000 > s.minimumDuration
-            and numbersWanted(GetTime()) then
-            text = countdownText(s, s.start + s.duration - now)
-        end
-        if text ~= s.shownText then
-            s.shownText = text
-            if text ~= "" or s.text then countdownString(self, s):SetText(text) end
+        local wantNumbers = phase == "sweep" and not s.hideNumbers
+            and s.duration * 1000 > s.minimumDuration
+            and numbersWanted(s.paused and GetTime() or now)
+        if wantNumbers then
+            local left = s.start + s.duration - now
+            if not s.formatter then
+                local bucket = countdownBucket(s, left)
+                if bucket ~= s.textBucket then
+                    s.textBucket = bucket
+                    local text = countdownText(s, left)
+                    if text ~= s.shownText then
+                        s.shownText = text
+                        if text ~= "" or s.text then countdownString(self, s):SetText(text) end
+                    end
+                end
+            else
+                s.textBucket = nil
+                local text = countdownText(s, left)
+                if text ~= s.shownText then
+                    s.shownText = text
+                    if text ~= "" or s.text then countdownString(self, s):SetText(text) end
+                end
+            end
+        elseif s.shownText ~= "" then
+            s.textBucket = nil
+            s.shownText = ""
+            if s.text then countdownString(self, s):SetText("") end
         end
     end
 
@@ -183,7 +216,8 @@ return function(W)
         s.edgeLive = s.drawEdge
         if s.paused then s.pausedAt = GetTime() end
         self:Show()
-        draw(self, s, clock(s), phaseAt(s, clock(s)))
+        local now = clock(s)
+        draw(self, s, now, phaseAt(s, now))
         drive(self, s)
     end
 
@@ -284,6 +318,7 @@ return function(W)
                 error("Usage: " .. label(self) .. ":Set" .. name .. "(" .. argument .. ")", 2)
             end
             state[self][field] = value
+            state[self].textBucket = nil
         end
         C["Get" .. name] = function(self) return state[self][field] end
     end
@@ -345,6 +380,7 @@ return function(W)
         end
         s.formatter = formatter
         s.shownText = nil
+        s.textBucket = nil
     end
     function C.GetCountdownFormatter(self) return state[self].formatter end
 

@@ -1,4 +1,4 @@
-From 02b2ba35e4862d15ec9423cf822a8b2e84c4e902 Mon Sep 17 00:00:00 2001
+From 9edf470f24eba0ade00e22b40c5479f840a0e36f Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 10:48:15 +0100
 Subject: [PATCH] octo/classicapi: strings share a metatable, as in 5.1
@@ -45,7 +45,7 @@ index c42b2093f..60335e60a 100644
          }
      }
 diff --git a/crates/benilla-lua/src/lib_base.rs b/crates/benilla-lua/src/lib_base.rs
-index b0d1b67f6..582b03e43 100644
+index 6fa7c60b3..1493628e2 100644
 --- a/crates/benilla-lua/src/lib_base.rs
 +++ b/crates/benilla-lua/src/lib_base.rs
 @@ -36,6 +36,7 @@ pub fn open(vm: &mut Vm, host: crate::heap::NativeFn) {
@@ -56,7 +56,7 @@ index b0d1b67f6..582b03e43 100644
      vm.register("getfenv", getfenv);
      vm.register("setfenv", setfenv);
      vm.register("next", next);
-@@ -96,6 +97,17 @@ fn getmetatable(vm: &mut Vm, nargs: usize) -> R<usize> {
+@@ -97,6 +98,17 @@ fn getmetatable(vm: &mut Vm, nargs: usize) -> R<usize> {
      }))
  }
  
@@ -75,13 +75,13 @@ index b0d1b67f6..582b03e43 100644
      let mt = vm.arg(nargs, 1);
      let t = vm.check_table(nargs, 1)?;
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index 3c16f15dd..0ebf299be 100644
+index 58e1b1d6d..987ae0ab4 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
-@@ -2439,6 +2439,9 @@ impl Vm {
-         // The generic `for` fast path compares against it by identity: a freed `next` whose id
+@@ -2468,6 +2468,9 @@ impl Vm {
          // a new function took would step a table without calling that function.
          roots.push(self.builtin_next);
+         roots.push(self.builtin_ipairs);
 +        if let Some(m) = self.heap.string_meta {
 +            roots.push(Value::Table(m));
 +        }

@@ -1,4 +1,4 @@
-From abc4cf63737d887f8068330d141cd582408e9ecb Mon Sep 17 00:00:00 2001
+From 7f076777257e69e295a31755d31a0372c9168250 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 19:06:50 +0100
 Subject: [PATCH] octo/classicapi: bar fills, position animations, clipping,
@@ -6,7 +6,7 @@ Subject: [PATCH] octo/classicapi: bar fills, position animations, clipping,
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- crates/benilla-app/src/ui_pass.rs             | 123 ++++++++++++-
+ crates/benilla-app/src/ui_pass.rs             | 128 ++++++++++++-
  .../benilla-app/src/ui_script/extract/mod.rs  |  66 ++++++-
  .../benilla-app/src/ui_script/extract/text.rs |   2 +
  crates/benilla-ui/src/layout.rs               |  31 ++++
@@ -25,11 +25,11 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  crates/benilla-ui/src/script/types.rs         |  15 ++
  crates/benilla-ui/src/script/visibility.rs    |   4 +
  crates/benilla-ui/src/widget/kinds/mod.rs     |  14 ++
- 19 files changed, 900 insertions(+), 18 deletions(-)
+ 19 files changed, 905 insertions(+), 18 deletions(-)
  create mode 100644 crates/benilla-ui/src/script/octo_draw.rs
 
 diff --git a/crates/benilla-app/src/ui_pass.rs b/crates/benilla-app/src/ui_pass.rs
-index f77adbbbe..2db86d8e9 100644
+index 94a75e255..a8c385cd5 100644
 --- a/crates/benilla-app/src/ui_pass.rs
 +++ b/crates/benilla-app/src/ui_pass.rs
 @@ -109,6 +109,8 @@ pub(crate) struct UiQuad {
@@ -41,7 +41,7 @@ index f77adbbbe..2db86d8e9 100644
      /// Radians clockwise on screen about the rect centre (the minimap player arrow), the UVs
      /// riding their corners; `clip` applies first, unrotated.
      pub rotation: f32,
-@@ -120,6 +122,82 @@ pub(crate) struct UiQuad {
+@@ -120,6 +122,87 @@ pub(crate) struct UiQuad {
      pub corners: Option<[Vec2; 4]>,
  }
  
@@ -99,19 +99,24 @@ index f77adbbbe..2db86d8e9 100644
 +            return;
 +        }
 +        let edges = |axis: usize| {
-+            let mut e = vec![rect.min[axis]];
-+            e.extend(
-+                self.cuts(axis)
-+                    .into_iter()
-+                    .filter(|&c| c > rect.min[axis] && c < rect.max[axis]),
-+            );
-+            e.push(rect.max[axis]);
-+            e.dedup();
-+            e
++            let mut e = [0.0f32; 6];
++            let mut n = 1usize;
++            e[0] = rect.min[axis];
++            for c in self.cuts(axis) {
++                if c > rect.min[axis] && c < rect.max[axis] && c != e[n - 1] {
++                    e[n] = c;
++                    n += 1;
++                }
++            }
++            if rect.max[axis] != e[n - 1] {
++                e[n] = rect.max[axis];
++                n += 1;
++            }
++            (e, n)
 +        };
-+        let (xs, ys) = (edges(0), edges(1));
-+        for y in ys.windows(2) {
-+            for x in xs.windows(2) {
++        let ((xs, nx), (ys, ny)) = (edges(0), edges(1));
++        for y in ys[..ny].windows(2) {
++            for x in xs[..nx].windows(2) {
 +                let cell = Rect::new(x[0], y[0], x[1], y[1]);
 +                if let Some((r, uv, colors)) = clip_quad(rect, uv, colors, cell) {
 +                    piece(r, uv, faded(r, colors));
@@ -124,7 +129,7 @@ index f77adbbbe..2db86d8e9 100644
  /// A screen-anchored alpha mask over a [`UiQuad`].
  #[derive(Clone, PartialEq)]
  pub(crate) struct UiQuadMask {
-@@ -149,6 +227,7 @@ impl Default for UiQuad {
+@@ -149,6 +232,7 @@ impl Default for UiQuad {
              alpha_test: None,
              uv_clamp: None,
              clip: None,
@@ -132,7 +137,7 @@ index f77adbbbe..2db86d8e9 100644
              rotation: 0.0,
              mask: None,
              corners: None,
-@@ -1357,6 +1436,12 @@ fn rebuild_ui_mesh(
+@@ -1524,6 +1608,12 @@ fn rebuild_ui_mesh(
          match (q.corners, plain) {
              (Some(c), _) => {
                  let [tl, tr, br, bl] = q.uv.corners;
@@ -145,28 +150,30 @@ index f77adbbbe..2db86d8e9 100644
                  run.push_corners(
                      [
                          (c[0], Vec2::from(tl)),
-@@ -1364,13 +1449,16 @@ fn rebuild_ui_mesh(
+@@ -1531,15 +1621,18 @@ fn rebuild_ui_mesh(
                          (c[2], Vec2::from(br)),
                          (c[3], Vec2::from(bl)),
                      ],
 -                    q.vertex_colors(),
 +                    colors,
+                     uv_clamp,
+                     flags,
                      to_world,
                  );
              }
 -            (None, Some((rect, uv, colors))) => {
--                run.push_quad(rect, uv, colors, q.rotation, to_world);
+-                run.push_quad(rect, uv, colors, q.rotation, uv_clamp, flags, to_world);
 -            }
 +            (None, Some((rect, uv, colors))) => match q.fade {
 +                Some(fade) => fade.split((rect, uv, colors), q.rotation, |rect, uv, colors| {
-+                    run.push_quad(rect, uv, colors, q.rotation, to_world);
++                    run.push_quad(rect, uv, colors, q.rotation, uv_clamp, flags, to_world);
 +                }),
-+                None => run.push_quad(rect, uv, colors, q.rotation, to_world),
++                None => run.push_quad(rect, uv, colors, q.rotation, uv_clamp, flags, to_world),
 +            },
              (None, None) => unreachable!("plain is Some when corners is None"),
          }
-         true
-@@ -1705,6 +1793,33 @@ fn rebuild_ui_mesh(
+         Some(run_idx)
+@@ -1913,6 +2006,33 @@ fn rebuild_ui_mesh(
  mod tests {
      use super::*;
  
@@ -201,10 +208,10 @@ index f77adbbbe..2db86d8e9 100644
      fn rebuild_app() -> App {
          let mut app = App::new();
 diff --git a/crates/benilla-app/src/ui_script/extract/mod.rs b/crates/benilla-app/src/ui_script/extract/mod.rs
-index 77ac02be8..0ca272908 100644
+index 4331d2219..1791dc614 100644
 --- a/crates/benilla-app/src/ui_script/extract/mod.rs
 +++ b/crates/benilla-app/src/ui_script/extract/mod.rs
-@@ -1697,6 +1697,47 @@ fn convert_entry(
+@@ -1752,6 +1752,47 @@ fn convert_entry(
      )>,
      minimap_slot: &mut Option<crate::minimap::MinimapSlot>,
      movies: &super::movie::MovieScreen,
@@ -252,7 +259,7 @@ index 77ac02be8..0ca272908 100644
  ) {
      // A movie's picture is placed on the window, not on its frame's rect ([`super::movie`]).
      if let QuadContent::Movie { handle } = eq.content {
-@@ -1940,7 +1981,7 @@ fn convert_entry(
+@@ -1995,7 +2036,7 @@ fn convert_entry(
              //
              // `SetTexCoord`'s edges map to raw UV corners, so a mirrored slice (`left > right`)
              // keeps its flip. The coordinates never decide the wrap: the file's load did.
@@ -261,7 +268,7 @@ index 77ac02be8..0ca272908 100644
                  Some(TexCoords::Rect(edges)) => UvRect::from_tex_coords(edges),
                  Some(TexCoords::Corners(corners)) => UvRect::from_corners(corners),
                  None => UvRect::FULL,
-@@ -1976,7 +2017,8 @@ fn convert_entry(
+@@ -2031,7 +2072,8 @@ fn convert_entry(
                          // The circle-masked variant (`SetPortraitToTexture`).
                          a.portrait_texture(p, images)
                      } else {
@@ -271,7 +278,7 @@ index 77ac02be8..0ca272908 100644
                      };
                      if resolved.is_none() {
                          return;
-@@ -1985,6 +2027,26 @@ fn convert_entry(
+@@ -2040,6 +2082,26 @@ fn convert_entry(
                  }
                  _ => None,
              };
@@ -299,7 +306,7 @@ index 77ac02be8..0ca272908 100644
              let uv_clamp = handle
                  .as_ref()
 diff --git a/crates/benilla-app/src/ui_script/extract/text.rs b/crates/benilla-app/src/ui_script/extract/text.rs
-index fc6ee3fda..6d3baf619 100644
+index 9724e5b96..f4311f703 100644
 --- a/crates/benilla-app/src/ui_script/extract/text.rs
 +++ b/crates/benilla-app/src/ui_script/extract/text.rs
 @@ -171,6 +171,7 @@ pub(super) fn emit(
@@ -310,7 +317,7 @@ index fc6ee3fda..6d3baf619 100644
                  rotation: 0.0,
                  mask: None,
                  corners: None,
-@@ -367,6 +368,7 @@ pub(super) fn emit(
+@@ -397,6 +398,7 @@ pub(super) fn emit(
                  alpha_test: None,
                  uv_clamp: None,
                  clip: caret_clip,
@@ -319,10 +326,10 @@ index fc6ee3fda..6d3baf619 100644
                  mask: None,
                  corners: None,
 diff --git a/crates/benilla-ui/src/layout.rs b/crates/benilla-ui/src/layout.rs
-index b9ab519e0..46593f933 100644
+index f6f56cec9..f25f3abb0 100644
 --- a/crates/benilla-ui/src/layout.rs
 +++ b/crates/benilla-ui/src/layout.rs
-@@ -354,6 +354,10 @@ pub struct LayoutInput {
+@@ -364,6 +364,10 @@ pub struct LayoutInput {
      pub scale: f32,
      /// Clamp the rect into `[0, extent]` on each axis.
      pub clamp: bool,
@@ -333,7 +340,7 @@ index b9ab519e0..46593f933 100644
      /// The clamp's X extent; the client's default is `0.8` (`0x41ae60`).
      pub extent_x: f32,
      /// The clamp's Y extent; the client's default is `0.6` (`0x41ae70`).
-@@ -368,6 +372,7 @@ impl Default for LayoutInput {
+@@ -378,6 +382,7 @@ impl Default for LayoutInput {
              height: Len::Script(0.0),
              scale: 1.0,
              clamp: false,
@@ -341,7 +348,7 @@ index b9ab519e0..46593f933 100644
              extent_x: 0.8,
              extent_y: 0.6,
          }
-@@ -387,6 +392,11 @@ impl LayoutInput {
+@@ -397,6 +402,11 @@ impl LayoutInput {
              height: Len::Layout(self.height.layout(units)),
              scale: self.scale,
              clamp: self.clamp,
@@ -353,7 +360,7 @@ index b9ab519e0..46593f933 100644
              extent_x,
              extent_y,
          }
-@@ -599,6 +609,7 @@ struct EdgeInput {
+@@ -609,6 +619,7 @@ struct EdgeInput {
      height: f64,
      scale: f32,
      clamp: bool,
@@ -361,7 +368,7 @@ index b9ab519e0..46593f933 100644
      extent_x: f32,
      extent_y: f32,
      /// The point ids whose anchor a scan read, a bit each: the anchors whose `ResolveX` or
-@@ -799,6 +810,24 @@ fn resolve_edges(f: &EdgeInput) -> ResolveOutcome {
+@@ -809,6 +820,24 @@ fn resolve_edges(f: &EdgeInput) -> ResolveOutcome {
          return ResolveOutcome::Unresolvable;
      }
      let edges = [bottom as f32, left as f32, top as f32, right as f32];
@@ -386,7 +393,7 @@ index b9ab519e0..46593f933 100644
      let a = assemble_rect(edges, f.clamp, f.extent_x, f.extent_y);
      ResolveOutcome::Resolved(Rect::from_array(a.rect))
  }
-@@ -851,6 +880,7 @@ fn build_edge_input(
+@@ -861,6 +890,7 @@ fn build_edge_input(
          height,
          scale: frame.scale,
          clamp: frame.clamp,
@@ -394,7 +401,7 @@ index b9ab519e0..46593f933 100644
          extent_x: frame.extent_x,
          extent_y: frame.extent_y,
          reads: std::cell::Cell::new(0),
-@@ -1151,6 +1181,7 @@ impl LayoutSolver {
+@@ -1161,6 +1191,7 @@ impl LayoutSolver {
          dst.height = src.height;
          dst.scale = src.scale;
          dst.clamp = src.clamp;
@@ -647,10 +654,10 @@ index 94b028d2a..ff7898867 100644
  /// child's subtree (`0x76b041`); otherwise the mouse rect of its first ancestor without the scroll
  /// flag (`0x76b047`–`0x76b069`), which the point must also be in. `None` is a miss whatever the
 diff --git a/crates/benilla-ui/src/script/extract.rs b/crates/benilla-ui/src/script/extract.rs
-index b3c21c00a..204a54f40 100644
+index a7e3c25d8..00f9a256b 100644
 --- a/crates/benilla-ui/src/script/extract.rs
 +++ b/crates/benilla-ui/src/script/extract.rs
-@@ -60,6 +60,7 @@ struct CachedTarget {
+@@ -58,6 +58,7 @@ struct CachedTarget {
      idx: usize,
      zkey: order::ZKey,
      clip: Option<Rect>,
@@ -658,8 +665,8 @@ index b3c21c00a..204a54f40 100644
      batch_rank: Option<u64>,
  }
  
-@@ -151,6 +152,8 @@ fn eval_paint_target(
-             };
+@@ -146,6 +147,8 @@ fn eval_paint_target(
+             let z = zkey.raw();
              SingleTarget::One {
                  quad: ExtractedQuad {
 +                    fade: None,
@@ -667,7 +674,7 @@ index b3c21c00a..204a54f40 100644
                      target,
                      z,
                      rect,
-@@ -203,7 +206,7 @@ fn eval_paint_target(
+@@ -198,7 +201,7 @@ fn eval_paint_target(
              if let Some(f) = owner_frame {
                  match &f.kind_state {
                      crate::widget::KindState::StatusBar(sb) => {
@@ -676,7 +683,7 @@ index b3c21c00a..204a54f40 100644
                              rect = owner.and_then(|o| model.frame_rect(o));
                              custom_rect = true;
                          }
-@@ -310,6 +313,8 @@ fn eval_paint_target(
+@@ -305,6 +308,8 @@ fn eval_paint_target(
                  let batch_rank = order::quad_batch(z).map(|_| 0u64);
                  SingleTarget::One {
                      quad: ExtractedQuad {
@@ -685,7 +692,7 @@ index b3c21c00a..204a54f40 100644
                          target,
                          z,
                          rect,
-@@ -328,6 +333,8 @@ fn eval_paint_target(
+@@ -323,6 +328,8 @@ fn eval_paint_target(
                  let (edit_line, edit_multi_wrap) = edit_box_flags;
                  SingleTarget::One {
                      quad: ExtractedQuad {
@@ -694,7 +701,7 @@ index b3c21c00a..204a54f40 100644
                          target,
                          z,
                          rect,
-@@ -375,6 +382,8 @@ fn eval_paint_target(
+@@ -370,6 +377,8 @@ fn eval_paint_target(
                      .and_then(|_| region_tex.map(|id| model.texels.stamp(id)));
                  SingleTarget::One {
                      quad: ExtractedQuad {
@@ -703,7 +710,7 @@ index b3c21c00a..204a54f40 100644
                          target,
                          z,
                          rect,
-@@ -422,6 +431,16 @@ fn eval_paint_target(
+@@ -417,6 +426,16 @@ fn eval_paint_target(
      }
  }
  
@@ -720,7 +727,7 @@ index b3c21c00a..204a54f40 100644
  /// Copy `src` into `dst`, reusing `dst`'s heap allocation (and skipping the copy when equal).
  #[inline]
  fn reuse_opt_string(dst: &mut Option<String>, src: Option<&str>) {
-@@ -444,11 +463,22 @@ fn reuse_opt_string(dst: &mut Option<String>, src: Option<&str>) {
+@@ -439,11 +458,22 @@ fn reuse_opt_string(dst: &mut Option<String>, src: Option<&str>) {
  pub(super) struct QuadSink<'a> {
      out: &'a mut Vec<ExtractedQuad>,
      len: usize,
@@ -744,7 +751,7 @@ index b3c21c00a..204a54f40 100644
      }
  
      #[inline]
-@@ -456,6 +486,16 @@ impl<'a> QuadSink<'a> {
+@@ -451,6 +481,16 @@ impl<'a> QuadSink<'a> {
          self.len
      }
  
@@ -761,7 +768,7 @@ index b3c21c00a..204a54f40 100644
      #[inline]
      pub(super) fn reverse_from(&mut self, first: usize) {
          self.out[first..self.len].reverse();
-@@ -466,7 +506,8 @@ impl<'a> QuadSink<'a> {
+@@ -461,7 +501,8 @@ impl<'a> QuadSink<'a> {
          self.out
      }
  
@@ -771,7 +778,7 @@ index b3c21c00a..204a54f40 100644
          if self.len < self.out.len() {
              self.out[self.len] = quad;
          } else {
-@@ -503,6 +544,8 @@ impl<'a> QuadSink<'a> {
+@@ -498,6 +539,8 @@ impl<'a> QuadSink<'a> {
              slot.alpha = alpha;
              slot.clip = clip;
              slot.scale = scale;
@@ -780,7 +787,7 @@ index b3c21c00a..204a54f40 100644
              if let QuadContent::Texture {
                  path: dst_path,
                  color: dst_color,
-@@ -543,6 +586,8 @@ impl<'a> QuadSink<'a> {
+@@ -538,6 +581,8 @@ impl<'a> QuadSink<'a> {
              };
          } else {
              self.out.push(ExtractedQuad {
@@ -789,7 +796,7 @@ index b3c21c00a..204a54f40 100644
                  target,
                  z,
                  rect,
-@@ -601,6 +646,8 @@ impl<'a> QuadSink<'a> {
+@@ -596,6 +641,8 @@ impl<'a> QuadSink<'a> {
              slot.alpha = alpha;
              slot.clip = clip;
              slot.scale = scale;
@@ -798,7 +805,7 @@ index b3c21c00a..204a54f40 100644
              if let QuadContent::Text {
                  text: dst_text,
                  color: dst_color,
-@@ -662,6 +709,8 @@ impl<'a> QuadSink<'a> {
+@@ -657,6 +704,8 @@ impl<'a> QuadSink<'a> {
              };
          } else {
              self.out.push(ExtractedQuad {
@@ -807,7 +814,7 @@ index b3c21c00a..204a54f40 100644
                  target,
                  z,
                  rect,
-@@ -856,7 +905,9 @@ impl UiScript {
+@@ -865,7 +914,9 @@ impl UiScript {
                          crate::widget::KindState::Message(_)
                              | crate::widget::KindState::ScrollingMessage(_)
                              | crate::widget::KindState::Scroll(_)
@@ -818,7 +825,7 @@ index b3c21c00a..204a54f40 100644
                          need_full = true;
                          break;
                      }
-@@ -903,6 +954,9 @@ impl UiScript {
+@@ -912,6 +963,9 @@ impl UiScript {
                                  mut quad,
                                  batch_rank,
                              } if batch_rank == meta.batch_rank => {
@@ -828,7 +835,7 @@ index b3c21c00a..204a54f40 100644
                                  // Preserve post-`sort_batches` z key.
                                  quad.z = cache.entries[meta.idx].z;
                                  if cache.entries[meta.idx] != quad {
-@@ -1044,9 +1098,16 @@ impl UiScript {
+@@ -1053,9 +1107,16 @@ impl UiScript {
                      continue;
                  }
                  // Under a ScrollFrame with no rect the callback draws nothing (`0x787253`).
@@ -846,7 +853,7 @@ index b3c21c00a..204a54f40 100644
                  match target {
                      ZTarget::Frame(fh) => {
                          let frame = model.arena.frame(fh);
-@@ -1130,12 +1191,15 @@ impl UiScript {
+@@ -1144,12 +1205,15 @@ impl UiScript {
                                          idx: sink.len(),
                                          zkey,
                                          clip,
@@ -862,7 +869,7 @@ index b3c21c00a..204a54f40 100644
                              target,
                              z,
                              rect,
-@@ -1222,7 +1286,8 @@ impl UiScript {
+@@ -1236,7 +1300,8 @@ impl UiScript {
                                  // every point); its coordinates cut it to the fill (`0x7833c0`,
                                  // `modified_rect` below).
                                  crate::widget::KindState::StatusBar(sb) => {
@@ -872,7 +879,7 @@ index b3c21c00a..204a54f40 100644
                                          rect = owner.and_then(|o| model.frame_rect(o));
                                          custom_rect = true;
                                      }
-@@ -1380,11 +1445,14 @@ impl UiScript {
+@@ -1394,11 +1459,14 @@ impl UiScript {
                                          idx: sink.len(),
                                          zkey,
                                          clip,
@@ -887,7 +894,7 @@ index b3c21c00a..204a54f40 100644
                                  target,
                                  z,
                                  rect,
-@@ -1406,6 +1474,7 @@ impl UiScript {
+@@ -1420,6 +1488,7 @@ impl UiScript {
                                          idx: sink.len(),
                                          zkey,
                                          clip,
@@ -895,7 +902,7 @@ index b3c21c00a..204a54f40 100644
                                          batch_rank: None,
                                      },
                                  );
-@@ -1480,6 +1549,7 @@ impl UiScript {
+@@ -1494,6 +1563,7 @@ impl UiScript {
                                          idx: sink.len(),
                                          zkey,
                                          clip,
@@ -903,7 +910,7 @@ index b3c21c00a..204a54f40 100644
                                          batch_rank,
                                      },
                                  );
-@@ -1531,6 +1601,7 @@ impl UiScript {
+@@ -1545,6 +1615,7 @@ impl UiScript {
                      }
                  }
              }
@@ -912,7 +919,7 @@ index b3c21c00a..204a54f40 100644
              // Each layer batch's End sorts its quads by texture (`0x7731a0`).
              layer_batch::sort_batches(out, &sc.batch_quads, &mut sc.sort);
 diff --git a/crates/benilla-ui/src/script/layout.rs b/crates/benilla-ui/src/script/layout.rs
-index 9e9525845..8a2677562 100644
+index 1e82f1f7f..42687e9af 100644
 --- a/crates/benilla-ui/src/script/layout.rs
 +++ b/crates/benilla-ui/src/script/layout.rs
 @@ -99,6 +99,9 @@ impl InputFingerprint {
@@ -926,7 +933,7 @@ index 9e9525845..8a2677562 100644
          self.f32(i.extent_y);
      }
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index 211789816..1fa87ccf2 100644
+index 7322ab585..5e68cb3cf 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
 @@ -169,6 +169,7 @@ pub use nameplate::{
@@ -997,10 +1004,10 @@ index e2bfc9886..c49d29575 100644
              world_mouseover: None,
              minimap_blip: None,
 diff --git a/crates/benilla-ui/src/script/object/frame_state.rs b/crates/benilla-ui/src/script/object/frame_state.rs
-index b437a79ce..c5558876c 100644
+index c4f7d15de..854e00766 100644
 --- a/crates/benilla-ui/src/script/object/frame_state.rs
 +++ b/crates/benilla-ui/src/script/object/frame_state.rs
-@@ -582,7 +582,11 @@ pub(super) fn install(lua: &Lua, m: &Table) -> mlua::Result<()> {
+@@ -645,7 +645,11 @@ pub(super) fn install(lua: &Lua, m: &Table) -> mlua::Result<()> {
          "IsMouseEnabled",
          lua.create_app_function::<Model, _>("IsMouseEnabled", |model, vm, nargs| {
              let h = raw_frame_handle(model, vm, nargs)?;
@@ -1177,7 +1184,7 @@ index 000000000..b95db37c8
 +    }
 +}
 diff --git a/crates/benilla-ui/src/script/pointer.rs b/crates/benilla-ui/src/script/pointer.rs
-index 9cce954b5..897e7cc5b 100644
+index c4279a55d..a94911cac 100644
 --- a/crates/benilla-ui/src/script/pointer.rs
 +++ b/crates/benilla-ui/src/script/pointer.rs
 @@ -15,7 +15,7 @@ use crate::layout::Rect;
@@ -1189,7 +1196,7 @@ index 9cce954b5..897e7cc5b 100644
  use super::model::StoredMouseEvent;
  use super::tick::verb;
  use super::{button, cursor, editbox, event, protected, Model, UiScript};
-@@ -166,7 +166,9 @@ impl UiScript {
+@@ -172,7 +172,9 @@ impl UiScript {
              // The nameplate's `+0x3c` veto (`0x7cba30`), not its mouse-enabled bit: while a
              // ground-targeted spell is armed a plate refuses the hit before its rect is tested,
              // so the reticle is placed through it.
@@ -1200,7 +1207,7 @@ index 9cce954b5..897e7cc5b 100644
              if blip_held && !hit && is_minimap_handle(&model, fh) {
                  minimap_missed.set(true);
              }
-@@ -378,6 +380,29 @@ impl UiScript {
+@@ -384,6 +386,29 @@ impl UiScript {
          new_id
      }
  
@@ -1230,7 +1237,7 @@ index 9cce954b5..897e7cc5b 100644
      /// octo/classicapi: the later clients' motion propagation. While the hovered frame passes
      /// motion on (`SetPropagateMouseMotion`), the next frame under the cursor holds the hover too,
      /// and so on down: those frames, below `top`.
-@@ -398,6 +423,7 @@ impl UiScript {
+@@ -404,6 +429,7 @@ impl UiScript {
                      && Some(fh) != top
                      && !chain.contains(&fh)
                      && model.arena.is_mouse_enabled(fh)
@@ -1238,7 +1245,7 @@ index 9cce954b5..897e7cc5b 100644
                      && frame_contains(&model, fh, x, y)
              });
              if let Some(n) = next {
-@@ -612,6 +638,7 @@ impl UiScript {
+@@ -618,6 +644,7 @@ impl UiScript {
              }
          }
          let hit_id = self.hit_test(x, y);
@@ -1246,7 +1253,7 @@ index 9cce954b5..897e7cc5b 100644
          // ── The press target: the capture, else the hover ──────────────────────────────────────
          //
          // The press handler `0x7662c0` takes `root+0x80` first (`0x76637f`) and the hover
-@@ -647,6 +674,8 @@ impl UiScript {
+@@ -653,6 +680,8 @@ impl UiScript {
                      .filter(|&c| model.arena.frame(c).is_some());
                  let hover = if model.moving.is_some() {
                      model.mouseover.filter(|&h| model.arena.frame(h).is_some())
@@ -1255,7 +1262,7 @@ index 9cce954b5..897e7cc5b 100644
                  } else {
                      hit_id.and_then(|id| model.id_to_frame.get(&id).copied())
                  };
-@@ -1073,7 +1102,7 @@ pub(super) fn frame_contains(model: &Model, fh: FrameHandle, x: f32, y: f32) ->
+@@ -1079,7 +1108,7 @@ pub(super) fn frame_contains(model: &Model, fh: FrameHandle, x: f32, y: f32) ->
      let Some(clip) = hit_clip(model, fh) else {
          return false;
      };
@@ -1265,7 +1272,7 @@ index 9cce954b5..897e7cc5b 100644
  
  /// Point-in-rect in UI space (y-up), inclusive on all four edges, as the reference's probe
 diff --git a/crates/benilla-ui/src/script/statusbar.rs b/crates/benilla-ui/src/script/statusbar.rs
-index cbb330ae4..2cbaa455b 100644
+index 286274b0b..1223472f0 100644
 --- a/crates/benilla-ui/src/script/statusbar.rs
 +++ b/crates/benilla-ui/src/script/statusbar.rs
 @@ -157,6 +157,10 @@ pub(super) fn set_bar_path_model(
