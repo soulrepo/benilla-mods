@@ -1,4 +1,4 @@
-From f3eb9d6c6b8a1301a9e1021bce2956c0ad55761d Mon Sep 17 00:00:00 2001
+From ec44386af7ba02741be6a681bb4a5adf3d9f0d52 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 14:03:57 +0100
 Subject: [PATCH] octo/classicapi: pass (self, ...) and (self, event, ...)
@@ -11,7 +11,7 @@ Subject: [PATCH] octo/classicapi: pass (self, ...) and (self, event, ...)
  3 files changed, 83 insertions(+), 20 deletions(-)
 
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index 0ebf299be..b648964f3 100644
+index f23f89199..34bb174cb 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
 @@ -747,6 +747,16 @@ impl Vm {
@@ -31,7 +31,7 @@ index 0ebf299be..b648964f3 100644
      ) -> Result<(), Value> {
          let base = self.top;
          let n = globals.len();
-@@ -788,7 +798,10 @@ impl Vm {
+@@ -794,7 +804,10 @@ impl Vm {
          let called = set.and_then(|()| {
              let func_idx = self.top;
              self.push(f);
@@ -44,10 +44,10 @@ index 0ebf299be..b648964f3 100644
                  Err(e) => Err(e.value),
              }
 diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
-index 9d793ae54..84885ccca 100644
+index 70a86f0f4..e658d2381 100644
 --- a/crates/benilla-mlua/src/lib.rs
 +++ b/crates/benilla-mlua/src/lib.rs
-@@ -1280,32 +1280,47 @@ impl Lua {
+@@ -1325,32 +1325,47 @@ impl Lua {
          func: &Function,
          globals: &[(&str, Value)],
          handler: Option<&Function>,
@@ -100,10 +100,10 @@ index 9d793ae54..84885ccca 100644
                  .map_err(|e| self.error_from(e))
          }
      }
-@@ -1415,8 +1430,10 @@ impl Lua {
+@@ -1462,8 +1477,10 @@ impl Lua {
+         if !matches!(wrapper.unpack(), V::Table(_)) {
+             return Ok(UpdateCall::NoWrapper);
          }
-         let err_v = vm.heap.table(reg).get_str(err_k);
-         let handler = matches!(err_v.unpack(), V::Func(_)).then_some(err_v);
 -        let sets = [(this_k, wrapper), (arg1_k, benilla_lua::Value::Num(elapsed))];
 -        vm.call_with_globals(func, &sets, handler)
 +        let elapsed_v = benilla_lua::Value::Num(elapsed);
