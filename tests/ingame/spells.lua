@@ -292,7 +292,7 @@ test("a listed creature the group fights is boss1 until it dies", {
         local _, g = UnitExists("boss1")
         check_eq("boss1 is the wolf", g, c.mob)
         check_eq("boss2 is nobody", UnitExists("boss2"), nil)
-        check_eq("boss1target is me", UnitIsUnit("boss1target", "player"), 1)
+        check_eq("boss1 is the target", UnitIsUnit("boss1", "target"), 1)
         c.dead = GetTime()
         gm(".die")
     end,
