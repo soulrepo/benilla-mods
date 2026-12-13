@@ -1,4 +1,4 @@
-From bc15e06f981c9ee96a6332456807602e22c4fb18 Mon Sep 17 00:00:00 2001
+From ce94ed334b871c210db343f36349ba9a1b81d416 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 20:59:31 +0100
 Subject: [PATCH] octo/classicapi: a trade: link opens the linker's recipes in
@@ -15,10 +15,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  6 files changed, 359 insertions(+), 30 deletions(-)
 
 diff --git a/crates/benilla-app/src/script_calls.rs b/crates/benilla-app/src/script_calls.rs
-index b01ca97ae..0a50792ac 100644
+index 6b4ab3922..f4cea6390 100644
 --- a/crates/benilla-app/src/script_calls.rs
 +++ b/crates/benilla-app/src/script_calls.rs
-@@ -1450,6 +1450,9 @@ impl CallHost for ScriptCallHost<'_, '_> {
+@@ -1440,6 +1440,9 @@ impl CallHost for ScriptCallHost<'_, '_> {
                  crate::ui_tradeskill::do_trade_skill(&mut appliers.cast(), spell_id, count);
              }
              ScriptCall::TradeSkill(TradeSkillCall::Close) => appliers.trade_skill().close(),
@@ -726,7 +726,7 @@ index 3169a90f6..6c6fb3781 100644
  }
  
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index 24199bfc5..1a8d18a59 100644
+index 5e68cb3cf..07d4a4817 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
 @@ -502,7 +502,7 @@ pub use trade::{

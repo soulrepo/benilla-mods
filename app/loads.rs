@@ -10,8 +10,9 @@ use std::sync::Mutex;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use benilla_ui::script::octo_mods::classicapi::loads::{
-    item_held, CreatureDisplayNow, Kind, LoadedNow, MyBodyNow, WANT,
+    item_held, CreatureDisplayNow, Kind, LoadedNow, MapNow, MyBodyNow, WANT,
 };
+use benilla_ui::script::octo_mods::classicapi::map::{UnitWorld, UnitZone};
 use benilla_ui::script::ScriptValue as V;
 
 use crate::net::{NetCommands, ObjectStore, SelfPlayer};
@@ -247,15 +248,45 @@ pub(crate) struct LoadsLive<'w, 's> {
     records: Records<'w>,
     me: Query<'w, 's, &'static ObjectStore, With<SelfPlayer>>,
     displays: Option<Res<'w, crate::entities::Creatures>>,
+    map: Option<Res<'w, benilla_world::world_map::CurrentMap>>,
+    zone: Option<Res<'w, crate::area::CommittedZone>>,
+    group: Option<Res<'w, crate::ui_party::GroupState>>,
+    index: Option<Res<'w, crate::net::GuidIndex>>,
+    transforms: Query<'w, 's, &'static Transform, With<crate::net::Guid>>,
+    player: Option<Res<'w, crate::player::Player>>,
+    self_guid: Option<Res<'w, crate::net::SelfGuid>>,
 }
 
 impl LoadsLive<'_, '_> {
+    /// A held unit's world position: the player's own, else its object's.
+    fn world_position(&self, guid: u64) -> Option<[f32; 3]> {
+        let at = if self.self_guid.as_deref().and_then(|g| g.0) == Some(guid) {
+            self.player.as_deref()?.pos
+        } else {
+            let entity = *self.index.as_deref()?.0.get(&guid)?;
+            self.transforms.get(entity).ok()?.translation
+        };
+        Some(benilla_assets::coords::bevy_to_wow(at))
+    }
+
     pub(crate) fn answer(&self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         ask.answer(|q: &LoadedNow| Some(self.records.loaded(q.0, q.1)))
             || ask.answer(|q: &CreatureDisplayNow| {
                 Some(self.records.names.as_deref()?.creature_record(q.0).map(|r| r.display_id))
             })
             || ask.answer(|_: &MyBodyNow| Some(self.body()))
+            || ask.answer(|_: &MapNow| Some(self.map.as_deref().map(|m| m.0)))
+            || ask.answer(|q: &UnitZone| {
+                Some(match q.0 {
+                    None => self.zone.as_deref().and_then(|z| z.0),
+                    Some(guid) => self
+                        .group
+                        .as_deref()
+                        .and_then(|g| g.as_of_now().member_record(guid)?.zone)
+                        .map(u32::from),
+                })
+            })
+            || ask.answer(|q: &UnitWorld| Some(self.world_position(q.0)))
     }
 
     fn body(&self) -> Option<(u32, u32, bool, u8)> {

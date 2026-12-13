@@ -1,4 +1,4 @@
-From ec44386af7ba02741be6a681bb4a5adf3d9f0d52 Mon Sep 17 00:00:00 2001
+From 39c61cfc93c6c799ae5ce3dcfd74109a583b385b Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 14:03:57 +0100
 Subject: [PATCH] octo/classicapi: pass (self, ...) and (self, event, ...)
@@ -11,10 +11,10 @@ Subject: [PATCH] octo/classicapi: pass (self, ...) and (self, event, ...)
  3 files changed, 83 insertions(+), 20 deletions(-)
 
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index f23f89199..34bb174cb 100644
+index 987ae0ab4..9adfa0aa1 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
-@@ -747,6 +747,16 @@ impl Vm {
+@@ -755,6 +755,16 @@ impl Vm {
          f: Value,
          globals: &[(StrRef, Value)],
          handler: Option<Value>,
@@ -31,7 +31,7 @@ index f23f89199..34bb174cb 100644
      ) -> Result<(), Value> {
          let base = self.top;
          let n = globals.len();
-@@ -794,7 +804,10 @@ impl Vm {
+@@ -811,7 +821,10 @@ impl Vm {
          let called = set.and_then(|()| {
              let func_idx = self.top;
              self.push(f);
@@ -44,10 +44,10 @@ index f23f89199..34bb174cb 100644
                  Err(e) => Err(e.value),
              }
 diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
-index 70a86f0f4..e658d2381 100644
+index 706249327..ad7846364 100644
 --- a/crates/benilla-mlua/src/lib.rs
 +++ b/crates/benilla-mlua/src/lib.rs
-@@ -1325,32 +1325,47 @@ impl Lua {
+@@ -1483,32 +1483,47 @@ impl Lua {
          func: &Function,
          globals: &[(&str, Value)],
          handler: Option<&Function>,
@@ -100,7 +100,7 @@ index 70a86f0f4..e658d2381 100644
                  .map_err(|e| self.error_from(e))
          }
      }
-@@ -1462,8 +1477,10 @@ impl Lua {
+@@ -1620,8 +1635,10 @@ impl Lua {
          if !matches!(wrapper.unpack(), V::Table(_)) {
              return Ok(UpdateCall::NoWrapper);
          }

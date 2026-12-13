@@ -23,9 +23,12 @@ addons call (`octo/octo survey` ranks them), not by porting the whole DLL.
 | `SetClipsChildren`, `SetAlphaGradient`, `SetHorizTile`/`SetVertTile`, `SetClampRectInsets`, `SetMaxLines`, `GetUTF8CursorPosition` | done |
 | `SetMouseClickEnabled`, `SetMouseMotionEnabled`, `SetPassThroughButtons` | done; `SetPropagateMouseClicks` todo |
 | `SetIgnoreParentAlpha`, `SetIgnoreParentScale`, `SetPropagateKeyboardInput` | accepted, no effect |
-| Structured combat log (`CombatLog*`, pfUI's combat log module) | todo |
+| Structured combat log (`CombatLog*`, `COMBAT_LOG_EVENT(_UNFILTERED)`, filters, `C_DeathRecap`, the Classic Era log file), pfUI's combat log module | done: every line the server reports, interrupts, drains, extra attacks, summons, resurrections, durability loss and insta-kills included; `CombatLogGet/SetRetentionTime` |
+| Encounters: `boss1`-`boss5` (core patch), `INSTANCE_ENCOUNTER_ENGAGE_UNIT`, `ENCOUNTER_START`/`END` log lines, `C_InstanceEncounter` boss list | done: a boss is a world boss or a listed creature, as upstream |
 | `C_FriendList`; `C_Container.GetContainerItemID` | done |
-| `C_UnitAuras.UnitAura`, `GetAuraDataByIndex` and the slot readers | partial: not upstream's aura layer (`aura/Data.cpp`, `Source.cpp`): the player's durations are the time left when first seen, no caster, `UnitAura` gives 10 values, no `UnitBuff`/`UnitDebuff`/`GetPlayerAuraBySpellID` |
+| `C_Map`: zone reads, overlays, the map tree, art, area triggers, `GetBestMapForUnit`, positions, the user waypoint | done |
+| `C_Reputation` by faction ID, `FactionData` tables, `GetFactionIDByIndex`, `GetFactionInfoByID`, `GetFactionParentID` | done |
+| `C_UnitAuras` (its `UnitAura`, `UnitBuff`, `UnitDebuff` included): real durations and casters, the aura data tables, filling a caller's table, duration rules (with `requiredSpellID`) | done, as upstream's aura layer |
 | `## LoadSavedVariablesFirst` (core patch) | done |
 | `C_Item`, `C_NamePlate`, `C_LossOfControl` | partial / todo |
 | Bindings: `SetBindingClick`, `SetBindingSpell`, `SetBindingItem`, `SetBindingMacro`, mouse wheel and extra buttons, `AnyUp`/`AnyDown` clicks | done |

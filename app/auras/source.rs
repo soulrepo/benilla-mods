@@ -556,13 +556,22 @@ impl Source {
 
     /// `ApplyDurationModifiers`: a trigger's edit on the caster's own matching aura on each hit
     /// target, and the idempotent ones armed for an aura still to come.
-    fn apply_duration_modifiers(&mut self, ctx: &Ctx, spell: u32, caster: u64, targets: &[u64], now: f64) {
+    fn apply_duration_modifiers(
+        &mut self,
+        ctx: &Ctx,
+        knows: &dyn Fn(u32) -> bool,
+        spell: u32,
+        caster: u64,
+        targets: &[u64],
+        now: f64,
+    ) {
         if spell == 0 || caster == 0 || targets.is_empty() {
             return;
         }
         let mods: Vec<DurationMod> = rules::DURATION_MODS.lock().map(|m| m.clone()).unwrap_or_default();
         let trigger = ctx.record(spell);
-        for m in mods.iter().filter(|m| trigger_matches(m, spell, trigger)) {
+        let live = |m: &&DurationMod| m.gate_spell == 0 || knows(m.gate_spell);
+        for m in mods.iter().filter(live).filter(|m| trigger_matches(m, spell, trigger)) {
             for &t in targets {
                 let hit = self.entries.iter().position(|e| {
                     e.target == t
@@ -1284,7 +1293,7 @@ fn spell_go(In(ev): In<benilla_protocol::SessionEvent>, w: Env) {
         let targets: Vec<u64> = hits.iter().copied().take(MAX_TARGETS).collect();
         let mods = w.mods.as_deref();
         // Server-side duration edits the client is never told about.
-        src.apply_duration_modifiers(ctx, spell_id, caster, &targets, now);
+        src.apply_duration_modifiers(ctx, &|s: u32| w.knows(s), spell_id, caster, &targets, now);
         // Judgement: refresh-with-adoption for a re-judge, and arm the fresh debuff.
         if spell_id == SPELL_JUDGEMENT {
             for &t in &targets {

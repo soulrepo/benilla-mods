@@ -119,6 +119,7 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
 fn seat_map_tables(
     assets: Option<Res<benilla_assets::WorldAssets>>,
     areas: Option<Res<crate::area::AreaTableRes>>,
+    maps: Option<Res<benilla_assets::MapCatalogRes>>,
     mut done: Local<bool>,
 ) {
     use benilla_ui::script::octo_mods::classicapi::map;
@@ -126,13 +127,16 @@ fn seat_map_tables(
     if *done {
         return;
     }
-    let (Some(assets), Some(areas)) = (assets, areas) else { return };
+    let (Some(assets), Some(areas), Some(maps)) = (assets, areas, maps) else { return };
     *done = true;
-    let loaded = {
+    let (loaded, triggers) = {
         let mut chain = assets.chain.lock_recover();
         (
-            benilla_formats::load_world_map_area_catalog(&mut chain),
-            benilla_formats::load_world_map_overlay_catalog(&mut chain),
+            (
+                benilla_formats::load_world_map_area_catalog(&mut chain),
+                benilla_formats::load_world_map_overlay_catalog(&mut chain),
+            ),
+            benilla_formats::load_area_trigger_catalog(&mut chain).ok(),
         )
     };
     let (Ok(wma), Ok(wmo)) = loaded else { return };
@@ -175,7 +179,33 @@ fn seat_map_tables(
         .collect();
     let chain = assets.chain.clone();
     let read = Box::new(move |path: &str| chain.lock_recover().read(path).ok());
-    map::set_map_tables(map::MapTables { rows, overlays, areas, area_order, read });
+    let chain = assets.chain.clone();
+    let exists = Box::new(move |path: &str| chain.lock_recover().contains(path));
+    // Map.dbc ids run well under 1000 in 1.12.
+    let maps = (0..2000u32)
+        .filter(|&id| maps.0.has_row(id))
+        .map(|id| {
+            let name = maps.0.name(id).unwrap_or_default().to_string();
+            (id, (name, maps.0.instance_type(id).map_or(-1, |t| t as i32)))
+        })
+        .collect();
+    let mut triggers: Vec<map::TriggerRow> = triggers
+        .map(|c| {
+            (0..2000u32)
+                .flat_map(|m| c.on_map(m).iter())
+                .map(|t| map::TriggerRow {
+                    id: t.id,
+                    map_id: t.map_id,
+                    pos: t.position,
+                    radius: t.radius,
+                    size: t.box_size,
+                    yaw: t.box_yaw,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    triggers.sort_by_key(|t| t.id);
+    map::set_map_tables(map::MapTables { rows, overlays, areas, area_order, read, exists, maps, triggers });
 }
 
 /// Hand the bag search `ItemSubClass.dbc`'s `Flags`, once.

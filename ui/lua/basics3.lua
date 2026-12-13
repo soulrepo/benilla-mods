@@ -103,20 +103,6 @@ function GetSendMailItemLink()
     return (select(2, GetItemInfo(name)))
 end
 
--- GetFactionInfoByID(id): GetFactionInfo's values for the faction in the reputation list with that
--- Faction.dbc name; Neutral defaults for one the player has no standing with; nil for no such id.
-function GetFactionInfoByID(id)
-    local name, description = __classicapi_faction(tonumber(id) or -1)
-    if not name or name == "" then return nil end
-    for i = 1, GetNumFactions() do
-        local n, d, standing, barMin, barMax, value, atWar, canToggle, isHeader, isCollapsed, hasRep = GetFactionInfo(i)
-        if n == name then
-            return n, d, standing, barMin, barMax, value, atWar, canToggle, isHeader, isCollapsed, hasRep
-        end
-    end
-    return name, description, 4, 0, 3000, 0, nil, nil, nil, nil, nil
-end
-
 -- GetInventoryItemsForSlot(slot, t): every item equipped or in bags 0-4 that can go in the slot,
 -- keyed by the packed item location, valued by its link.
 local SLOT_TYPES = {

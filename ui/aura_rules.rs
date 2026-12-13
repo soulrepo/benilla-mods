@@ -28,6 +28,8 @@ pub struct DurationMod {
     pub affected_icon: u32,
     pub op: i32,
     pub value_ms: i32,
+    /// Live only while the player knows it; 0 always.
+    pub gate_spell: u32,
 }
 
 /// `TriggeredApplication`.
@@ -93,6 +95,7 @@ pub fn register_duration_mod(m: DurationMod) -> bool {
     }) {
         r.op = m.op;
         r.value_ms = m.value_ms;
+        r.gate_spell = m.gate_spell;
         return true;
     }
     if mods.len() >= MAX_MODS {
@@ -113,6 +116,7 @@ pub fn add_duration_mod(trigger: u32, family: u32, mask: u64, icon: u32, op: i32
         affected_icon: icon,
         op,
         value_ms,
+        gate_spell: 0,
     })
 }
 
@@ -186,7 +190,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         _ => lua.create_table()?,
     };
     // RegisterAuraDurationModifierByTrigger(triggerFamily, triggerSchool, affectedFamily,
-    // affectedFamilyFlags, affectedIcon, op[, valueSeconds]) -> bool
+    // affectedFamilyFlags, affectedIcon, op[, valueSeconds[, requiredSpellID]]) -> bool
     ns.set(
         "RegisterAuraDurationModifierByTrigger",
         lua.create_function(|lua, args: MultiValue| {
@@ -196,11 +200,12 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             if n.iter().any(Option::is_none) || op.is_none() {
                 return Err(mlua::Error::runtime(
                     "Usage: C_UnitAuras.RegisterAuraDurationModifierByTrigger(triggerFamily, triggerSchool, \
-                     affectedFamily, affectedFamilyFlags, affectedIcon, op[, valueSeconds])",
+                     affectedFamily, affectedFamilyFlags, affectedIcon, op[, valueSeconds[, requiredSpellID]])",
                 ));
             }
             let n: Vec<f64> = n.into_iter().flatten().collect();
             let value_ms = num(lua, a.get(6)).map_or(0, |v| (v * 1000.0) as i32);
+            let gate_spell = num(lua, a.get(7)).map_or(0, |v| v as u32);
             let Some(op) = op.as_deref().and_then(op_from_string) else { return Ok(false) };
             let family = n[0] as u32;
             if family == 0 {
@@ -215,6 +220,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
                 affected_icon: n[4] as u32,
                 op,
                 value_ms,
+                gate_spell,
             }))
         })?,
     )?;

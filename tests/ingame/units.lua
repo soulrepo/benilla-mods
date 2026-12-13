@@ -356,3 +356,48 @@ test("SpellCanTargetItem, the enchant target context", {
         gm(".destroyitem 2862")
     end,
 })
+
+-- map/Info.cpp, map/MapInfo.cpp, map/Coordinates.cpp: the player's zone, the map tree and a
+-- position round trip on the real tables.
+test("C_Map names the player's zone and reads the map tree", {
+    function(c)
+        local zone = C_Map.GetBestMapForUnit("player")
+        check("the player has a zone", type(zone) == "number" and zone > 0, zone)
+        check_eq("an unknown unit has none", C_Map.GetBestMapForUnit("party4"), nil)
+        local kids = C_Map.GetMapChildrenInfo(C_Map.GetFallbackWorldMapID())
+        check("the world map has the two continents", table.getn(kids) >= 2, table.getn(kids))
+        local cont = kids[1]
+        check_eq("a continent", cont and cont.mapType, 2)
+        local zones = cont and C_Map.GetMapChildrenInfo(cont.mapID) or {}
+        check("a continent has zones", table.getn(zones) > 5, table.getn(zones))
+        local z = zones[1]
+        check("a zone has art", z and C_Map.MapHasArt(z.mapID), z and z.mapID)
+        check_eq("twelve art tiles", z and table.getn(C_Map.GetMapArtLayerTextures(z.mapID, 1)), 12)
+        local m, w = C_Map.GetWorldPosFromMapPos(z.mapID, CreateVector2D(0.5, 0.5))
+        local back = m and select(2, C_Map.GetMapPosFromWorldPos(m, w, z.mapID))
+        check("a position comes back", back and math.abs(back.x - 0.5) < 0.001, back and back.x)
+        check("area triggers", table.getn(C_Map.GetAreaTriggers()) > 100, table.getn(C_Map.GetAreaTriggers()))
+    end,
+})
+
+-- faction/Info.cpp: the reputation list by faction ID.
+test("C_Reputation reads factions by their IDs", {
+    function(c)
+        local n = GetNumFactions()
+        check("the player has factions", n > 0, n)
+        local found
+        for i = 1, n do
+            local id = GetFactionIDByIndex(i)
+            local name, _, _, _, _, _, _, _, isHeader = GetFactionInfo(i)
+            if id and id > 0 and not isHeader then found = { i = i, id = id, name = name } break end
+        end
+        check("a faction row has an ID", found ~= nil)
+        if not found then return end
+        local d = C_Reputation.GetFactionDataByID(found.id)
+        check_eq("its data by ID", d and d.name, found.name)
+        check_eq("its data by index", C_Reputation.GetFactionDataByIndex(found.i).factionID, found.id)
+        check_eq("GetFactionInfoByID", (GetFactionInfoByID(found.id)), found.name)
+        check("a standings table", C_Reputation.GetFactionStandings()[found.id] ~= nil)
+        check("the faction is active", C_Reputation.IsFactionActiveByID(found.id))
+    end,
+})

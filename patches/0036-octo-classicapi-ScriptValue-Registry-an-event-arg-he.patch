@@ -1,4 +1,4 @@
-From 61f438af560b9d50193ab2f4b4aec0312a36a30f Mon Sep 17 00:00:00 2001
+From abf7664f7b59c85447687f374d6ada35b46ecf17 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:55:01 +0100
 Subject: [PATCH] octo/classicapi: ScriptValue::Registry, an event arg held in

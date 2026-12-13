@@ -318,9 +318,18 @@ fn aura_values(lua: &Lua, a: &AuraOut) -> mlua::Result<MultiValue> {
     ]))
 }
 
-fn one_table(lua: &Lua, live: AurasLive) -> mlua::Result<Value> {
+/// `BeginOut`: the caller's table at `a[i]`, which a hit is written into and returned (a
+/// ClassicAPI extension; a miss leaves it untouched).
+fn buf(a: &[Value], i: usize) -> Option<Table> {
+    match a.get(i) {
+        Some(Value::Table(t)) => Some(t.clone()),
+        _ => None,
+    }
+}
+
+fn one_table(lua: &Lua, live: AurasLive, fill: Option<Table>) -> mlua::Result<Value> {
     match live.auras.first() {
-        Some(a) => Ok(Value::Table(aura_table(lua, a, None)?)),
+        Some(a) => Ok(Value::Table(aura_table(lua, a, fill)?)),
         None => Ok(Value::Nil),
     }
 }
@@ -330,6 +339,16 @@ fn one_values(lua: &Lua, live: AurasLive) -> mlua::Result<MultiValue> {
         Some(a) => aura_values(lua, a),
         None => Ok(MultiValue::from_vec(vec![Value::Nil])),
     }
+}
+
+/// `ClearArrayFrom`: nil out `t[from..]` up to the first hole.
+fn clear_from(t: &Table, from: usize) -> mlua::Result<()> {
+    let mut k = from;
+    while !t.raw_get::<Value>(k)?.is_nil() {
+        t.raw_set(k, Value::Nil)?;
+        k += 1;
+    }
+    Ok(())
 }
 
 fn nil1() -> MultiValue {
@@ -359,7 +378,7 @@ fn by_index(lua: &Lua, args: MultiValue, harmful: Option<bool>, positional: bool
     if positional {
         one_values(lua, live)
     } else {
-        Ok(MultiValue::from_vec(vec![one_table(lua, live)?]))
+        Ok(MultiValue::from_vec(vec![one_table(lua, live, buf(&a, 3))?]))
     }
 }
 
@@ -432,7 +451,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
                 return Ok(Value::Nil);
             }
             let guid = guid_for(lua, &unit)?;
-            one_table(lua, ask(lua, guid, AuraReq::BySpellId(id as u32)))
+            one_table(lua, ask(lua, guid, AuraReq::BySpellId(id as u32)), buf(&a, 2))
         })?,
     )?;
     ns.set(
@@ -448,18 +467,19 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             let pf = parse_filter(arg_str(lua, a.get(2)).as_deref());
             let harmful = pf.names_range().then(|| pf.harmful_range());
             let guid = guid_for(lua, &unit)?;
-            one_table(lua, ask(lua, guid, AuraReq::ByName { name, harmful, m: pf.m }))
+            one_table(lua, ask(lua, guid, AuraReq::ByName { name, harmful, m: pf.m }), buf(&a, 3))
         })?,
     )?;
     ns.set(
         "GetPlayerAuraBySpellID",
-        lua.create_function(|lua, id: Value| {
-            let id = arg_int(lua, Some(&id));
+        lua.create_function(|lua, args: MultiValue| {
+            let a: Vec<Value> = args.into_iter().collect();
+            let id = arg_int(lua, a.first());
             if id <= 0 {
                 return Ok(Value::Nil);
             }
             let guid = guid_for(lua, "player")?;
-            one_table(lua, ask(lua, guid, AuraReq::BySpellId(id as u32)))
+            one_table(lua, ask(lua, guid, AuraReq::BySpellId(id as u32)), buf(&a, 1))
         })?,
     )?;
 
@@ -516,7 +536,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
                 return Ok(Value::Nil);
             };
             let guid = guid_for(lua, &unit)?;
-            one_table(lua, ask(lua, guid, AuraReq::BySlot(slot as i64)))
+            one_table(lua, ask(lua, guid, AuraReq::BySlot(slot as i64)), buf(&a, 2))
         })?,
     )?;
     ns.set(
@@ -553,10 +573,19 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, args: MultiValue| {
             let a: Vec<Value> = args.into_iter().collect();
             let list = listed(lua, &a, LIST_USAGE)?;
-            let t = lua.create_table()?;
+            // `BeginList`: the caller's list at arg 6, each entry that holds a table refilled.
+            let t = match buf(&a, 5) {
+                Some(t) => t,
+                None => lua.create_table()?,
+            };
             for (i, aura) in list.iter().enumerate() {
-                t.raw_set(i + 1, aura_table(lua, aura, None)?)?;
+                let fill = match t.raw_get::<Value>(i + 1)? {
+                    Value::Table(e) => Some(e),
+                    _ => None,
+                };
+                t.raw_set(i + 1, aura_table(lua, aura, fill)?)?;
             }
+            clear_from(&t, list.len() + 1)?;
             Ok(t)
         })?,
     )?;
@@ -565,10 +594,16 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, args: MultiValue| {
             let a: Vec<Value> = args.into_iter().collect();
             let list = listed(lua, &a, IDS_USAGE)?;
-            let t = lua.create_table()?;
-            for (i, id) in list.iter().map(|x| x.instance_id).filter(|id| *id != 0).enumerate() {
-                t.raw_set(i + 1, f64::from(id))?;
+            let t = match buf(&a, 5) {
+                Some(t) => t,
+                None => lua.create_table()?,
+            };
+            let mut n = 0;
+            for id in list.iter().map(|x| x.instance_id).filter(|id| *id != 0) {
+                n += 1;
+                t.raw_set(n, f64::from(id))?;
             }
+            clear_from(&t, n + 1)?;
             Ok(t)
         })?,
     )?;
@@ -739,4 +774,34 @@ pub fn fire_delta(lua: &Lua, tokens: &[String], full: bool, lists: [&[u32]; 3]) 
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_callers_table_is_refilled_and_a_miss_leaves_it_alone() {
+        let s = crate::script::UiScript::new().unwrap();
+        s.run(
+            "local mine = { name = 'kept' } \
+             assert(C_UnitAuras.GetAuraDataByIndex('player', 1, 'HELPFUL', mine) == nil and mine.name == 'kept') \
+             assert(C_UnitAuras.GetPlayerAuraBySpellID(1459, mine) == nil and mine.name == 'kept') \
+             local list = { {}, {}, 7 } \
+             assert(C_UnitAuras.GetUnitAuras('player', 'HELPFUL', nil, nil, nil, list) == list) \
+             assert(list[1] == nil and list[3] == nil) \
+             local ids = { 4, 5 } \
+             assert(C_UnitAuras.GetUnitAuraInstanceIDs('player', 'HARMFUL', nil, nil, nil, ids) == ids and ids[1] == nil)",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_trigger_rule_keeps_the_spell_it_needs() {
+        let s = crate::script::UiScript::new().unwrap();
+        let ok: bool = s
+            .eval("return C_UnitAuras.RegisterAuraDurationModifierByTrigger(6, 5, 6, 8, 0, 'REFRESH', nil, 15332)")
+            .unwrap();
+        assert!(ok);
+        let mods = super::super::aura_rules::DURATION_MODS.lock().unwrap();
+        assert!(mods.iter().any(|m| m.trigger_family == 6 && m.gate_spell == 15332));
+    }
 }

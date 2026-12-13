@@ -1,4 +1,4 @@
-From 375586be847b7109357b3b604205f14be7718799 Mon Sep 17 00:00:00 2001
+From 3724d474007d74f6c5f7c15f1a33ba5d2eee172f Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 09:11:47 +0100
 Subject: [PATCH] octo/classicapi: StartAttack/StopAttack calls and the enchant
@@ -18,7 +18,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  5 files changed, 86 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-app/src/creature_anim.rs b/crates/benilla-app/src/creature_anim.rs
-index e426a861b..75501e2d9 100644
+index 22a1845c1..b0024a82e 100644
 --- a/crates/benilla-app/src/creature_anim.rs
 +++ b/crates/benilla-app/src/creature_anim.rs
 @@ -640,6 +640,13 @@ impl AttackSeam<'_, '_> {

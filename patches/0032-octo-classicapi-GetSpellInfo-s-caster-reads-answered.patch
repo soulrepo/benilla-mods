@@ -1,4 +1,4 @@
-From 6cbe5a22138282a0fb9cb18d6ccea51d2253a5f2 Mon Sep 17 00:00:00 2001
+From 2f778b650f95bae5651013103e3861b9e52ef2db Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 7 Dec 2026 12:26:36 +0100
 Subject: [PATCH] octo/classicapi: GetSpellInfo's caster reads, answered at the

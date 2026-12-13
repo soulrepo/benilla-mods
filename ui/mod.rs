@@ -14,6 +14,7 @@ pub mod loot;
 pub mod map;
 pub mod message_frame;
 pub mod player;
+pub mod reputation;
 pub mod soft;
 pub mod spell;
 pub mod spellchecks;
@@ -100,6 +101,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("casts.lua", include_str!("lua/casts.lua")),
     ("late.lua", include_str!("lua/late.lua")),
     ("apis.lua", include_str!("lua/apis.lua")),
+    ("maps.lua", include_str!("lua/maps.lua")),
     ("sort.lua", include_str!("lua/sort.lua")),
     ("soft.lua", include_str!("lua/soft.lua")),
     ("damagemeter.lua", include_str!("lua/damagemeter.lua")),
@@ -154,7 +156,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "UPDATE_SPELL_TARGET_ITEM_CONTEXT", "ENCHANT_SPELL_SELECTED", "PLAYER_DATA_LOAD_RESULT",
         "PREVIEW_TALENT_POINTS_CHANGED",
         "ITEM_DATA_LOAD_RESULT", "GET_ITEM_INFO_RECEIVED", "CREATURE_DATA_LOAD_RESULT",
-        "GAMEOBJECT_DATA_LOAD_RESULT", "SPELL_DATA_LOAD_RESULT",
+        "GAMEOBJECT_DATA_LOAD_RESULT", "SPELL_DATA_LOAD_RESULT", "INSTANCE_ENCOUNTER_ENGAGE_UNIT", "USER_WAYPOINT_UPDATED",
     ]);
     let g = lua.globals();
     // coroutine: ClassicAPI's coroutine/Library.cpp, 5.1's six functions over the client's 5.0
@@ -195,6 +197,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     message_frame::install(lua)?;
     loot::install(lua)?;
     encoding::install(lua)?;
+    reputation::install(lua)?;
     soft::install(lua)?;
     combatfile::install(lua)?;
     player::install(lua)?;

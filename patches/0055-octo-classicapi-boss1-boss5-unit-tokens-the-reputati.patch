@@ -1,0 +1,214 @@
+From 54d2588bb32286e8408b0e15961f882d8dc02e2d Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 22:16:13 +0100
+Subject: [PATCH] octo/classicapi: boss1-boss5 unit tokens; the reputation
+ list's reads for the by-ID functions
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/model.rs        |  5 ++
+ crates/benilla-ui/src/script/reputation.rs   | 26 ++++++
+ crates/benilla-ui/src/script/unit/mod.rs     |  1 +
+ crates/benilla-ui/src/script/unit/resolve.rs | 90 +++++++++++++++++++-
+ 4 files changed, 121 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
+index d52f7275a..39a75de90 100644
+--- a/crates/benilla-ui/src/script/model.rs
++++ b/crates/benilla-ui/src/script/model.rs
+@@ -1481,6 +1481,11 @@ impl Model {
+                 let guid = self.unit_guids.resolve_unit(base, hops)?;
+                 self.units_by_guid.get(&guid)
+             }
++            // benilla-octo (ClassicAPI): a boss token reads the boss's snapshot.
++            UnitTokenParse::Unit { base: base @ UnitBase::OctoBoss(_), hops } => {
++                let guid = self.unit_guids.resolve_unit(base, hops)?;
++                self.units_by_guid.get(&guid)
++            }
+             _ => None,
+         }
+     }
+diff --git a/crates/benilla-ui/src/script/reputation.rs b/crates/benilla-ui/src/script/reputation.rs
+index 073f4097c..bdfc73688 100644
+--- a/crates/benilla-ui/src/script/reputation.rs
++++ b/crates/benilla-ui/src/script/reputation.rs
+@@ -943,6 +943,32 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+     Ok(())
+ }
+ 
++/// benilla-octo (ClassicAPI): the list's reads its by-ID functions share with the verbs above.
++pub(crate) mod octo {
++    use super::*;
++
++    /// The faction id at a 1-based index into the whole list, 0 past it (`0x4d5fa0`).
++    pub(crate) fn faction_at(model: &Model, index: usize) -> i64 {
++        super::faction_at(model, index)
++    }
++
++    /// A faction's row and the watched slot, as the getters read them.
++    pub(crate) fn read(lua: &Lua, model: &Model, query: FactionQuery) -> FactionRead {
++        read_faction(lua, model, query)
++    }
++
++    /// Whether `faction` is a listed header, and whether it is folded.
++    pub(crate) fn header(model: &Model, faction: i64) -> (bool, bool) {
++        let header = is_header_key(model, faction);
++        (header, header && model.reputation_collapsed.contains(&faction))
++    }
++
++    /// Hand a reputation verb to the host.
++    pub(crate) fn call(lua: &Lua, call: ReputationCall) -> mlua::Result<()> {
++        submit(lua, call)
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/benilla-ui/src/script/unit/mod.rs b/crates/benilla-ui/src/script/unit/mod.rs
+index 12ebdc978..1c094ee63 100644
+--- a/crates/benilla-ui/src/script/unit/mod.rs
++++ b/crates/benilla-ui/src/script/unit/mod.rs
+@@ -571,6 +571,7 @@ impl super::UiScript {
+ }
+ 
+ use resolve::token_recognised;
++pub use resolve::OCTO_BOSSES;
+ 
+ /// The resolver's token check: an unrecognised token raises `Unknown unit name`, as `0x515970`
+ /// ends in `luaL_error`; `""`, an absent token and a recognised one naming nothing pass. Whether
+diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
+index a499d7495..ae9edc1a8 100644
+--- a/crates/benilla-ui/src/script/unit/resolve.rs
++++ b/crates/benilla-ui/src/script/unit/resolve.rs
+@@ -62,9 +62,82 @@ pub trait UnitTokenObjects {
+     fn target_of(&self, guid: u64) -> Option<u64>;
+ }
+ 
++/// benilla-octo (ClassicAPI): the guids of `boss1` to `boss5`, 0 for none: the bosses of the
++/// encounter the combat log tracks, in the order they joined it (ClassicAPI's `unit/Boss.cpp`).
++pub static OCTO_BOSSES: std::sync::RwLock<[u64; 5]> = std::sync::RwLock::new([0; 5]);
++
++/// benilla-octo (ClassicAPI): `boss1` to `boss5` and their `target` hops; any other `boss<digit>`
++/// text names nobody.
++fn octo_boss_token(token: &str) -> Option<UnitTokenParse> {
++    let b = token.as_bytes();
++    if b.len() < 5 || !b[..4].eq_ignore_ascii_case(b"boss") || !b[4].is_ascii_digit() {
++        return None;
++    }
++    let digits = b[4..].iter().take_while(|c| c.is_ascii_digit()).count();
++    let n: usize = token[4..4 + digits].parse().unwrap_or(0);
++    let mut rest = &b[4 + digits..];
++    let mut hops = 0;
++    while !rest.is_empty() {
++        if rest.len() < 6 || !rest[..6].eq_ignore_ascii_case(b"target") {
++            return Some(UnitTokenParse::Nobody);
++        }
++        rest = &rest[6..];
++        hops += 1;
++    }
++    Some(match n {
++        1..=5 => UnitTokenParse::Unit { base: UnitBase::OctoBoss((n - 1) as u8), hops },
++        _ => UnitTokenParse::Nobody,
++    })
++}
++
++#[cfg(test)]
++mod octo_boss_tests {
++    use super::*;
++
++    #[test]
++    fn boss_tokens_name_the_five_bosses_and_their_targets() {
++        let boss = |n, hops| UnitTokenParse::Unit { base: UnitBase::OctoBoss(n), hops };
++        assert_eq!(parse_unit_token("boss1"), boss(0, 0));
++        assert_eq!(parse_unit_token("BOSS5"), boss(4, 0));
++        assert_eq!(parse_unit_token("boss2targettarget"), boss(1, 2));
++        assert_eq!(parse_unit_token("boss6"), UnitTokenParse::Nobody);
++        assert_eq!(parse_unit_token("boss0"), UnitTokenParse::Nobody);
++        assert_eq!(parse_unit_token("boss1pet"), UnitTokenParse::Nobody);
++        assert_eq!(parse_unit_token("boss"), UnitTokenParse::Unknown);
++    }
++
++    #[test]
++    fn a_boss_names_its_guid_while_it_is_held() {
++        struct Held(u64);
++        impl UnitTokenGlobals for Held {
++            fn target(&self) -> u64 { 0 }
++            fn mouseover(&self) -> u64 { 0 }
++            fn npc(&self) -> u64 { 0 }
++            fn party(&self, _: u32) -> u64 { 0 }
++            fn raid(&self, _: u32) -> u64 { 0 }
++            fn party_pet_record(&self, _: u32) -> u64 { 0 }
++            fn raid_pet_record(&self, _: u32) -> u64 { 0 }
++        }
++        impl UnitTokenObjects for Held {
++            fn active_player(&self) -> u64 { 1 }
++            fn pet_of(&self, _: u64) -> Option<u64> { None }
++            fn target_of(&self, guid: u64) -> Option<u64> { (guid == self.0).then_some(1) }
++        }
++        *OCTO_BOSSES.write().unwrap() = [0xF130_0000_D500_0042, 0, 0, 0, 0];
++        let held = Held(0xF130_0000_D500_0042);
++        assert_eq!(resolve_unit_in(&held, &held, UnitBase::OctoBoss(0), 0), Some(0xF130_0000_D500_0042));
++        assert_eq!(resolve_unit_in(&held, &held, UnitBase::OctoBoss(0), 1), Some(1));
++        assert_eq!(resolve_unit_in(&held, &held, UnitBase::OctoBoss(1), 0), None);
++        assert_eq!(resolve_unit_in(&Held(0), &Held(0), UnitBase::OctoBoss(0), 0), None);
++        *OCTO_BOSSES.write().unwrap() = [0; 5];
++    }
++}
++
+ /// The guid a parsed token names, `None` for nobody: its base off `globals` and `objects`, then
+ /// each `target` hop off `objects`. The one derivation the snapshot, the lent host's live read and
+ /// the app's own resolver share.
++///
++/// benilla-octo (ClassicAPI): `bossN` is the Nth unit of [`OCTO_BOSSES`].
+ pub fn resolve_unit_in(
+     globals: &dyn UnitTokenGlobals,
+     objects: &dyn UnitTokenObjects,
+@@ -75,6 +148,15 @@ pub fn resolve_unit_in(
+     // never held, `0x46487b`).
+     let pet = |member: u64, record: &dyn Fn() -> u64| objects.pet_of(member).unwrap_or_else(record);
+     let guid = match base {
++        // benilla-octo (ClassicAPI): an encounter's boss, while it is held.
++        UnitBase::OctoBoss(n) => {
++            let guid = OCTO_BOSSES.read().map(|b| b[usize::from(n)]).unwrap_or(0);
++            if guid == 0 {
++                return None;
++            }
++            objects.target_of(guid)?;
++            guid
++        }
+         UnitBase::Player => objects.active_player(),
+         UnitBase::Pet => match objects.active_player() {
+             0 => return None,
+@@ -350,7 +432,8 @@ fn reads_objects(base: UnitBase, hops: usize) -> bool {
+     hops > 0
+         || matches!(
+             base,
+-            UnitBase::Player
++            UnitBase::OctoBoss(_)
++                | UnitBase::Player
+                 | UnitBase::Pet
+                 | UnitBase::PartyPet(_)
+                 | UnitBase::RaidPet(_)
+@@ -657,6 +740,8 @@ const PREFIXES: [(&str, Base); 8] = [
+ /// number names nobody.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum UnitBase {
++    /// benilla-octo (ClassicAPI): `boss1` to `boss5`, the bosses of the encounter under way.
++    OctoBoss(u8),
+     Player,
+     Pet,
+     Target,
+@@ -767,6 +852,9 @@ fn index_of(s: &[u8]) -> (u32, usize) {
+ /// party1 and one hop, `"targettarget"` the target and one, and `"npctarget"` is none of the nine
+ /// compares, as `npc` is one full-string compare.
+ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
++    if let Some(parse) = octo_boss_token(token) {
++        return parse;
++    }
+     let bytes = token.as_bytes();
+     if bytes.is_empty() {
+         return UnitTokenParse::Nobody;
+-- 
+2.56.1
+

@@ -1,4 +1,4 @@
-From 2ee84d32ed584a7699e412d790cd95c47ef80a82 Mon Sep 17 00:00:00 2001
+From bb651e21e8d68bde607830a2b4c9e08d021d0635 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 21:36:12 +0100
 Subject: [PATCH] octo/classicapi: mouse motion propagates
@@ -35,10 +35,10 @@ index d1f743c25..e2bfc9886 100644
              world_mouseover: None,
              minimap_blip: None,
 diff --git a/crates/benilla-ui/src/script/pointer.rs b/crates/benilla-ui/src/script/pointer.rs
-index 271cc2324..ddb14dc87 100644
+index 36936a8d3..6aa1ff61b 100644
 --- a/crates/benilla-ui/src/script/pointer.rs
 +++ b/crates/benilla-ui/src/script/pointer.rs
-@@ -343,9 +343,66 @@ impl UiScript {
+@@ -349,9 +349,66 @@ impl UiScript {
          if let (Some(nid), Some(h)) = (enter_id, new_handle) {
              super::mouseover::enter(&self.lua, h, nid);
          }

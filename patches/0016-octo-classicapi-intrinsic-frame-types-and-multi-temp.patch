@@ -1,4 +1,4 @@
-From 271d4a24deb3b4b692b5fb5b110dd0f787f3882a Mon Sep 17 00:00:00 2001
+From c825844e72db78ff6b6e565b73cea82644a05bbc Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 21:04:37 +0100
 Subject: [PATCH] octo/classicapi: intrinsic frame types and multi-template
@@ -265,10 +265,10 @@ index 2c20ce06e..32416547d 100644
                      let old = wrapper
                          .call_method::<Option<Function>>("GetScript", name.clone())
 diff --git a/crates/benilla-ui/src/script/object.rs b/crates/benilla-ui/src/script/object.rs
-index 5df194956..9b2ea05fa 100644
+index ea24db569..c9bb01985 100644
 --- a/crates/benilla-ui/src/script/object.rs
 +++ b/crates/benilla-ui/src/script/object.rs
-@@ -987,6 +987,28 @@ pub(super) fn create_frame(
+@@ -1127,6 +1127,28 @@ pub(super) fn create_frame(
      // raises as a missing template, where `CreateTexture` ignores one.
      let name: Option<String> = name.as_ref().and_then(|v| optional_string(lua, v));
      let template: Option<String> = inherits.as_ref().and_then(|v| optional_string(lua, v));
@@ -297,7 +297,7 @@ index 5df194956..9b2ea05fa 100644
  
      // A table parent is the object in its `[0]` (`0x706162`): none raises `Couldn't find 'this'
      // in parent object` (`0x87303c`), and an object that is no frame (a region, a Font object)
-@@ -1037,12 +1059,16 @@ pub(super) fn create_frame(
+@@ -1177,12 +1199,16 @@ pub(super) fn create_frame(
      // looked up (`lua_type` 4, `0x7061cb`), the empty one included, which no template names.
      if let Some(t) = template.as_deref() {
          // One name, verbatim, case-folded, as the XML load resolves it (`0x6ee6f0`).

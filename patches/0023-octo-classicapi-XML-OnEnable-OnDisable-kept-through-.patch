@@ -1,4 +1,4 @@
-From 79b56c4a5b1b16a8fbfbbf26e2c5e9c6a5e29f6a Mon Sep 17 00:00:00 2001
+From 8104ebe8ff693999a15f20b8f0cdde18abf36573 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 20:32:39 +0100
 Subject: [PATCH] octo/classicapi: XML OnEnable/OnDisable kept through

@@ -1,4 +1,4 @@
-From 1972400ed30f4cb8ff72cea35273ed720c2c1189 Mon Sep 17 00:00:00 2001
+From db5065abbbbdb24b167310aca5168eb6206e88ad Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:14:52 +0100
 Subject: [PATCH] octo/classicapi: set the string metatable through
@@ -13,7 +13,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 10 insertions(+), 12 deletions(-)
 
 diff --git a/crates/benilla-lua/src/lib_base.rs b/crates/benilla-lua/src/lib_base.rs
-index 582b03e43..58e2ad1be 100644
+index 1493628e2..bffa69891 100644
 --- a/crates/benilla-lua/src/lib_base.rs
 +++ b/crates/benilla-lua/src/lib_base.rs
 @@ -36,7 +36,6 @@ pub fn open(vm: &mut Vm, host: crate::heap::NativeFn) {
@@ -24,7 +24,7 @@ index 582b03e43..58e2ad1be 100644
      vm.register("getfenv", getfenv);
      vm.register("setfenv", setfenv);
      vm.register("next", next);
-@@ -97,18 +96,17 @@ fn getmetatable(vm: &mut Vm, nargs: usize) -> R<usize> {
+@@ -98,18 +97,17 @@ fn getmetatable(vm: &mut Vm, nargs: usize) -> R<usize> {
      }))
  }
  

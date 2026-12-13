@@ -1,4 +1,4 @@
-From a0c105056da97bc124d166ff99ce07076cbc7398 Mon Sep 17 00:00:00 2001
+From 173a33fa55ef4ef9e702f12a3f2478c2e19ccc43 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 16:21:50 +0100
 Subject: [PATCH] octo/classicapi: check SetMacroDisplay and SetMacroItem in

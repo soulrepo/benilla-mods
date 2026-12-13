@@ -3,7 +3,14 @@
 -- (2000 at most), and fired as COMBAT_LOG_EVENT_UNFILTERED and, through the filters,
 -- COMBAT_LOG_EVENT. CombatLogGetCurrentEventInfo, the filter calls and the entry cursor read them.
 
-local MAX = 2000
+-- combatLogRetentionTime (combatlog/History.cpp): a new entry lets go of the oldest once that one
+-- is that many seconds old.
+RegisterCVar("combatLogRetentionTime", "300")
+local function retention()
+    local v = tonumber(GetCVar("combatLogRetentionTime")) or 300
+    if v < 0 then v = 0 end
+    return math.min(v, 2147483)
+end
 local entries, first, last = {}, 1, 0   -- entries[first .. last]
 local current                     -- the entry being dispatched
 local filters = {}                -- { events = set|nil, src = mask, dst = mask }
@@ -124,6 +131,8 @@ local function era_value(v)
     return tostring(v)
 end
 local logging_was = false
+-- Counts the files opened, so an encounter's end line goes only where its start did.
+local clog_session = 0
 local function log_header()
     __classicapi_clog_line("COMBAT_LOG_VERSION,9,ADVANCED_LOG_ENABLED," ..
         (GetCVar("advancedCombatLogging") == "1" and "1" or "0") .. ",BUILD_VERSION,1.15.5,PROJECT_ID,2")
@@ -135,6 +144,7 @@ local function file_on()
     on = on and true or false
     if on and not logging_was then
         __classicapi_clog_start()
+        clog_session = clog_session + 1
         log_header()
     end
     logging_was = on
@@ -276,6 +286,169 @@ function C_DeathRecap.GetRecapMaxHealth(id)
 end
 function C_DeathRecap.HasRecapEvents(id) return find_recap(id) ~= nil end
 
+-- ── Encounters and the boss list (combatlog/Encounter.cpp, BossCreatures.cpp, unit/Boss.cpp) ──
+-- 1.12 has no encounter table, so a boss is a world boss (rank 3) or a creature an addon listed.
+-- The first entry between a hostile boss and a unit of the group starts the encounter; later
+-- bosses the group fights join it. It ends in a kill when every engaged boss is dead, friendly or
+-- (once one died) gone from view; in a wipe when the group was seen fighting and no member in
+-- view is in combat any more; and in a wipe at a loading screen. Its bosses, in the order they
+-- joined, are boss1 to boss5 until the end, and each change fires INSTANCE_ENCOUNTER_ENGAGE_UNIT.
+local listed = {}               -- creature ID -> true, for this Lua state
+local encounter_observe
+local enc                       -- the encounter: { id, name, difficulty, size, session, bosses, fought }
+local function creature_id(guid)
+    if not guid or string.sub(guid, 3, 6) ~= "F130" then return nil end
+    return tonumber(string.sub(guid, 7, 12), 16)
+end
+local function is_boss(guid)
+    local id = creature_id(guid)
+    if not id then return false end
+    return listed[id] or UnitClassification(guid) == "worldboss"
+end
+local function group_size()
+    local raid = GetNumRaidMembers and GetNumRaidMembers() or 0
+    if raid > 0 then return raid end
+    return (GetNumPartyMembers and GetNumPartyMembers() or 0) + 1
+end
+local function difficulty(size)
+    local inInstance, kind = IsInInstance()
+    if not inInstance then return 0 end
+    if kind == "raid" then return size > 20 and 9 or 148 end
+    if kind == "party" then return 1 end
+    return 0
+end
+local function fields()
+    return "," .. enc.id .. ',"' .. enc.name .. '",' .. enc.difficulty .. "," .. enc.size
+end
+local function boss_changed()
+    __classicapi_set_bosses(enc and enc.bosses[1] and enc.bosses[1].guid, enc and enc.bosses[2] and enc.bosses[2].guid,
+        enc and enc.bosses[3] and enc.bosses[3].guid, enc and enc.bosses[4] and enc.bosses[4].guid,
+        enc and enc.bosses[5] and enc.bosses[5].guid)
+    __classicapi_fire("INSTANCE_ENCOUNTER_ENGAGE_UNIT")
+end
+local function friendly(guid) return UnitReaction(guid, "player") and UnitReaction(guid, "player") >= 4 end
+local function beaten(gone_counts)
+    for _, b in ipairs(enc.bosses) do
+        if not b.dead then
+            if UnitExists(b.guid) then
+                if not friendly(b.guid) then return false end
+            elseif not gone_counts then
+                return false
+            end
+        end
+    end
+    return true
+end
+local function encounter_end(success)
+    if enc.session ~= 0 and logging_was and clog_session == enc.session then
+        __classicapi_clog_line("ENCOUNTER_END" .. fields() .. (success and ",1" or ",0"))
+    end
+    enc = nil
+    boss_changed()
+end
+local function engaged(guid)
+    for _, b in ipairs(enc.bosses) do
+        if b.guid == guid then return b end
+    end
+end
+local function engage(guid, flags, name)
+    if bit.band(flags or 0, 0x40) == 0 or not is_boss(guid) then return end
+    if UnitExists(guid) and UnitIsDead(guid) then return end
+    if not enc then
+        local size = group_size()
+        enc = { id = creature_id(guid), name = name or UNKNOWNOBJECT or "", size = size,
+            difficulty = difficulty(size), bosses = { { guid = guid } }, fought = false,
+            session = (file_on() and clog_session) or 0 }
+        if enc.session ~= 0 then
+            __classicapi_clog_line("ENCOUNTER_START" .. fields() .. "," .. (__classicapi_map_id() or 0) .. ",2")
+        end
+        boss_changed()
+    elseif not engaged(guid) then
+        table.insert(enc.bosses, { guid = guid })
+        boss_changed()
+    end
+end
+-- COMBATLOG_OBJECT_AFFILIATION_MINE, _PARTY and _RAID.
+local GROUP = 0x7
+encounter_observe = function(e)
+    local sub, src, dst = e[2], e[4], e[8]
+    if sub == "UNIT_DIED" or sub == "UNIT_DESTROYED" then
+        local b = enc and engaged(dst)
+        if b then
+            b.dead = true
+            if beaten(true) then encounter_end(true) end
+        end
+        return
+    end
+    if sub == "PARTY_KILL" or sub == "SPELL_AURA_REMOVED" or sub == "SPELL_AURA_REMOVED_DOSE" then return end
+    if src and src ~= "0x0000000000000000" and bit.band(e[10] or 0, GROUP) ~= 0 then engage(src, e[6], e[5]) end
+    if dst and dst ~= "0x0000000000000000" and bit.band(e[6] or 0, GROUP) ~= 0 then engage(dst, e[10], e[9]) end
+end
+local function group_fighting()
+    if UnitAffectingCombat("player") then return true end
+    for i = 1, (GetNumRaidMembers and GetNumRaidMembers() or 0) do
+        if UnitAffectingCombat("raid" .. i) then return true end
+    end
+    for i = 1, 4 do
+        if UnitExists("party" .. i) and UnitAffectingCombat("party" .. i) then return true end
+    end
+    return false
+end
+local encounterWatch = CreateFrame("Frame")
+encounterWatch:SetScript("OnUpdate", function()
+    if not enc then return end
+    if beaten(false) then return encounter_end(true) end
+    if group_fighting() then
+        enc.fought = true
+    elseif enc.fought then
+        encounter_end(false)
+    end
+end)
+encounterWatch:RegisterEvent("PLAYER_ENTERING_WORLD")
+encounterWatch:SetScript("OnEvent", function() if enc then encounter_end(false) end end)
+
+-- C_InstanceEncounter.AddBossCreatureID / RemoveBossCreatureID (creatureID or creatureIDs): a
+-- bad entry raises before any is applied. GetBossCreatureIDs() -> the IDs, ascending.
+C_InstanceEncounter = C_InstanceEncounter or {}
+local function each_id(v, usage, apply)
+    local function id_of(x)
+        local n = tonumber(x)
+        if n and n >= 0 and n <= 4294967295 and n == math.floor(n) then return n end
+    end
+    if type(v) ~= "table" then
+        local n = id_of(v)
+        if not n then error(usage, 3) end
+        return apply(n)
+    end
+    local ids, i = {}, 1
+    while v[i] ~= nil do
+        ids[i] = id_of(v[i])
+        if not ids[i] then error(usage .. " - Current Field: [" .. i .. "]", 3) end
+        i = i + 1
+    end
+    for _, n in ipairs(ids) do apply(n) end
+end
+function C_InstanceEncounter.AddBossCreatureID(v)
+    each_id(v, "Usage: C_InstanceEncounter.AddBossCreatureID(creatureID or creatureIDs)", function(n) listed[n] = true end)
+end
+function C_InstanceEncounter.RemoveBossCreatureID(v)
+    each_id(v, "Usage: C_InstanceEncounter.RemoveBossCreatureID(creatureID or creatureIDs)", function(n) listed[n] = nil end)
+end
+function C_InstanceEncounter.GetBossCreatureIDs()
+    local out = {}
+    for id in pairs(listed) do table.insert(out, id) end
+    table.sort(out)
+    return out
+end
+
+function CombatLogGetRetentionTime() return tonumber(GetCVar("combatLogRetentionTime")) or 300 end
+function CombatLogSetRetentionTime(seconds)
+    if type(seconds) ~= "number" and not (type(seconds) == "string" and tonumber(seconds)) then
+        error("Usage: CombatLogSetRetentionTime(seconds)", 2)
+    end
+    SetCVar("combatLogRetentionTime", tostring(math.floor(tonumber(seconds))))
+end
+
 -- One raw entry: named, flagged, kept and fired. `a` holds the suffix, arg4 to arg16.
 local function log_raw(sub, sg, dg, a)
     local sf, sn, srf = flags_of(sg)
@@ -297,11 +470,15 @@ local function log_raw(sub, sg, dg, a)
             e[12] = -1
         end
     end
+    if count() > 0 and entries[first] and e[1] - entries[first][1] >= retention() then
+        entries[first] = nil
+        first = first + 1
+    end
     last = last + 1
     entries[last] = e
-    if count() > MAX then entries[first] = nil; first = first + 1 end
     current = e
     swing_of(e)
+    encounter_observe(e)
     write_line(e)
     __classicapi_fire("COMBAT_LOG_EVENT_UNFILTERED", unpack(e, 1, e.n))
     if passes(e) then

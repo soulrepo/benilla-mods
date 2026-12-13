@@ -268,3 +268,49 @@ test("UNIT_SPELLCAST_SENT names the target and the castGUID", {
             { c.sent2 and c.sent2.args[3], c.done2 and c.done2.args[2] })
     end,
 })
+
+-- Encounters (combatlog/Encounter.cpp, unit/Boss.cpp): a creature an addon lists is a boss; the
+-- first fight with it is an encounter, it is boss1 until the end, and each change fires
+-- INSTANCE_ENCOUNTER_ENGAGE_UNIT. pfUI's boss frames read boss1-boss5 off that event.
+test("a listed creature the group fights is boss1 until it dies", {
+    function(c)
+        check_eq("no listed bosses to start", table.getn(C_InstanceEncounter.GetBossCreatureIDs()), 0)
+        C_InstanceEncounter.AddBossCreatureID({ MOB.entry, 99999 })
+        C_InstanceEncounter.RemoveBossCreatureID(99999)
+        check_eq("the list", C_InstanceEncounter.GetBossCreatureIDs()[1], MOB.entry)
+        local ok, err = pcall(C_InstanceEncounter.AddBossCreatureID, { 1, "x" })
+        check("a bad field raises and names it", not ok and string.find(err or "", "Current Field: %[2%]") ~= nil, err)
+        check_eq("nothing from the bad call was added", table.getn(C_InstanceEncounter.GetBossCreatureIDs()), 1)
+        check_eq("no boss1 outside an encounter", UnitExists("boss1"), nil)
+    end,
+    refresh(), target_mob(), hold_mob(true),
+    function(c) listen("INSTANCE_ENCOUNTER_ENGAGE_UNIT") end,
+    mark(),
+    function(c) CastSpellByName("Frostbolt(Rank 1)") end,
+    expect("engage", "INSTANCE_ENCOUNTER_ENGAGE_UNIT", nil, 6),
+    function(c)
+        local _, g = UnitExists("boss1")
+        check_eq("boss1 is the wolf", g, c.mob)
+        check_eq("boss2 is nobody", UnitExists("boss2"), nil)
+        check_eq("boss1target is me", UnitIsUnit("boss1target", "player"), 1)
+        c.dead = GetTime()
+        gm(".die")
+    end,
+    expect("ended", "INSTANCE_ENCOUNTER_ENGAGE_UNIT", nil, 6, "dead"),
+    function(c)
+        check_eq("no boss1 after the kill", UnitExists("boss1"), nil)
+        C_InstanceEncounter.RemoveBossCreatureID(MOB.entry)
+        check_eq("the list is empty again", table.getn(C_InstanceEncounter.GetBossCreatureIDs()), 0)
+    end,
+})
+
+test("the combat log keeps entries for combatLogRetentionTime seconds", {
+    function(c)
+        check_eq("the default", CombatLogGetRetentionTime(), 300)
+        CombatLogSetRetentionTime(120)
+        check_eq("set", GetCVar("combatLogRetentionTime"), "120")
+        local ok, err = pcall(CombatLogSetRetentionTime, "abc")
+        check("a non-number raises", not ok and string.find(err or "", "Usage: CombatLogSetRetentionTime") ~= nil, err)
+        CombatLogSetRetentionTime(300)
+    end,
+})

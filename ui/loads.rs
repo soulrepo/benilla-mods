@@ -60,6 +60,13 @@ impl LiveQuery for MyBodyNow {
     type Answer = Option<(u32, u32, bool, u8)>;
 }
 
+/// The map the player is on (`Map.dbc`'s ID), `None` before the world.
+pub struct MapNow;
+
+impl LiveQuery for MapNow {
+    type Answer = Option<u32>;
+}
+
 /// Whether the VM's own copy of an item's template is in, which some readers still use: the item
 /// events wait for it.
 pub fn item_held(script: &crate::script::UiScript, id: u32) -> bool {
@@ -120,6 +127,24 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             let view = ask(lua, &crate::script::SpellViewQuery { spell_id: id, pet: false });
             let text = view.and_then(|v| v.description.line(lua)).filter(|t| !t.is_empty());
             Ok((Some(id), text))
+        })?,
+    )?;
+    g.set("__classicapi_map_id", lua.create_function(|lua, ()| Ok(ask(lua, &MapNow).flatten()))?)?;
+    // __classicapi_set_bosses(guid1, ..., guid5): the `boss1`-`boss5` units, nil for none.
+    g.set(
+        "__classicapi_set_bosses",
+        lua.create_function(|_, guids: mlua::Variadic<Value>| {
+            let mut board = [0u64; 5];
+            for (slot, g) in board.iter_mut().zip(guids.iter()) {
+                if let Value::String(s) = g {
+                    let s = s.to_string_lossy();
+                    *slot = u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap_or(0);
+                }
+            }
+            if let Ok(mut b) = crate::script::unit::OCTO_BOSSES.write() {
+                *b = board;
+            }
+            Ok(())
         })?,
     )?;
     // __classicapi_bit(value, index[, set]) -> bool | the value with the bit written: a cvar's

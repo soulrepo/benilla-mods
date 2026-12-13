@@ -1,4 +1,4 @@
-From 9f8bd21f91d5054703953a7ee0573b8e7bb92c8e Mon Sep 17 00:00:00 2001
+From 3d50e614a5cb20cf75bcfdd9458477311473f951 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 21:36:09 +0100
 Subject: [PATCH] octo/classicapi: list the named fonts for GetFonts

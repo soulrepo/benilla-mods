@@ -1,4 +1,4 @@
-From 5056a87e7183833bb8350f23eb6a67f3a4c3bc08 Mon Sep 17 00:00:00 2001
+From 3b884135af135a0fc36723490c38a1cfad9e6e94 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 21:58:44 +0100
 Subject: [PATCH] octo/classicapi: benilla-ui depends on miniz_oxide

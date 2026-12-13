@@ -1,4 +1,4 @@
-From 7f076777257e69e295a31755d31a0372c9168250 Mon Sep 17 00:00:00 2001
+From eb07618348852dfef55510122be0c0521b64dad5 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 19:06:50 +0100
 Subject: [PATCH] octo/classicapi: bar fills, position animations, clipping,

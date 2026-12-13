@@ -22,11 +22,27 @@ pub static SPEEDS: Mutex<Option<HashMap<u64, [f32; 3]>>> = Mutex::new(None);
 pub static CLIPBOARD: Mutex<Option<String>> = Mutex::new(None);
 /// The player's equipped item guids: index 0 is inventory slot 1 (head).
 pub static EQUIPPED: Mutex<[u64; 19]> = Mutex::new([0; 19]);
-/// `Faction.dbc`: id to (name, description).
-static FACTIONS: std::sync::OnceLock<HashMap<u32, (String, String)>> = std::sync::OnceLock::new();
+/// One `Faction.dbc` row.
+#[derive(Clone, Debug, Default)]
+pub struct FactionRecord {
+    pub name: String,
+    pub description: String,
+    /// The parent (`team`), 0 for none.
+    pub parent: u32,
+    /// `reputationIndex`, -1 for none.
+    pub rep_index: i32,
+}
 
-pub fn set_factions(map: HashMap<u32, (String, String)>) {
+/// `Faction.dbc` by id.
+static FACTIONS: std::sync::OnceLock<HashMap<u32, FactionRecord>> = std::sync::OnceLock::new();
+
+pub fn set_factions(map: HashMap<u32, FactionRecord>) {
     let _ = FACTIONS.set(map);
+}
+
+/// A `Faction.dbc` row, `None` before the table is read or for no such id.
+pub fn faction_record(id: u32) -> Option<FactionRecord> {
+    FACTIONS.get()?.get(&id).cloned()
 }
 
 /// Frames left for `CastAtCursor` to place its reticle at the cursor; 0 for no request.
@@ -84,7 +100,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     g.set(
         "__classicapi_faction",
         lua.create_function(|_, id: u32| {
-            Ok(FACTIONS.get().and_then(|m| m.get(&id)).cloned().map_or((None, None), |(n, d)| (Some(n), Some(d))))
+            Ok(faction_record(id).map_or((None, None), |f| (Some(f.name), Some(f.description))))
         })?,
     )?;
     g.set(

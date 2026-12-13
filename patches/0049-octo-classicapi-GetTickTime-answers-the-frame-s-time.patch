@@ -1,4 +1,4 @@
-From c912b0a8f4cf8bac031321474c0ba894d1998ee3 Mon Sep 17 00:00:00 2001
+From 3d2a413d0afa30a849730db3f66dcd7dd3859765 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 16:39:00 +0100
 Subject: [PATCH] octo/classicapi: GetTickTime answers the frame's time
@@ -10,7 +10,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 4 insertions(+)
 
 diff --git a/crates/benilla-ui/src/script/update_walk.rs b/crates/benilla-ui/src/script/update_walk.rs
-index 99039e7a7..009b66724 100644
+index 454ebaf21..5465a936e 100644
 --- a/crates/benilla-ui/src/script/update_walk.rs
 +++ b/crates/benilla-ui/src/script/update_walk.rs
 @@ -71,6 +71,10 @@ impl UiScript {

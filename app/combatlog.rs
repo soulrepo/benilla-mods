@@ -20,7 +20,9 @@ pub(super) fn build(app: &mut App) {
         .net_handler(K::SpellGo, packet)
         .net_handler(K::SpellStart, packet)
         .net_handler(K::PartyKillLog, packet)
-        .net_handler(K::EnvironmentalDamageLog, packet);
+        .net_handler(K::EnvironmentalDamageLog, packet)
+        .net_handler(K::SpellLogExecute, packet)
+        .net_handler(K::SpellInstaKillLog, packet);
     app.add_systems(Update, auras);
 }
 
@@ -109,15 +111,135 @@ fn spell(spells: Option<&crate::ui_action::Spells>, id: u32) -> (V, V) {
     }
 }
 
+/// `RecentCasts`: the newest 16 casts and the units each hit, for a line that names no caster.
+#[derive(Default)]
+struct RecentCasts(std::collections::VecDeque<(f64, u64, u32, Vec<u64>)>);
+
+/// `kWindowMs`: a cast is of use for the server tick after its go.
+const RECENT_WINDOW: f64 = 1.0;
+
+impl RecentCasts {
+    fn record(&mut self, now: f64, caster: u64, spell: u32, hits: Vec<u64>) {
+        if spell == 0 || hits.is_empty() {
+            return;
+        }
+        if self.0.len() == 16 {
+            self.0.pop_front();
+        }
+        self.0.push_back((now, caster, spell, hits));
+    }
+
+    /// `CasterOf`: who cast `spell` at `target` last, within the window; 0 for nobody.
+    fn caster_of(&self, now: f64, spell: u32, target: u64) -> u64 {
+        (self.0.iter().rev())
+            .take_while(|c| now - c.0 <= RECENT_WINDOW)
+            .find(|c| c.2 == spell && c.3.contains(&target))
+            .map_or(0, |c| c.1)
+    }
+}
+
+/// `Hidden`: a spell the combat log leaves out, `DO_NOT_DISPLAY` or `DO_NOT_LOG`, or one with no
+/// record or name.
+fn hidden(spells: Option<&crate::ui_action::Spells>, id: u32) -> bool {
+    spells.and_then(|s| s.catalog.get(id)).is_none_or(|d| d.attributes & 0x180 != 0 || d.name.is_empty())
+}
+
+/// `DisplayAmount`: rage counts in tenths.
+fn display_amount(amount: i64, power: u32) -> i64 {
+    if power == 1 { amount / 10 } else { amount }
+}
+
+/// The summoning effects, whose row is the summoned object (`Execute.cpp`'s `Summon`).
+const SUMMONS: [u32; 18] = [28, 41, 42, 50, 56, 73, 74, 76, 87, 88, 89, 90, 97, 104, 105, 106, 107, 112];
+
+/// `SMSG_SPELLLOGEXECUTE` as ClassicAPI logs it (`combatlog/Execute.cpp`): drains and leeches,
+/// extra attacks, interrupts, durability losses, resurrections and summons.
+fn execute(
+    x: &benilla_protocol::messages::SpellLogExecute,
+    sp: Option<&crate::ui_action::Spells>,
+    item_name: &dyn Fn(u32) -> Option<String>,
+) -> Vec<Vec<V>> {
+    use benilla_protocol::messages::ExecuteLog as X;
+    let mut out = Vec::new();
+    if hidden(sp, x.spell_id) {
+        return out;
+    }
+    let (name, school) = spell(sp, x.spell_id);
+    let row = |sub: &str, target: u64, suffix: Vec<V>| {
+        let mut r = vec![s(sub), g(x.caster), g(target), i(x.spell_id), name.clone(), school.clone()];
+        r.extend(suffix);
+        r
+    };
+    let periodic = sp.and_then(|s| s.catalog.get(x.spell_id)).is_some_and(|d| d.attributes_ex3 & 0x0200_0000 != 0);
+    for (effect, rows) in &x.effects {
+        for r in rows {
+            match *r {
+                X::PowerDrain { target, amount, power, multiplier } if *effect == 8 && amount != 0 => {
+                    let extra = (amount as f32 * multiplier) as i64;
+                    let sub = match (extra != 0, periodic) {
+                        (true, true) => "SPELL_PERIODIC_LEECH",
+                        (true, false) => "SPELL_LEECH",
+                        (false, true) => "SPELL_PERIODIC_DRAIN",
+                        (false, false) => "SPELL_DRAIN",
+                    };
+                    let amount = display_amount(amount.into(), power);
+                    out.push(row(sub, target, vec![i(amount), i(power), i(display_amount(extra, power))]));
+                }
+                X::ExtraAttacks { target, count } if count != 0 => {
+                    out.push(row("SPELL_EXTRA_ATTACKS", target, vec![i(count)]));
+                }
+                X::InterruptCast { target, spell_id } if !hidden(sp, spell_id) => {
+                    let (extra_name, extra_school) = spell(sp, spell_id);
+                    out.push(row("SPELL_INTERRUPT", target, vec![i(spell_id), extra_name, extra_school]));
+                }
+                X::DurabilityDamage { target, item_entry: -1, slot: -1 } => {
+                    out.push(row("SPELL_DURABILITY_DAMAGE_ALL", target, Vec::new()));
+                }
+                X::DurabilityDamage { target, item_entry, .. } => {
+                    let item = u32::try_from(item_entry).ok().and_then(item_name).map_or(V::Nil, |n| s(&n));
+                    out.push(row("SPELL_DURABILITY_DAMAGE", target, vec![i(item_entry), item]));
+                }
+                X::Target { target } if matches!(*effect, 18 | 113) => {
+                    out.push(row("SPELL_RESURRECT", target, Vec::new()));
+                }
+                X::Target { target } if SUMMONS.contains(effect) && target != 0 => {
+                    let object = matches!(benilla_protocol::guid::high(target), 0xF110 | 0xF100);
+                    out.push(row(if object { "SPELL_CREATE" } else { "SPELL_SUMMON" }, target, Vec::new()));
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 fn packet(
     In(ev): In<benilla_protocol::SessionEvent>,
     spells: Option<Res<crate::ui_action::Spells>>,
+    items: Option<Res<crate::items::Items>>,
+    time: Res<Time<Real>>,
+    mut recent: Local<RecentCasts>,
     mut vm: crate::script_calls::VmWith<()>,
 ) {
     use benilla_protocol::SessionEvent as E;
     let sp = spells.as_deref();
+    let now = time.elapsed_secs_f64();
     let mut out: Vec<Vec<V>> = Vec::new();
     match ev {
+        E::SpellLogExecute(x) => {
+            let item_name = |id: u32| {
+                let items = items.as_deref()?;
+                items.template(id, 0, crate::query_cache::Ask::Read).map(|t| t.name.clone())
+            };
+            out = execute(&x, sp, &item_name);
+        }
+        E::SpellInstaKillLog(k) => {
+            if !hidden(sp, k.spell_id) {
+                let (name, school) = spell(sp, k.spell_id);
+                let caster = recent.caster_of(now, k.spell_id, k.victim);
+                out.push(vec![s("SPELL_INSTAKILL"), g(caster), g(k.victim), i(k.spell_id), name, school]);
+            }
+        }
         E::AttackerState(a) => out.extend(swing(&a)),
         E::SpellDamageLog(d) => {
             let (name, school) = spell(sp, d.spell_id);
@@ -184,7 +306,8 @@ fn packet(
                 ]);
             }
         }
-        E::SpellGo { caster, spell_id, target, go_target, .. } => {
+        E::SpellGo { caster, spell_id, target, go_target, hits, .. } => {
+            recent.record(now, caster, spell_id, hits);
             let (name, school) = spell(sp, spell_id);
             out.push(vec![
                 s("SPELL_CAST_SUCCESS"), g(caster), g(target.or(go_target).unwrap_or(0)),
@@ -342,5 +465,63 @@ mod tests {
         assert!(matches!(miss_amount("DODGE", 0), V::Nil));
         assert_eq!(zero_damage_miss(0, 0, 40), Some(("RESIST", 40)));
         assert_eq!(zero_damage_miss(0, 0, 0), None);
+    }
+    fn spells_with(rows: &[(u32, &str, u32, u32)]) -> crate::ui_action::Spells {
+        crate::ui_action::Spells {
+            catalog: benilla_formats::SpellCatalog::from_displays(
+                rows.iter()
+                    .map(|&(id, name, attributes, attributes_ex3)| {
+                        let d = benilla_formats::SpellDisplay {
+                            id,
+                            name: name.into(),
+                            attributes,
+                            attributes_ex3,
+                            ..Default::default()
+                        };
+                        (id, d)
+                    })
+                    .collect(),
+            ),
+            ..crate::ui_action::Spells::empty_for_tests()
+        }
+    }
+
+    #[test]
+    fn an_execute_log_names_its_interrupts_drains_extra_attacks_and_summons() {
+        use benilla_protocol::messages::{ExecuteLog as X, SpellLogExecute};
+        let sp = spells_with(&[(2139, "Counterspell", 0, 0), (133, "Fireball", 0, 0), (9, "Hidden", 0x100, 0)]);
+        let none = |_: u32| None;
+        let x = SpellLogExecute {
+            caster: 1,
+            spell_id: 2139,
+            effects: vec![
+                (68, vec![X::InterruptCast { target: 2, spell_id: 133 }, X::InterruptCast { target: 2, spell_id: 9 }]),
+                (8, vec![X::PowerDrain { target: 2, amount: 50, power: 1, multiplier: 0.0 }]),
+                (19, vec![X::ExtraAttacks { target: 1, count: 1 }]),
+                (28, vec![X::Target { target: 0xF130_0000_0000_0005 }]),
+                (76, vec![X::Target { target: 0xF110_0000_0000_0006 }]),
+                (111, vec![X::DurabilityDamage { target: 2, item_entry: -1, slot: -1 }]),
+            ],
+        };
+        let rows = execute(&x, Some(&sp), &none);
+        let subs: Vec<&str> = rows.iter().map(|r| match &r[0] { V::Str(s) => s.as_str(), _ => "" }).collect();
+        assert_eq!(subs, [
+            "SPELL_INTERRUPT", "SPELL_DRAIN", "SPELL_EXTRA_ATTACKS", "SPELL_SUMMON", "SPELL_CREATE",
+            "SPELL_DURABILITY_DAMAGE_ALL",
+        ]);
+        assert!(matches!(&rows[0][6..], [V::Int(133), V::Str(n), V::Int(_)] if n == "Fireball"));
+        assert!(matches!(rows[1][6..], [V::Int(5), V::Int(1), V::Int(0)]), "rage in tenths: {:?}", rows[1]);
+        let hidden = SpellLogExecute { caster: 1, spell_id: 9, effects: x.effects.clone() };
+        assert!(execute(&hidden, Some(&sp), &none).is_empty());
+    }
+
+    #[test]
+    fn an_instakill_takes_the_caster_of_the_newest_cast_that_hit_the_victim() {
+        let mut r = RecentCasts::default();
+        r.record(10.0, 7, 5, vec![2, 3]);
+        r.record(10.2, 8, 5, vec![3]);
+        assert_eq!(r.caster_of(10.5, 5, 3), 8);
+        assert_eq!(r.caster_of(10.5, 5, 2), 7);
+        assert_eq!(r.caster_of(11.5, 5, 2), 0, "past the window");
     }
 }

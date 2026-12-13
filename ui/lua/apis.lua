@@ -230,33 +230,8 @@ def(P, "UnitPosition", function(unit)
 end)
 
 -- ── C_Reputation ─────────────────────────────────────────────────────────────────────────────
-local R = ns("C_Reputation")
-local function faction_data(name, reaction, low, high, value, extra)
-    if not name then return nil end
-    local t = {
-        name = name, reaction = reaction, currentReactionThreshold = low or 0,
-        nextReactionThreshold = high or 0, currentStanding = value or 0, factionID = 0,
-        description = "", isHeader = false, isCollapsed = false, isWatched = false,
-        atWarWith = false, canToggleAtWar = false, isChild = false, hasRep = true,
-    }
-    if extra then for k, v in pairs(extra) do t[k] = v end end
-    return t
-end
-def(R, "GetWatchedFactionData", function()
-    local name, reaction, low, high, value = GetWatchedFactionInfo()
-    return faction_data(name, reaction, low, high, value, { isWatched = true })
-end)
-def(R, "GetFactionDataByIndex", function(i)
-    local name, description, reaction, low, high, value, atWar, canToggle, isHeader, isCollapsed,
-        isWatched = GetFactionInfo(i)
-    return faction_data(name, reaction, low, high, value, {
-        description = description or "", atWarWith = atWar and true or false,
-        canToggleAtWar = canToggle and true or false, isHeader = isHeader and true or false,
-        isCollapsed = isCollapsed and true or false, isWatched = isWatched and true or false,
-        factionIndex = i,
-    })
-end)
-def(R, "GetNumFactions", GetNumFactions)
+-- The by-ID members and FactionData tables are ui/reputation.rs.
+def(ns("C_Reputation"), "GetNumFactions", GetNumFactions)
 
 -- ── C_SpellBook ──────────────────────────────────────────────────────────────────────────────
 local B = ns("C_SpellBook")

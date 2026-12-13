@@ -34,7 +34,17 @@ fn seat(assets: Option<Res<benilla_assets::WorldAssets>>, mut done: Local<bool>)
     for r in 0..n {
         let at = base + r * size;
         let col = |c: usize| if c < fields { u(at + c * 4).unwrap_or(0) } else { 0 };
-        map.insert(col(0), (text(col(19)), text(col(29))));
+        // ID, reputationIndex, 4 race masks, 4 class masks, 4 bases, 4 flags, team, 8 names and
+        // their flags, 8 descriptions and theirs.
+        map.insert(
+            col(0),
+            benilla_ui::script::octo_mods::classicapi::player::FactionRecord {
+                name: text(col(19)),
+                description: text(col(28)),
+                parent: col(18),
+                rep_index: col(1) as i32,
+            },
+        );
     }
     benilla_ui::script::octo_mods::classicapi::player::set_factions(map);
 }

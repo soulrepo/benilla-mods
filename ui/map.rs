@@ -59,7 +59,45 @@ pub struct MapTables {
     pub area_order: Vec<u32>,
     /// A file off the patch chain, for the overlay art's sizes.
     pub read: Box<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>,
+    /// Whether the patch chain holds a file, for the map art.
+    pub exists: Box<dyn Fn(&str) -> bool + Send + Sync>,
+    /// `Map.dbc`: id to (name, instance type).
+    pub maps: HashMap<u32, (String, i32)>,
+    /// `AreaTrigger.dbc`, by id.
+    pub triggers: Vec<TriggerRow>,
 }
+
+/// One `AreaTrigger.dbc` row.
+#[derive(Clone, Debug)]
+pub struct TriggerRow {
+    pub id: u32,
+    pub map_id: u32,
+    pub pos: [f32; 3],
+    pub radius: f32,
+    /// Length, width, height.
+    pub size: [f32; 3],
+    pub yaw: f32,
+}
+
+/// The query `C_Map.GetBestMapForUnit` asks: the zone of the player (`None`) or of a group member.
+pub struct UnitZone(pub Option<u64>);
+
+impl crate::script::live::LiveQuery for UnitZone {
+    type Answer = Option<u32>;
+}
+
+/// A held unit's world x, y, z.
+pub struct UnitWorld(pub u64);
+
+impl crate::script::live::LiveQuery for UnitWorld {
+    type Answer = Option<[f32; 3]>;
+}
+
+/// The whole-world map's uiMapID.
+const WORLD_UI_MAP: i64 = 947;
+/// The world map canvas.
+const CANVAS: (f64, f64) = (1002.0, 668.0);
+const TILE: u32 = 256;
 
 static TABLES: OnceLock<MapTables> = OnceLock::new();
 
@@ -462,5 +500,403 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             ]))
         })?,
     )?;
+    install_info(lua, &c_map)?;
     Ok(())
+}
+
+/// A row's rect as `Map::Area::Rect`: (left, right, top, bottom).
+fn rect(r: &MapRow) -> (f64, f64, f64, f64) {
+    let (l, rt, t, b) = r.loc;
+    (f64::from(l), f64::from(rt), f64::from(t), f64::from(b))
+}
+
+/// `Map::Instance::Type`: -1 for a map with no `Map.dbc` row.
+fn instance_type(t: &MapTables, map_id: u32) -> i32 {
+    t.maps.get(&map_id).map_or(-1, |m| m.1)
+}
+
+/// `IsStrayRow`: a continent's row that is not its continent-spanning one.
+fn stray(t: &MapTables, r: &MapRow) -> bool {
+    instance_type(t, r.map_id) == 0 && continent_row(t, r.map_id).map(|c| c.id) != Some(r.id)
+}
+
+/// `OverlayMargin`: how deep a point (percent of the zone canvas) sits in the row's deepest
+/// overlay hit rect, -1 for none.
+fn overlay_margin(t: &MapTables, wma: u32, x: f64, y: f64) -> f64 {
+    let (cx, cy) = (x / 100.0 * CANVAS.0, y / 100.0 * CANVAS.1);
+    let mut best = -1.0f64;
+    for o in t.overlays.iter().filter(|o| o.wma == wma) {
+        let (ht, hl, hb, hr) = (f64::from(o.hit.0), f64::from(o.hit.1), f64::from(o.hit.2), f64::from(o.hit.3));
+        let (sw, sh) = (hr - hl, hb - ht);
+        if sw <= 0.0 || sh <= 0.0 || cx < hl || cx > hr || cy < ht || cy > hb {
+            continue;
+        }
+        let m = ((cx - hl).min(hr - cx) / sw).min((cy - ht).min(hb - cy) / sh);
+        best = best.max(m);
+    }
+    best
+}
+
+/// `ZonePercent`: the zone of a continent holding a world point, the one whose overlays hold it
+/// deepest, else the one whose rect holds it deepest; with the point in percent of that zone.
+fn zone_at(t: &MapTables, map_id: u32, x: f64, y: f64) -> Option<(u32, f64, f64)> {
+    let mut land: Option<(f64, u32, f64, f64)> = None;
+    let mut boxed: Option<(f64, u32, f64, f64)> = None;
+    for r in t.rows.iter().filter(|r| r.map_id == map_id && r.area_id != 0 && valid(r)) {
+        let (l, rt, top, b) = rect(r);
+        if !(x >= b && x <= top && y >= rt && y <= l) {
+            continue;
+        }
+        let mx = (l - y) / (l - rt) * 100.0;
+        let my = (top - x) / (top - b) * 100.0;
+        let margin = ((x - b).min(top - x) / (top - b)).min((y - rt).min(l - y) / (l - rt));
+        if boxed.is_none_or(|bx| margin > bx.0) {
+            boxed = Some((margin, r.area_id, mx, my));
+        }
+        let o = overlay_margin(t, r.id, mx, my);
+        if o >= 0.0 && land.is_none_or(|ld| o > ld.0) {
+            land = Some((o, r.area_id, mx, my));
+        }
+    }
+    land.or(boxed).map(|(_, a, mx, my)| (a, mx, my))
+}
+
+/// `PushMapInfo`: `None` for an ID that names no map, or a stray continent row.
+fn map_info(lua: &Lua, t: &MapTables, ui: i64) -> mlua::Result<Option<Table>> {
+    let (name, kind, parent) = if ui == WORLD_UI_MAP {
+        ("World".to_string(), 1, 0)
+    } else {
+        let Some(r) = row_for_ui_map(t, ui).and_then(|id| row(t, id)) else { return Ok(None) };
+        if ui > 0 {
+            let name = t.areas.get(&(ui as u32)).map(|a| a.name.clone()).unwrap_or_default();
+            (name, 3, continent_row(t, r.map_id).map_or(0, |c| -i64::from(c.id)))
+        } else {
+            if stray(t, r) {
+                return Ok(None);
+            }
+            let name = t.maps.get(&r.map_id).map_or_else(|| r.name.clone(), |m| m.0.clone());
+            if instance_type(t, r.map_id) == 0 {
+                (name, 2, WORLD_UI_MAP)
+            } else {
+                (name, 4, 0)
+            }
+        }
+    };
+    let out = lua.create_table()?;
+    out.set("mapID", ui)?;
+    out.set("name", name)?;
+    out.set("mapType", kind)?;
+    out.set("parentMapID", parent)?;
+    out.set("flags", 0)?;
+    Ok(Some(out))
+}
+
+/// `MapDir`: the art folder of a map, "World" for the world map.
+fn map_dir(t: &MapTables, ui: i64) -> Option<String> {
+    if ui == WORLD_UI_MAP {
+        return Some("World".into());
+    }
+    row_for_ui_map(t, ui).and_then(|id| row(t, id)).map(|r| r.name.clone()).filter(|n| !n.is_empty())
+}
+
+fn tile_path(dir: &str, n: u32) -> String {
+    format!("Interface\\WorldMap\\{dir}\\{dir}{n}")
+}
+
+fn has_art(t: &MapTables, ui: i64) -> bool {
+    map_dir(t, ui).is_some_and(|d| (t.exists)(&format!("{}.blp", tile_path(&d, 1))))
+}
+
+fn trigger_info(lua: &Lua, t: &MapTables, tr: &TriggerRow) -> mlua::Result<Table> {
+    let out = lua.create_table()?;
+    out.set("id", tr.id)?;
+    out.set("mapID", tr.map_id)?;
+    out.set("x", tr.pos[0])?;
+    out.set("y", tr.pos[1])?;
+    out.set("z", tr.pos[2])?;
+    out.set("radius", tr.radius)?;
+    out.set("isBox", tr.size.iter().any(|&v| v != 0.0))?;
+    out.set("boxLength", tr.size[0])?;
+    out.set("boxWidth", tr.size[1])?;
+    out.set("boxHeight", tr.size[2])?;
+    out.set("boxYaw", tr.yaw)?;
+    if let Some((area, mx, my)) = zone_at(t, tr.map_id, f64::from(tr.pos[0]), f64::from(tr.pos[1])) {
+        out.set("areaID", area)?;
+        out.set("mapX", mx)?;
+        out.set("mapY", my)?;
+    }
+    Ok(out)
+}
+
+/// `map/MapInfo.cpp`, `map/Info.cpp`, `map/AreaTriggers.cpp`, and the reads the Lua half of
+/// `map/Coordinates.cpp` and `map/Waypoint.cpp` (lua/maps.lua) builds on.
+fn install_info(lua: &Lua, c_map: &Table) -> mlua::Result<()> {
+    let id_of = |v: &Value| num(v).map(|n| n as i64);
+    c_map.set(
+        "GetMapInfo",
+        lua.create_function(move |lua, v: Value| {
+            let (Some(t), Some(ui)) = (tables(), id_of(&v)) else { return Ok(None) };
+            map_info(lua, t, ui)
+        })?,
+    )?;
+    // GetMapChildrenInfo(uiMapID): the continents under the world map, the zones under a continent.
+    c_map.set(
+        "GetMapChildrenInfo",
+        lua.create_function(move |lua, v: Value| {
+            let out = lua.create_table()?;
+            let (Some(t), Some(ui)) = (tables(), id_of(&v)) else { return Ok(out) };
+            let parent = (ui < 0)
+                .then(|| row_for_ui_map(t, ui).and_then(|id| row(t, id)))
+                .flatten()
+                .filter(|r| !stray(t, r))
+                .map(|r| r.map_id);
+            if ui != WORLD_UI_MAP && parent.is_none() {
+                return Ok(out);
+            }
+            let mut n = 0;
+            for r in &t.rows {
+                let child = if ui == WORLD_UI_MAP {
+                    if r.area_id != 0 || instance_type(t, r.map_id) != 0 || continent_row(t, r.map_id).map(|c| c.id) != Some(r.id) {
+                        continue;
+                    }
+                    -i64::from(r.id)
+                } else {
+                    if r.area_id == 0 || Some(r.map_id) != parent {
+                        continue;
+                    }
+                    i64::from(r.area_id)
+                };
+                if let Some(info) = map_info(lua, t, child)? {
+                    n += 1;
+                    out.raw_set(n, info)?;
+                }
+            }
+            Ok(out)
+        })?,
+    )?;
+    // GetMapInfoAtPosition(uiMapID, x, y): the zone at a point of a map.
+    c_map.set(
+        "GetMapInfoAtPosition",
+        lua.create_function(move |lua, (a, b, c): (Value, Value, Value)| {
+            let (Some(t), Some(ui), Some(px), Some(py)) = (tables(), id_of(&a), num(&b), num(&c)) else { return Ok(None) };
+            let Some(r) = row_for_ui_map(t, ui).and_then(|id| row(t, id)).filter(|r| valid(r)) else { return Ok(None) };
+            let (l, rt, top, bt) = rect(r);
+            let (wy, wx) = (l - px * (l - rt), top - py * (top - bt));
+            match zone_at(t, r.map_id, f64::from(wx as f32), f64::from(wy as f32)) {
+                Some((area, _, _)) => map_info(lua, t, i64::from(area)),
+                None => Ok(None),
+            }
+        })?,
+    )?;
+    c_map.set("GetFallbackWorldMapID", lua.create_function(|_, ()| Ok(WORLD_UI_MAP))?)?;
+    c_map.set(
+        "MapHasArt",
+        lua.create_function(move |_, v: Value| Ok(tables().zip(id_of(&v)).is_some_and(|(t, ui)| has_art(t, ui))))?,
+    )?;
+    c_map.set(
+        "GetMapArtLayers",
+        lua.create_function(move |lua, v: Value| {
+            let out = lua.create_table()?;
+            if tables().zip(id_of(&v)).is_some_and(|(t, ui)| has_art(t, ui)) {
+                let layer = lua.create_table()?;
+                layer.set("layerWidth", CANVAS.0)?;
+                layer.set("layerHeight", CANVAS.1)?;
+                layer.set("tileWidth", TILE)?;
+                layer.set("tileHeight", TILE)?;
+                layer.set("minScale", 1)?;
+                layer.set("maxScale", 1)?;
+                layer.set("additionalZoomSteps", 0)?;
+                out.raw_set(1, layer)?;
+            }
+            Ok(out)
+        })?,
+    )?;
+    c_map.set(
+        "GetMapArtLayerTextures",
+        lua.create_function(move |lua, (a, b): (Value, Value)| {
+            let out = lua.create_table()?;
+            let (Some(t), Some(ui), Some(layer)) = (tables(), id_of(&a), id_of(&b)) else { return Ok(out) };
+            let Some(dir) = (layer == 1).then(|| map_dir(t, ui)).flatten() else { return Ok(out) };
+            let mut n = 0;
+            for i in 1..=12 {
+                let path = tile_path(&dir, i);
+                if (t.exists)(&format!("{path}.blp")) {
+                    n += 1;
+                    out.raw_set(n, path)?;
+                }
+            }
+            Ok(out)
+        })?,
+    )?;
+    c_map.set(
+        "GetAreaTriggerInfo",
+        lua.create_function(move |lua, v: Value| {
+            let (Some(t), Some(id)) = (tables(), id_of(&v)) else { return Ok(None) };
+            match t.triggers.iter().find(|tr| i64::from(tr.id) == id) {
+                Some(tr) => trigger_info(lua, t, tr).map(Some),
+                None => Ok(None),
+            }
+        })?,
+    )?;
+    c_map.set(
+        "GetAreaTriggers",
+        lua.create_function(move |lua, v: Value| {
+            let out = lua.create_table()?;
+            let Some(t) = tables() else { return Ok(out) };
+            let want = id_of(&v);
+            let mut n = 0;
+            for tr in t.triggers.iter().filter(|tr| want.is_none_or(|m| i64::from(tr.map_id) == m)) {
+                n += 1;
+                out.raw_set(n, trigger_info(lua, t, tr)?)?;
+            }
+            Ok(out)
+        })?,
+    )?;
+    // GetBestMapForUnit(unit): the zone of the player or a member of the player's group.
+    c_map.set(
+        "GetBestMapForUnit",
+        lua.create_function(|lua, v: Value| {
+            let Value::String(s) = v else { return Ok(None) };
+            let token = s.to_string_lossy();
+            let (me, guid) = {
+                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                (
+                    crate::script::unit::guid_of(lua, &model, "player").ok().flatten(),
+                    crate::script::unit::guid_of(lua, &model, &token).ok().flatten(),
+                )
+            };
+            let who = match guid.filter(|&g| g != 0) {
+                _ if token == "player" => None,
+                Some(g) if Some(g) == me => None,
+                Some(g) => Some(g),
+                None => return Ok(None),
+            };
+            Ok(crate::script::live::ask(lua, &UnitZone(who)).flatten().filter(|&a| a != 0))
+        })?,
+    )?;
+
+    let g = lua.globals();
+    // __classicapi_map_rect(uiMapID) -> left, right, top, bottom, mapID; nothing for no map.
+    g.set(
+        "__classicapi_map_rect",
+        lua.create_function(move |_, v: Value| {
+            let Some(r) = tables().zip(id_of(&v)).and_then(|(t, ui)| row(t, row_for_ui_map(t, ui)?)) else {
+                return Ok(MultiValue::new());
+            };
+            let (l, rt, top, b) = rect(r);
+            Ok(MultiValue::from_vec(vec![
+                Value::Number(l),
+                Value::Number(rt),
+                Value::Number(top),
+                Value::Number(b),
+                Value::Integer(i64::from(r.map_id)),
+            ]))
+        })?,
+    )?;
+    // __classicapi_map_zone_at(mapID, x, y) -> areaID, mapX, mapY (percent); nothing off every zone.
+    g.set(
+        "__classicapi_map_zone_at",
+        lua.create_function(|_, (m, x, y): (f64, f64, f64)| {
+            let Some(t) = tables() else { return Ok(MultiValue::new()) };
+            Ok(match zone_at(t, m as u32, f64::from(x as f32), f64::from(y as f32)) {
+                Some((a, mx, my)) => MultiValue::from_vec(vec![Value::Integer(i64::from(a)), Value::Number(mx), Value::Number(my)]),
+                None => MultiValue::new(),
+            })
+        })?,
+    )?;
+    // __classicapi_unit_world(unit) -> x, y, z of a held unit; nothing otherwise.
+    g.set(
+        "__classicapi_unit_world",
+        lua.create_function(|lua, v: Value| {
+            let Value::String(s) = v else { return Ok(MultiValue::new()) };
+            let guid = {
+                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                crate::script::unit::guid_of(lua, &model, &s.to_string_lossy()).ok().flatten()
+            };
+            Ok(match guid.filter(|&g| g != 0).and_then(|g| crate::script::live::ask(lua, &UnitWorld(g)).flatten()) {
+                Some(p) => MultiValue::from_vec(p.iter().map(|v| Value::Number(f64::from(*v))).collect()),
+                None => MultiValue::new(),
+            })
+        })?,
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Kalimdor's continent row, Durotar under it with one overlay, an instance map and the stray
+    /// zero-rect world row.
+    fn seat() {
+        let rows = vec![
+            MapRow { id: 1, map_id: 0, area_id: 0, name: "World".into(), loc: (0.0, 0.0, 0.0, 0.0) },
+            MapRow { id: 13, map_id: 1, area_id: 0, name: "Kalimdor".into(), loc: (17066.6, -19733.21, 12799.9, -11733.3) },
+            MapRow { id: 4, map_id: 1, area_id: 14, name: "Durotar".into(), loc: (-1962.5, -7249.9, 1808.3, -1716.6) },
+            MapRow { id: 40, map_id: 33, area_id: 0, name: "ShadowfangKeep".into(), loc: (100.0, 0.0, 100.0, 0.0) },
+        ];
+        let overlays = vec![OverlayRow {
+            id: 1,
+            wma: 4,
+            area_ids: [367, 0, 0, 0],
+            map_point: (0, 0),
+            texture: "RazorHill".into(),
+            size: (256, 256),
+            offset: (0, 0),
+            hit: (0, 0, 668, 1002),
+        }];
+        let mut areas = HashMap::new();
+        areas.insert(14, AreaRow { name: "Durotar".into(), explore_bit: 0, exploration_level: 0 });
+        let mut maps = HashMap::new();
+        maps.insert(0, ("Eastern Kingdoms".to_string(), 0));
+        maps.insert(1, ("Kalimdor".to_string(), 0));
+        maps.insert(33, ("Shadowfang Keep".to_string(), 1));
+        set_map_tables(MapTables {
+            rows,
+            overlays,
+            areas,
+            area_order: vec![14],
+            read: Box::new(|_| None),
+            exists: Box::new(|p| p.eq_ignore_ascii_case("Interface\\WorldMap\\Durotar\\Durotar1.blp")),
+            maps,
+            triggers: vec![TriggerRow { id: 2, map_id: 1, pos: [300.0, -4500.0, 10.0], radius: 5.0, size: [0.0; 3], yaw: 0.0 }],
+        });
+    }
+
+    #[test]
+    fn maps_read_their_tree_art_positions_and_the_user_waypoint() {
+        seat();
+        let s = crate::script::UiScript::new().unwrap();
+        s.run(
+            "local w = C_Map.GetMapInfo(947) assert(w.mapType == 1 and w.name == 'World') \n\
+             local k = C_Map.GetMapInfo(-13) assert(k.mapType == 2 and k.parentMapID == 947 and k.name == 'Kalimdor') \n\
+             local d = C_Map.GetMapInfo(14) assert(d.mapType == 3 and d.parentMapID == -13 and d.name == 'Durotar') \n\
+             assert(C_Map.GetMapInfo(-40).mapType == 4 and C_Map.GetMapInfo(-1) == nil and C_Map.GetMapInfo(99) == nil) \n\
+             local c = C_Map.GetMapChildrenInfo(947) assert(table.getn(c) == 1 and c[1].mapID == -13) \n\
+             c = C_Map.GetMapChildrenInfo(-13) assert(table.getn(c) == 1 and c[1].mapID == 14) \n\
+             assert(table.getn(C_Map.GetMapChildrenInfo(14)) == 0) \n\
+             assert(C_Map.MapHasArt(14) and not C_Map.MapHasArt(-13)) \n\
+             local t = C_Map.GetMapArtLayerTextures(14, 1) assert(table.getn(t) == 1 and t[1] == 'Interface\\\\WorldMap\\\\Durotar\\\\Durotar1') \n\
+             assert(C_Map.GetMapArtLayers(14)[1].layerWidth == 1002) \n\
+             assert(C_Map.GetFallbackWorldMapID() == 947) \n\
+             local tr = C_Map.GetAreaTriggerInfo(2) assert(tr.areaID == 14 and not tr.isBox and tr.radius == 5) \n\
+             assert(table.getn(C_Map.GetAreaTriggers(1)) == 1 and table.getn(C_Map.GetAreaTriggers(0)) == 0) \n\
+             local cont, wpos = C_Map.GetWorldPosFromMapPos(14, CreateVector2D(0.5, 0.5)) \n\
+             assert(cont == 1 and math.abs(wpos.x - 45.85) < 0.01 and math.abs(wpos.y - (-4606.2)) < 0.01, wpos.x) \n\
+             local area, mpos = C_Map.GetMapPosFromWorldPos(1, wpos) \n\
+             assert(area == 14 and math.abs(mpos.x - 0.5) < 1e-3 and math.abs(mpos.y - 0.5) < 1e-3) \n\
+             assert(C_Map.GetMapInfoAtPosition(-13, 0.5, 0.5) == nil) \n\
+             local fired = 0 \n\
+             local f = CreateFrame('Frame') f:RegisterEvent('USER_WAYPOINT_UPDATED') f:SetScript('OnEvent', function() fired = fired + 1 end) \n\
+             assert(not C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(-1, 0.1, 0.1))) \n\
+             assert(C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(14, 0.25, 0.75)) and C_Map.HasUserWaypoint()) \n\
+             local link = C_Map.GetUserWaypointHyperlink() assert(link == '|cffffff00|Hworldmap:14:2500:7500|h[Map Pin Location]|h|r', link) \n\
+             local p = C_Map.GetUserWaypointFromHyperlink(link) assert(p.uiMapID == 14 and p.position.x == 0.25) \n\
+             assert(C_Map.GetUserWaypointPositionForMap(14).y == 0.75) \n\
+             local onk = C_Map.GetUserWaypointPositionForMap(-13) assert(onk and onk.x > 0 and onk.x < 1) \n\
+             C_Map.ClearUserWaypoint() assert(not C_Map.HasUserWaypoint() and C_Map.GetUserWaypoint() == nil) \n\
+             assert(fired == 2, fired)",
+        )
+        .unwrap();
+    }
 }
