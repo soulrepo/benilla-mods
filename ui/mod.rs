@@ -195,9 +195,23 @@ fn quest_link(quest_id: u32, level: u32, title: &str) -> String {
     format!("|cffffff00|Hquest:{quest_id}:{level}|h[{title}]|h|r")
 }
 
+/// Format a guid as SuperWoW writes it (`0x` and 16 upper-case hex digits) on the stack.
+#[inline]
+fn guid_hex_bytes(guid: u64) -> [u8; 18] {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut buf = [0u8; 18];
+    buf[0] = b'0';
+    buf[1] = b'x';
+    for i in 0..16 {
+        buf[2 + i] = HEX[((guid >> (60 - i * 4)) & 0xF) as usize];
+    }
+    buf
+}
+
 /// A guid as SuperWoW writes it: `0x` and 16 upper-case hex digits.
 pub fn guid_string(guid: u64) -> String {
-    format!("0x{guid:016X}")
+    let buf = guid_hex_bytes(guid);
+    String::from_utf8(buf.to_vec()).expect("ascii hex")
 }
 
 /// A row or id argument under the DLL's `lua_isnumber` test: a number or numeric string is the
@@ -306,27 +320,31 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
 
     // UnitExists(unit) -> 1, guid: SuperWoW adds the unit's guid as a second return, the string
-    // every guid-taking function accepts back ("0x" and 16 hex digits).
-    let stock: mlua::Function = g.get("UnitExists")?;
+    // every guid-taking function accepts back ("0x" and 16 hex digits). Answered directly off
+    // `unit::presence_of` with a stack-formatted hex buffer (no nested `stock.call` or `UnitState`
+    // build).
     g.set(
         "UnitExists",
-        lua.create_function(move |lua, token: Value| {
-            let exists: Value = stock.call(token.clone())?;
-            if matches!(exists, Value::Nil | Value::Boolean(false)) {
-                return Ok(MultiValue::from_vec(vec![exists]));
-            }
-            let guid = match crate::script::binding_abi::optional_string(lua, &token) {
-                Some(t) => {
-                    let model = lua.app_data_ref::<Model>().expect("model app_data");
-                    crate::script::unit::guid_of(lua, &model, &t)?
+        lua.create_function(|lua, token: Value| {
+            let token = crate::script::binding_abi::optional_string(lua, &token);
+            crate::script::unit::check_unit_token(&token)?;
+            let hit = {
+                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                token
+                    .as_deref()
+                    .and_then(|t| crate::script::unit::presence_of(lua, &model, t))
+            };
+            match hit {
+                Some((guid, p)) if p.exists => {
+                    let guid_val = if guid != 0 {
+                        Value::String(lua.create_string(guid_hex_bytes(guid))?)
+                    } else {
+                        Value::Nil
+                    };
+                    Ok(MultiValue::from_vec(vec![Value::Integer(1), guid_val]))
                 }
-                None => None,
-            };
-            let guid = match guid {
-                Some(g) => Value::String(lua.create_string(guid_string(g))?),
-                None => Value::Nil,
-            };
-            Ok(MultiValue::from_vec(vec![exists, guid]))
+                _ => Ok(MultiValue::from_vec(vec![Value::Nil])),
+            }
         })?,
     )?;
 
