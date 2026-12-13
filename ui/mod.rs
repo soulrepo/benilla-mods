@@ -184,11 +184,19 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     g.set(
         "__unitxp_behind",
         lua.create_function(|lua, (t1, t2, threshold): (String, String, Option<f32>)| {
-            let (Some((g1, a)), Some((g2, b))) = (geo(lua, &t1), geo(lua, &t2)) else {
+            let (Some((g1, a)), Some((g2, mut b))) = (geo(lua, &t1), geo(lua, &t2)) else {
                 return Ok(None);
             };
             if g1 == g2 {
                 return Ok(None);
+            }
+            if !b.is_player
+                && b.in_combat
+                && !b.moving
+                && b.target != 0
+                && b.target_in_sight.is_none()
+            {
+                b.target_in_sight = crate::script::live::ask(lua, &UnitsInSight(g2, b.target));
             }
             let threshold = threshold.unwrap_or(std::f32::consts::FRAC_PI_2);
             Ok(read(|board| rear_angle(&b, &a, board) >= threshold))
@@ -253,12 +261,17 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 if *guid == me {
                     continue;
                 }
+                let center = metered(&player, u, "Gaussian");
+                let in_sight = u.in_sight.unwrap_or_else(|| {
+                    center <= 60.0
+                        && crate::script::live::ask(lua, &UnitsInSight(me, *guid)).unwrap_or(false)
+                });
                 let t = lua.create_table()?;
                 t.set("guid", format!("0x{guid:016X}"))?;
                 t.set("distance", metered(&player, u, ""))?;
-                t.set("center", metered(&player, u, "Gaussian"))?;
+                t.set("center", center)?;
                 t.set("melee", metered(&player, u, "meleeAutoAttack"))?;
-                t.set("inSight", u.in_sight.unwrap_or(false))?;
+                t.set("inSight", in_sight)?;
                 t.set("view", u.view_angle)?;
                 t.set("isPlayer", u.is_player)?;
                 i += 1;
