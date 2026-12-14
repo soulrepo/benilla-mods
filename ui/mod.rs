@@ -39,6 +39,8 @@ pub struct Board {
     pub units: HashMap<u64, UnitGeo>,
     /// The camera's position in WoW coordinates.
     pub camera: [f32; 3],
+    /// The camera's unit forward vector in WoW coordinates, for lazy `view_angle` computation.
+    pub cam_fwd: Option<[f32; 3]>,
 }
 
 /// `inSight` between two units neither of which is the player: whether nothing solid lies between
@@ -97,6 +99,25 @@ fn geo(lua: &Lua, token: &str) -> Option<(u64, UnitGeo)> {
 fn dist(a: [f32; 3], b: [f32; 3]) -> f64 {
     let d = |i: usize| f64::from(a[i] - b[i]);
     (d(0) * d(0) + d(1) * d(1) + d(2) * d(2)).sqrt()
+}
+
+/// Angle in radians between the camera's forward vector and the direction from camera to `pos`
+/// (all in WoW coordinates), computed lazily on demand in `__unitxp_units`.
+fn view_angle(cam_pos: [f32; 3], cam_fwd: Option<[f32; 3]>, pos: [f32; 3]) -> f32 {
+    let Some(fwd) = cam_fwd else {
+        return 0.0;
+    };
+    let dx = pos[0] - cam_pos[0];
+    let dy = pos[1] - cam_pos[1];
+    let dz = pos[2] - cam_pos[2];
+    let len_sq = dx * dx + dy * dy + dz * dz;
+    if len_sq == 0.0 {
+        return 0.0;
+    }
+    let inv = len_sq.sqrt().recip();
+    ((fwd[0] * dx + fwd[1] * dy + fwd[2] * dz) * inv)
+        .clamp(-1.0, 1.0)
+        .acos()
 }
 
 /// `distanceBetween`'s meters, as the mod defines them.
@@ -254,7 +275,11 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "__unitxp_units",
         lua.create_function(|lua, ()| {
             let out = lua.create_table()?;
-            let Some((me, units)) = read(|b| (b.me, b.units.clone())) else { return Ok(out) };
+            let Some((me, camera, cam_fwd, units)) =
+                read(|b| (b.me, b.camera, b.cam_fwd, b.units.clone()))
+            else {
+                return Ok(out);
+            };
             let Some(player) = units.get(&me).cloned() else { return Ok(out) };
             let mut i = 0;
             for (guid, u) in &units {
@@ -272,7 +297,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 t.set("center", center)?;
                 t.set("melee", metered(&player, u, "meleeAutoAttack"))?;
                 t.set("inSight", in_sight)?;
-                t.set("view", u.view_angle)?;
+                t.set("view", view_angle(camera, cam_fwd, u.pos))?;
                 t.set("isPlayer", u.is_player)?;
                 i += 1;
                 out.raw_set(i, t)?;
