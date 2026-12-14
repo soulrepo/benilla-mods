@@ -50,17 +50,21 @@ local function sent(guid, c, target)
     __classicapi_fire("UNIT_SPELLCAST_SENT", "player", token, "Cast-" .. c.castID, c.spell)
 end
 
+local listener
+
 local function begin(guid, spell, ms, channel, target)
     serial = serial + 1
     local t = now_ms()
     local c = { spell = spell, startMs = t, endMs = t + ms, channel = channel, castID = serial,
         target = (target and target ~= "0x0000000000000000") and target or nil }
     casts[guid] = c
+    listener:Show()
     if not channel then sent(guid, c, target) end
     fire(channel and "UNIT_SPELLCAST_CHANNEL_START" or "UNIT_SPELLCAST_START", guid, c, spell)
 end
 
-local listener = CreateFrame("Frame")
+listener = CreateFrame("Frame")
+listener:Hide()
 listener:RegisterEvent("CLASSICAPI_CAST_RAW")
 listener:SetScript("OnEvent", function()
     if event ~= "CLASSICAPI_CAST_RAW" then return end
@@ -117,10 +121,16 @@ end)
 -- A cast whose end passed without a spell-go (a missed packet, a channel run out) is let go.
 listener:SetScript("OnUpdate", function()
     local t = now_ms()
+    local any = false
     for guid, c in pairs(casts) do
         if t > c.endMs + (c.channel and 250 or 1500) then
             stop(guid)
+        else
+            any = true
         end
+    end
+    if not any and next(casts) == nil then
+        listener:Hide()
     end
 end)
 

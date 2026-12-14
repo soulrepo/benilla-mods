@@ -5,6 +5,7 @@
 local totems = {}   -- slot -> { spell, name, icon, start, duration }
 
 local f = CreateFrame("Frame")
+f:Hide()
 f:RegisterEvent("CLASSICAPI_TOTEM")
 f:RegisterEvent("PLAYER_ENTERING_WORLD")
 f:SetScript("OnEvent", function()
@@ -12,12 +13,15 @@ f:SetScript("OnEvent", function()
         local name, _, icon = GetSpellInfo(arg2)
         totems[arg1] = { spell = arg2, name = name or "", icon = icon or "", start = GetTime(),
             duration = (arg3 or 0) / 1000, seen = false }
+        f:Show()
         __classicapi_fire("PLAYER_TOTEM_UPDATE", arg1)
     else
         totems = {}
+        f:Hide()
     end
 end)
 f:SetScript("OnUpdate", function()
+    local any = false
     for slot, t in pairs(totems) do
         local guid = __classicapi_totem_guid(slot)
         if guid then t.seen = true end
@@ -26,8 +30,11 @@ f:SetScript("OnUpdate", function()
         if expired or died then
             totems[slot] = nil
             __classicapi_fire("PLAYER_TOTEM_UPDATE", slot)
+        else
+            any = true
         end
     end
+    if not any then f:Hide() end
 end)
 
 local function check(slot)

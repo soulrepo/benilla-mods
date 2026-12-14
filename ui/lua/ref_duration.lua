@@ -323,11 +323,11 @@ local function read(state, property, now)
 end
 
 -- The text the binding stands for at this moment. Raises what the formatter raises.
-local function compose(state)
+local function compose(state, now)
     if not has_format(state) then
         return ""
     end
-    local now = GetTime()
+    now = now or GetTime()
     local span = span_of(state)
     if state.zero and (not span or span.length == 0) then
         return state.zero
@@ -358,29 +358,60 @@ local function compose(state)
 end
 
 -- Write the text into the font string, when there is one and the text differs from what it shows.
-local function write(state)
-    if not (has_format(state) and state.fontString) then
+local function write(state, now)
+    local fs = state.fontString
+    if not (has_format(state) and fs) then
         return
     end
-    state.written = GetTime()
-    local ok, text = pcall(compose, state)
-    if ok and state.fontString:GetText() ~= text then
-        state.fontString:SetText(text)
+    now = now or GetTime()
+    state.written = now
+    local span = span_of(state)
+    if state.expired then
+        local expired = not span or now >= span.start + length_of(span, state.modifier)
+        if expired then
+            local sStart = span and span.start or -1
+            local sLen = span and span.length or -1
+            if state.expStart == sStart and state.expLen == sLen and state.lastText == state.expired then
+                return
+            end
+            state.expStart = sStart
+            state.expLen = sLen
+        else
+            state.expStart = nil
+            state.expLen = nil
+        end
+    end
+    local ok, text = pcall(compose, state, now)
+    if ok then
+        if state.lastText ~= text or fs:GetText() ~= text then
+            state.lastText = text
+            fs:SetText(text)
+        end
     end
 end
+
+local tickList = {}
+local tickListLen = 0
 
 local function tick()
     local now = GetTime()
     -- A write can run script (a hooked SetText) that disables bindings, so the list is
-    -- walked from a copy.
-    local list = {}
-    for i = 1, table.getn(running) do
-        list[i] = running[i]
+    -- walked from a reused snapshot array.
+    local n = table.getn(running)
+    for i = 1, n do
+        tickList[i] = running[i]
     end
-    for i = 1, table.getn(list) do
-        local state = list[i]
+    for i = n + 1, tickListLen do
+        tickList[i] = nil
+    end
+    tickListLen = n
+    for i = 1, n do
+        local state = tickList[i]
         if state.enabled and (state.interval <= 0 or now - state.written >= state.interval) then
-            write(state)
+            local fs = state.fontString
+            if not fs or not fs.IsVisible or fs:IsVisible() then
+                write(state, now)
+            end
         end
     end
 end

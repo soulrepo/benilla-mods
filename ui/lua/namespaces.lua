@@ -374,15 +374,33 @@ C_Macro.EditMacro = C_Macro.EditMacro or EditMacro
 do
     local enabled, last, poll = {}, {}, nil
     local acc = 0
+    local hadTarget = true
     C_ActionBar.EnableActionRangeCheck = C_ActionBar.EnableActionRangeCheck or function(slot, on)
         enabled[slot] = on and true or nil
         last[slot] = nil
+        hadTarget = true
+        if next(enabled) == nil then
+            if poll then poll:Hide() end
+            return
+        end
         if not poll then
             poll = CreateFrame("Frame")
             poll:SetScript("OnUpdate", function()
                 acc = acc + (arg1 or 0)
                 if acc < 0.2 then return end
                 acc = 0
+                if not UnitExists("target") then
+                    if not hadTarget then return end
+                    hadTarget = false
+                    for s in pairs(enabled) do
+                        if last[s] ~= 0 then
+                            last[s] = 0
+                            __classicapi_fire("ACTION_RANGE_CHECK_UPDATE", s, false, false)
+                        end
+                    end
+                    return
+                end
+                hadTarget = true
                 for s in pairs(enabled) do
                     local r = IsActionInRange(s)
                     local inRange, checks = r == 1, r ~= nil
@@ -394,6 +412,7 @@ do
                 end
             end)
         end
+        poll:Show()
     end
 end
 

@@ -289,7 +289,7 @@ do
         -- IsMouseOver([top, bottom, left, right]): the cursor inside the frame's rect, each edge
         -- moved out by its offset (top and right up and right, bottom and left down and left).
         if methods.GetLeft and methods.GetEffectiveScale then
-            methods.IsMouseOver = methods.IsMouseOver or function(self, top, bottom, left, right)
+            methods.IsMouseOver = methods.IsMouseOver or __classicapi_is_mouse_over or function(self, top, bottom, left, right)
                 local l, r, t, b = self:GetLeft(), self:GetRight(), self:GetTop(), self:GetBottom()
                 if not (l and r and t and b) then return false end
                 local x, y = GetCursorPosition()

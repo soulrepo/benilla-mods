@@ -267,32 +267,60 @@ do
             local d = t.duration
             local total = d:GetTotalDuration() or 0
             if total <= 0 then
-                bar:SetMinMaxValues(0, 1)
-                bar:SetValue(t.direction == 1 and 0 or 1)
+                if t.lastTotal ~= -1 then
+                    t.lastTotal = -1
+                    bar:SetMinMaxValues(0, 1)
+                end
+                local v = t.direction == 1 and 0 or 1
+                if t.lastVal ~= v then
+                    t.lastVal = v
+                    bar:SetValue(v)
+                end
                 return
             end
-            bar:SetMinMaxValues(0, total)
+            if t.lastTotal ~= total then
+                t.lastTotal = total
+                bar:SetMinMaxValues(0, total)
+            end
+            local v
             if t.direction == 1 then
-                bar:SetValue(d:GetRemainingDuration() or 0)
+                v = d:GetRemainingDuration() or 0
+                if v < 0 then v = 0 end
             else
-                bar:SetValue(math.min(total, d:GetElapsedDuration() or 0))
+                v = math.min(total, d:GetElapsedDuration() or 0)
+            end
+            if t.lastVal ~= v then
+                t.lastVal = v
+                bar:SetValue(v)
             end
         end
         local function tick()
+            local any = false
             for bar, t in pairs(running) do
+                any = true
                 if bar:IsVisible() then update(bar, t) end
             end
+            if not any and ticker then ticker:Hide() end
         end
         function m.SetTimerDuration(self, duration, interpolation, direction)
-            if not duration then running[self] = nil; return end
-            running[self] = { duration = duration, direction = direction or 0 }
+            if not duration then
+                running[self] = nil
+                if ticker and next(running) == nil then ticker:Hide() end
+                return
+            end
+            local t = { duration = duration, direction = direction or 0 }
+            running[self] = t
             if not ticker then
                 ticker = CreateFrame("Frame")
                 ticker:SetScript("OnUpdate", tick)
             end
-            update(self, running[self])
+            ticker:Show()
+            update(self, t)
         end
-        function m.ClearTimerDuration(self) running[self] = nil end
+        function m.ClearTimerDuration(self)
+            running[self] = nil
+            if ticker and next(running) == nil then ticker:Hide() end
+        end
         function m.GetTimerDuration(self)
             local t = running[self]
             if t then return t.duration, t.direction end

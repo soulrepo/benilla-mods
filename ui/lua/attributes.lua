@@ -177,6 +177,7 @@ end
 
 -- The frames whose `unit` makes their hover the mouseover (`g_unitFrames`), mouse enabled.
 local unitFrames = setmetatable({}, { __mode = "k" })
+local poll
 
 local function DoSet(self, name, value, fire)
     local lname = lower(name)
@@ -188,9 +189,11 @@ local function DoSet(self, name, value, fire)
             if not unitFrames[self] then
                 unitFrames[self] = true
                 if self.EnableMouse then pcall(self.EnableMouse, self, true) end
+                if poll then poll:Show() end
             end
         else
             unitFrames[self] = nil
+            if poll and next(unitFrames) == nil then poll:Hide() end
         end
     elseif IsTypeAttr(lname) and type(value) == "string" then
         WireOnClick(self)
@@ -244,8 +247,17 @@ end
 -- The hovered frame's unit as the mouseover (MouseoverTick): the mouse focus's
 -- SecureButton_GetModifiedUnit, handed to the mouseover setter on a change of our own value.
 local lastSet
-local poll = CreateFrame("Frame")
+poll = CreateFrame("Frame")
+poll:Hide()
 poll:SetScript("OnUpdate", function()
+    if next(unitFrames) == nil then
+        if lastSet ~= nil then
+            lastSet = nil
+            if SetMouseoverUnit then SetMouseoverUnit(nil) end
+        end
+        poll:Hide()
+        return
+    end
     local focus = GetMouseFocus and GetMouseFocus()
     local token
     if focus and unitFrames[focus] and SecureButton_GetModifiedUnit then

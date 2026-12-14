@@ -4,7 +4,18 @@ C_Timer = C_Timer or {}
 
 local pending = {}
 local count = 0
+local pool = {}
+local poolLen = 0
 local nextFireAt = 1e30
+
+local function recycle(t)
+    t.callback = nil
+    t.handle = nil
+    if poolLen < 64 then
+        poolLen = poolLen + 1
+        pool[poolLen] = t
+    end
+end
 local driver -- made on the first arm: this file runs before any frame exists
 local tick
 -- The pass running now, and each timer's pass of birth: a timer armed by a callback waits for
@@ -28,13 +39,27 @@ local function arm(seconds, callback, iterations)
     end
     local interval = math.max(tonumber(seconds) or 0, 0)
     local fireAt = GetTime() + interval
-    local t = {
-        fireAt = fireAt,
-        interval = interval,
-        callback = callback,
-        left = iterations,
-        born = ticking,
-    }
+    local t
+    if poolLen > 0 then
+        t = pool[poolLen]
+        pool[poolLen] = nil
+        poolLen = poolLen - 1
+        t.fireAt = fireAt
+        t.interval = interval
+        t.callback = callback
+        t.left = iterations
+        t.born = ticking
+        t.cancelled = nil
+        t.handle = nil
+    else
+        t = {
+            fireAt = fireAt,
+            interval = interval,
+            callback = callback,
+            left = iterations,
+            born = ticking,
+        }
+    end
     count = count + 1
     pending[count] = t
     if fireAt < nextFireAt then
@@ -52,7 +77,6 @@ local Handle = {}
 Handle.__index = Handle
 function Handle:Cancel()
     self._t.cancelled = true
-    nextFireAt = 0
 end
 function Handle:IsCancelled() return self._t.cancelled == true end
 
@@ -78,6 +102,7 @@ tick = function()
             pending[i] = pending[count]
             pending[count] = nil
             count = count - 1
+            recycle(t)
         elseif now >= t.fireAt then
             -- the error handler runs where the callback failed, so it sees the callback's stack
             local prevCb, prevH = curCb, curHandle
@@ -89,6 +114,7 @@ tick = function()
                 pending[i] = pending[count]
                 pending[count] = nil
                 count = count - 1
+                recycle(t)
             else
                 local nxt = now + t.interval
                 t.fireAt = nxt

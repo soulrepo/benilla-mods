@@ -35,29 +35,81 @@ fn repaint(model: &mut Model, target: ZTarget) {
 }
 
 /// `ops` as `ref_animation.lua` writes them, flat: 1, x, y; 2, point, x, y, scale x, scale y;
-/// 3, point, x, y, radians.
-fn read_ops(flat: &[f32]) -> Vec<AnimOp> {
+/// 3, point, x, y, radians. Parses into a stack buffer for the common `<= 8` ops case, avoiding
+/// heap allocation when the pose is unchanged.
+fn read_ops_into(flat: &[f32], stack: &mut [AnimOp; 8], spill: &mut Vec<AnimOp>) -> usize {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let point = |v: f32| Point::from_id(v as u8).unwrap_or(Point::Center);
-    let mut out = Vec::new();
+    let mut len = 0usize;
+    let mut spilled = false;
     let mut at = flat;
     loop {
-        at = match *at {
+        let op = match *at {
             [k, x, y, ref rest @ ..] if k == 1.0 => {
-                out.push(AnimOp::Move(x, y));
-                rest
+                at = rest;
+                AnimOp::Move(x, y)
             }
             [k, p, x, y, sx, sy, ref rest @ ..] if k == 2.0 => {
-                out.push(AnimOp::Scale(point(p), [x, y], [sx, sy]));
-                rest
+                at = rest;
+                AnimOp::Scale(point(p), [x, y], [sx, sy])
             }
             [k, p, x, y, radians, ref rest @ ..] if k == 3.0 => {
-                out.push(AnimOp::Turn(point(p), [x, y], radians));
-                rest
+                at = rest;
+                AnimOp::Turn(point(p), [x, y], radians)
             }
-            _ => return out,
+            _ => return len,
         };
+        if !spilled && len < stack.len() {
+            stack[len] = op;
+        } else {
+            if !spilled {
+                spilled = true;
+                spill.extend_from_slice(&stack[..len]);
+            }
+            spill.push(op);
+        }
+        len += 1;
     }
+}
+
+/// Evaluate `IsMouseOver([top, bottom, left, right])` directly against a settled `Model`.
+fn is_mouse_over_settled(
+    model: &Model,
+    id: u32,
+    top: f64,
+    bottom: f64,
+    left: f64,
+    right: f64,
+) -> bool {
+    let units = model.layout_units();
+    let (rect, layout_s, eff_s) = if let Some(&h) = model.id_to_frame.get(&id) {
+        let Some(r) = model.frame_rects.get(&h) else {
+            return false;
+        };
+        (
+            r,
+            crate::script::object::layout_scale(model, h),
+            crate::script::object::eff_scale(model, h),
+        )
+    } else if let Some(&rh) = model.id_to_region.get(&id) {
+        let Some(r) = model.region_rects.get(&rh) else {
+            return false;
+        };
+        let owner = model.arena.region(rh).map(|rg| rg.owner);
+        let ls = owner.map_or(1.0, |h| crate::script::object::layout_scale(model, h));
+        let es = owner.map_or(1.0, |h| crate::script::object::eff_scale(model, h));
+        (r, ls, es)
+    } else {
+        return false;
+    };
+    let l = units.edge(rect.left, layout_s);
+    let r = units.edge(rect.right, layout_s);
+    let t = units.edge(rect.top, layout_s);
+    let b = units.edge(rect.bottom, layout_s);
+    let (cx, cy) = model.layout_space().cursor(model.cursor_pos.0, model.cursor_pos.1);
+    let s = f64::from(eff_s);
+    let (x, y) = (cx / s, cy / s);
+    x >= l + left && x <= r + right && y >= b + bottom && y <= t + top
 }
 
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
@@ -254,18 +306,88 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             } else {
                 &[]
             };
-            let ops = read_ops(slice);
-            if model.octo_anim_poses.get(&target).map_or(&[][..], |v| v) == ops.as_slice() {
+            let mut ops_stack = [AnimOp::Move(0.0, 0.0); 8];
+            let mut ops_spill = Vec::new();
+            let ops_len = read_ops_into(slice, &mut ops_stack, &mut ops_spill);
+            let ops_slice: &[AnimOp] = if ops_spill.is_empty() {
+                &ops_stack[..ops_len]
+            } else {
+                &ops_spill
+            };
+            if model.octo_anim_poses.get(&target).map_or(&[][..], |v| v) == ops_slice {
                 return Ok(0);
             }
-            if ops.is_empty() {
+            if ops_slice.is_empty() {
                 model.octo_anim_poses.remove(&target);
+            } else if ops_spill.is_empty() {
+                model.octo_anim_poses.insert(target, ops_slice.to_vec());
             } else {
-                model.octo_anim_poses.insert(target, ops);
+                model.octo_anim_poses.insert(target, ops_spill);
             }
             repaint(model, target);
             Ok(0)
         })?,
+    )?;
+    // __classicapi_is_mouse_over(self [, top, bottom, left, right]) -> bool: single raw C-call
+    // replacing 6 separate Lua->Rust calls (`GetLeft/Right/Top/Bottom`, `GetCursorPosition`,
+    // `GetEffectiveScale`) on every hover check.
+    g.set(
+        "__classicapi_is_mouse_over",
+        lua.create_fast_fallback::<Model, _, _>(
+            "__classicapi_is_mouse_over",
+            |model, vm, nargs| {
+                let id = match Lua::receiver_of(vm, nargs) {
+                    mlua::Receiver::Object(p) => p as u32,
+                    _ => {
+                        vm.push(mlua::benilla_lua::Value::Bool(false));
+                        return Ok(Some(1));
+                    }
+                };
+                if model.node_pending(id) {
+                    return Ok(None);
+                }
+                crate::script::UiScript::resolve_layout(model);
+                let args = vm.args(nargs);
+                let num = |i: usize| args.get(i).and_then(|&v| v.as_num().or_else(|| vm.tonumber(v))).unwrap_or(0.0);
+                let hit = is_mouse_over_settled(model, id, num(1), num(2), num(3), num(4));
+                vm.push(mlua::benilla_lua::Value::Bool(hit));
+                Ok(Some(1))
+            },
+            |lua, args| {
+                let mut it = args.into_iter();
+                let Some(Value::Table(this)) = it.next() else {
+                    return Ok(mlua::MultiValue::from_vec(vec![Value::Boolean(false)]));
+                };
+                let Ok(id) = crate::script::object::decode_id(&this) else {
+                    return Ok(mlua::MultiValue::from_vec(vec![Value::Boolean(false)]));
+                };
+                let (frame, region) = {
+                    let model = lua.app_data_ref::<Model>().expect("model app_data");
+                    (
+                        model.id_to_frame.get(&id).copied(),
+                        model.id_to_region.get(&id).copied(),
+                    )
+                };
+                if let Some(h) = frame {
+                    crate::script::object::settle_frame(lua, h);
+                } else if let Some(rh) = region {
+                    crate::script::object::settle_region(lua, rh);
+                } else {
+                    return Ok(mlua::MultiValue::from_vec(vec![Value::Boolean(false)]));
+                }
+                let next_num = |v: Option<Value>| {
+                    v.and_then(|v| lua.coerce_number(v).ok().flatten())
+                        .unwrap_or(0.0)
+                };
+                let top = next_num(it.next());
+                let bottom = next_num(it.next());
+                let left = next_num(it.next());
+                let right = next_num(it.next());
+                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                let hit = is_mouse_over_settled(&model, id, top, bottom, left, right);
+                Ok(mlua::MultiValue::from_vec(vec![Value::Boolean(hit)]))
+            },
+        )?,
     )?;
     // __classicapi_tile(texture, x, y) (texture/Tile.cpp): ExtractedQuad::tile.
     g.set(

@@ -15,7 +15,7 @@
 local type, tonumber, pairs, pcall = type, tonumber, pairs, pcall
 local getn, insert, remove = table.getn, table.insert, table.remove
 local lower, upper, gsub = string.lower, string.upper, string.gsub
-local cos, sin, pi = math.cos, math.sin, math.pi
+local cos, sin, pi, floor, min = math.cos, math.sin, math.pi, math.floor, math.min
 
 -- Steps per second an animation may change what it shows; 0 lifts the limit.
 local framerate = 30
@@ -86,7 +86,12 @@ local function scripted(obj, allowed)
     function obj.HasScript(self, kind) return canon(kind) ~= nil end
     function obj.SetScript(self, kind, fn)
         local key = canon(kind)
-        if key and (fn == nil or type(fn) == "function") then self.__scripts[key] = fn end
+        if key and (fn == nil or type(fn) == "function") then
+            self.__scripts[key] = fn
+            if fn and self.__group and (key == "onplay" or key == "onupdate" or key == "onfinished") then
+                self.__group.__hasAnimScripts = true
+            end
+        end
     end
     function obj.GetScript(self, kind)
         local key = canon(kind)
@@ -95,6 +100,9 @@ local function scripted(obj, allowed)
     function obj.HookScript(self, kind, fn)
         local key = canon(kind)
         if not key or type(fn) ~= "function" then return end
+        if self.__group and (key == "onplay" or key == "onupdate" or key == "onfinished") then
+            self.__group.__hasAnimScripts = true
+        end
         local earlier = self.__scripts[key]
         if not earlier then
             self.__scripts[key] = fn
@@ -205,8 +213,10 @@ end
 -- before it), and the progress that follows.
 local function place(group, at)
     local starts = group.__starts
-    for i = 1, getn(group.__animations) do
-        local a = group.__animations[i]
+    local anims = group.__animations
+    local n = group.__animCount or getn(anims)
+    for i = 1, n do
+        local a = anims[i]
         local t = at - (starts[a.__order] or 0)
         a.__local = t
         local p
@@ -263,13 +273,25 @@ end
 
 local function hold(group)
     group.__holds = {}
-    for i = 1, getn(group.__animations) do
-        local a = group.__animations[i]
+    local anims = group.__animations
+    local n = getn(anims)
+    group.__animCount = n
+    local hasNonAlpha = false
+    local hasAnimScripts = false
+    local alphaRegions
+    for i = 1, n do
+        local a = anims[i]
         a.__region = resolve(a) or group.__owner
+        local s = a.__scripts
+        if s and (s.onplay or s.onupdate or s.onfinished) then
+            hasAnimScripts = true
+        end
         if a.__kind == "Alpha" then
             local region = a.__region
             if not group.__holds[region] then
                 group.__holds[region] = true
+                if not alphaRegions then alphaRegions = {} end
+                insert(alphaRegions, region)
                 local entry = held[region]
                 if not entry then
                     entry = { alpha = region:GetAlpha() or 1, users = 0 }
@@ -277,8 +299,13 @@ local function hold(group)
                 end
                 entry.users = entry.users + 1
             end
+        else
+            hasNonAlpha = true
         end
     end
+    group.__hasNonAlpha = hasNonAlpha
+    group.__hasAnimScripts = hasAnimScripts
+    group.__alphaRegions = alphaRegions
 end
 
 -- region -> the playing groups that move it, oldest first, each with its moves
@@ -300,6 +327,19 @@ local function pushPose(region)
     __classicapi_anim_pose(region, all)
 end
 
+-- Hoisted helpers for `along` (avoid per-call closure allocations on Path animations).
+local function pathAt(points, i)
+    if i < 1 then return 0, 0 end
+    local pt = points[i]
+    return pt.__x, pt.__y
+end
+
+local function pathSpline(p0, p1, p2, p3, f)
+    local f2 = f * f
+    return ((p2 - p0) * f + p1 * 2 + (p0 * 2 - p1 * 5 + p2 * 4 - p3) * f2
+        + (p1 * 3 - p0 - p2 * 3 + p3) * f2 * f) * 0.5
+end
+
 -- The offset of a Path at progress `p`: straight lines from 0 through its points, or with the
 -- SMOOTH curve a Catmull-Rom spline (animation/Path.cpp).
 local function along(a, p)
@@ -308,31 +348,23 @@ local function along(a, p)
     if count == 0 then return 0, 0 end
     local t = p < 0 and -p or p
     -- 4.3.4 rounds to 1/128 before it truncates.
-    local index = math.floor(math.floor(count * t * 128 + 0.5) / 128)
+    local index = floor(floor(count * t * 128 + 0.5) / 128)
     local x, y
-    local function at(i)
-        if i < 1 then return 0, 0 end
-        return points[i].__x, points[i].__y
-    end
     if index >= count then
-        x, y = at(count)
+        x, y = pathAt(points, count)
     else
-        local x1, y1 = at(index)
-        local x2, y2 = at(index + 1)
+        local x1, y1 = pathAt(points, index)
+        local x2, y2 = pathAt(points, index + 1)
         local f = count * t - index
         if a.__curve == "SMOOTH" and count > 1 then
             local x0, y0, x3, y3
-            if index == 0 then x0, y0 = -x2, -y2 else x0, y0 = at(index - 1) end
+            if index == 0 then x0, y0 = -x2, -y2 else x0, y0 = pathAt(points, index - 1) end
             if index == count - 1 and index ~= 0 then
                 x3, y3 = x2 * 2 - x1, y2 * 2 - y1
             else
-                x3, y3 = at(index + 2)
+                x3, y3 = pathAt(points, index + 2)
             end
-            local function spline(p0, p1, p2, p3)
-                return ((p2 - p0) * f + p1 * 2 + (p0 * 2 - p1 * 5 + p2 * 4 - p3) * f * f
-                    + (p1 * 3 - p0 - p2 * 3 + p3) * f * f * f) * 0.5
-            end
-            x, y = spline(x0, x1, x2, x3), spline(y0, y1, y2, y3)
+            x, y = pathSpline(x0, x1, x2, x3, f), pathSpline(y0, y1, y2, y3, f)
         else
             x, y = x1 + (x2 - x1) * f, y1 + (y2 - y1) * f
         end
@@ -341,25 +373,33 @@ local function along(a, p)
     return x, y
 end
 
-local function addOp(ops, a)
+local function addOp(ops, len, a)
     local kind, p = a.__kind, a.__smooth
     if kind == "Translation" then
-        insert(ops, 1) insert(ops, (a.__x or 0) * p) insert(ops, (a.__y or 0) * p)
+        ops[len + 1] = 1
+        ops[len + 2] = (a.__x or 0) * p
+        ops[len + 3] = (a.__y or 0) * p
+        return len + 3
     elseif kind == "Path" then
         local x, y = along(a, p)
-        insert(ops, 1) insert(ops, x) insert(ops, y)
+        ops[len + 1] = 1
+        ops[len + 2] = x
+        ops[len + 3] = y
+        return len + 3
     else
         local o = a.__origin
-        insert(ops, kind == "Scale" and 2 or 3)
-        insert(ops, o and POINTS[o[1]] or 4)
-        insert(ops, o and o[2] or 0)
-        insert(ops, o and o[3] or 0)
+        ops[len + 1] = kind == "Scale" and 2 or 3
+        ops[len + 2] = o and POINTS[o[1]] or 4
+        ops[len + 3] = o and o[2] or 0
+        ops[len + 4] = o and o[3] or 0
         if kind == "Scale" then
             local fx, fy = a.__fromX or 1, a.__fromY or 1
-            insert(ops, fx + ((a.__toX or 1) - fx) * p)
-            insert(ops, fy + ((a.__toY or 1) - fy) * p)
+            ops[len + 5] = fx + ((a.__toX or 1) - fx) * p
+            ops[len + 6] = fy + ((a.__toY or 1) - fy) * p
+            return len + 6
         else
-            insert(ops, (a.__radians or 0) * p)
+            ops[len + 5] = (a.__radians or 0) * p
+            return len + 5
         end
     end
 end
@@ -393,21 +433,40 @@ end
 -- The placed progress of every animation but the Alpha ones, in order. An animation counts once
 -- its order has begun; one whose order is past stays at its end.
 local function apply(group)
-    local moved
-    for i = 1, getn(group.__animations) do
-        local a = group.__animations[i]
+    if not group.__hasNonAlpha and not group.__poses and not group.__coords then return end
+    local anims = group.__animations
+    local n = group.__animCount or getn(anims)
+    local poses = group.__poses
+    local touched = group.__movedScratch
+    local anyMoved = false
+    for i = 1, n do
+        local a = anims[i]
         local kind, region = a.__kind, a.__region
         if a.__local >= 0 and region then
             if MOVES[kind] then
-                moved = moved or {}
-                local ops = moved[region]
-                if not ops then ops = {} moved[region] = ops end
-                addOp(ops, a)
+                if not poses then
+                    poses = {}
+                    group.__poses = poses
+                end
+                if not touched then
+                    touched = {}
+                    group.__movedScratch = touched
+                end
+                local entry = poses[region]
+                if not entry then
+                    entry = { ops = {}, len = 0 }
+                    poses[region] = entry
+                    posed[region] = posed[region] or {}
+                    insert(posed[region], entry)
+                end
+                local prev = touched[region] or 0
+                touched[region] = addOp(entry.ops, prev, a)
+                anyMoved = true
             elseif kind == "VertexColor" then
                 -- A frame has no vertex colour. The colour stays when the group ends.
                 if region.SetVertexColor and not region.GetFrameLevel then
                     local s, e = a.__startColor, a.__endColor
-                    local t = math.floor(a.__smooth * 255)
+                    local t = floor(a.__smooth * 255)
                     region:SetVertexColor(blend(s[1], e[1], t), blend(s[2], e[2], t),
                         blend(s[3], e[3], t), blend(s[4], e[4], t))
                 end
@@ -417,9 +476,9 @@ local function apply(group)
                 local rows, columns = a.__flip[1], a.__flip[2]
                 if region.SetTexCoord and rows > 0 and columns > 0 and a.__local >= a.__startDelay then
                     local count = a.__flip[3] > 0 and a.__flip[3] or rows * columns
-                    local index = math.min(math.floor(count * a.__smooth), count - 1)
+                    local index = min(floor(count * a.__smooth), count - 1)
                     local left = math.mod(index, columns) / columns
-                    local top = math.floor(index / columns) / rows
+                    local top = floor(index / columns) / rows
                     region:SetTexCoord(left, left + 1 / columns, top, top + 1 / rows)
                 end
             end
@@ -434,25 +493,16 @@ local function apply(group)
             at.u, at.v = 0, 0
         end
     end
-    local poses = group.__poses
-    if not moved and not poses then return end
-    poses = poses or {}
-    group.__poses = poses
-    for region in pairs(poses) do
-        if not (moved and moved[region]) then poses[region].ops = {} pushPose(region) end
-    end
-    if moved then
-        for region, ops in pairs(moved) do
-            local entry = poses[region]
-            if not entry then
-                entry = {}
-                poses[region] = entry
-                posed[region] = posed[region] or {}
-                insert(posed[region], entry)
-            end
-            entry.ops = ops
-            pushPose(region)
+    if not anyMoved and not poses then return end
+    for region, entry in pairs(poses) do
+        local newLen = (touched and touched[region]) or 0
+        if touched then touched[region] = nil end
+        local ops = entry.ops
+        for k = newLen + 1, entry.len or 0 do
+            ops[k] = nil
         end
+        entry.len = newLen
+        pushPose(region)
     end
 end
 
@@ -499,13 +549,17 @@ end
 -- counts once its order has begun, and the last such one wins.
 local function paint(group)
     apply(group)
-    local holds = group.__holds
-    if not holds then return end
-    for region in pairs(holds) do
+    local regions = group.__alphaRegions
+    if not regions then return end
+    local anims = group.__animations
+    local animCount = group.__animCount or getn(anims)
+    local painted = group.__painted
+    for r = 1, getn(regions) do
+        local region = regions[r]
         local entry = held[region]
         local alpha = entry and entry.alpha or 1
-        for i = 1, getn(group.__animations) do
-            local a = group.__animations[i]
+        for i = 1, animCount do
+            local a = anims[i]
             if a.__kind == "Alpha" and a.__region == region then
                 if a.__fromAlpha ~= nil or a.__toAlpha ~= nil then
                     if a.__local >= 0 then
@@ -518,8 +572,9 @@ local function paint(group)
             end
         end
         if alpha < 0 then alpha = 0 elseif alpha > 1 then alpha = 1 end
-        if group.__painted[region] ~= alpha then
-            group.__painted[region] = alpha
+        local q = floor(alpha * 255 + 0.5)
+        if painted[region] ~= q then
+            painted[region] = q
             region:SetAlpha(alpha)
         end
     end
@@ -535,8 +590,11 @@ end
 
 -- The scripts of the animations themselves, from where the last step left them.
 local function animationScripts(group, elapsed)
-    for i = 1, getn(group.__animations) do
-        local a = group.__animations[i]
+    if not group.__hasAnimScripts then return end
+    local anims = group.__animations
+    local n = group.__animCount or getn(anims)
+    for i = 1, n do
+        local a = anims[i]
         local t = a.__local
         if t >= 0 and not a.__began then
             a.__began = true
@@ -553,8 +611,10 @@ local function animationScripts(group, elapsed)
 end
 
 local function rewind(group)
-    for i = 1, getn(group.__animations) do
-        local a = group.__animations[i]
+    local anims = group.__animations
+    local n = group.__animCount or getn(anims)
+    for i = 1, n do
+        local a = anims[i]
         a.__began, a.__ended = nil, nil
     end
 end
@@ -564,9 +624,12 @@ local function settle(group)
     group.__loopState = "NONE"
     group.__at = 0
     group.__pendingFinish = false
+    group.__alphaRegions = nil
     delist(group)
-    for i = 1, getn(group.__animations) do
-        local a = group.__animations[i]
+    local anims = group.__animations
+    local n = group.__animCount or getn(anims)
+    for i = 1, n do
+        local a = anims[i]
         a.__local, a.__progress, a.__smooth = -1, 0, 0
     end
     rewind(group)
@@ -727,12 +790,15 @@ local function newAnimation(group, kind, name)
     function a.GetSmoothing(self) return self.__smoothing end
     function a.SetParent(self, into, o)
         if type(into) ~= "table" or not into.__animations then return end
-        local from = self.__group.__animations
+        local old = self.__group
+        local from = old.__animations
         for i = getn(from), 1, -1 do
             if from[i] == self then remove(from, i) end
         end
+        old.__animCount = nil
         self.__group = into
         insert(into.__animations, self)
+        into.__animCount = nil
         if num(o) then self:SetOrder(o) end
     end
 
@@ -906,6 +972,7 @@ local function newAnimation(group, kind, name)
 
     if a.__name then setglobal(a.__name, a) end
     insert(group.__animations, a)
+    group.__animCount = nil
     return a
 end
 
@@ -1015,6 +1082,7 @@ local function newGroup(owner, name)
     function g.RemoveAnimations(self)
         stop(self, false)
         self.__animations = {}
+        self.__animCount = 0
         self.__starts, self.__total = {}, 0
     end
     -- End at the end of the loop in hand, where a looping group would have gone round again.

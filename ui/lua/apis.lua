@@ -632,7 +632,9 @@ do
         local floor, max = math.floor, math.max
         local sliders = setmetatable({}, { __mode = "k" })
         local thumbs = setmetatable({}, { __mode = "k" })
+        local pending = setmetatable({}, { __mode = "k" })
         local stock = m.GetThumbTexture
+        local ticker
         local function place(s, thumb)
             local lo, hi = s:GetMinMaxValues()
             local v = s:GetValue() or 0
@@ -657,25 +659,92 @@ do
             end
             sliders[s] = key
         end
-        local ticker = CreateFrame("Frame")
-        ticker:SetScript("OnUpdate", function()
-            for s in pairs(sliders) do
-                if s:IsVisible() then
-                    local thumb = thumbs[s] or stock(s)
-                    if thumb then
-                        thumbs[s] = thumb
-                        place(s, thumb)
-                    end
-                end
+        local function syncNow(s)
+            if sliders[s] == nil then return end
+            local thumb = thumbs[s] or stock(s)
+            if thumb then
+                thumbs[s] = thumb
+                place(s, thumb)
             end
-        end)
+        end
+        -- One-shot deferred pass after layout-affecting calls (`Show`, `SetPoint`, `SetWidth`,
+        -- etc.) so a slider whose size resolves on the next layout pass still seats its thumb,
+        -- while steady-state frames pay zero OnUpdate cost.
+        local function deferSync(s)
+            if sliders[s] == nil then return end
+            pending[s] = true
+            if not ticker then
+                ticker = CreateFrame("Frame")
+                ticker:SetScript("OnUpdate", function()
+                    local any = false
+                    for s2 in pairs(pending) do
+                        pending[s2] = nil
+                        any = true
+                        if s2:IsVisible() then
+                            local thumb = thumbs[s2] or stock(s2)
+                            if thumb then
+                                thumbs[s2] = thumb
+                                place(s2, thumb)
+                            end
+                        end
+                    end
+                    if not any or next(pending) == nil then
+                        ticker:Hide()
+                    end
+                end)
+            end
+            ticker:Show()
+        end
+        local function hookImmediate(name)
+            local orig = m[name]
+            if not orig then return end
+            m[name] = function(self, a, b, c, d, e)
+                local r1, r2 = orig(self, a, b, c, d, e)
+                if sliders[self] ~= nil then syncNow(self) end
+                return r1, r2
+            end
+        end
+        local function hookLayout(name)
+            local orig = m[name]
+            if not orig then return end
+            m[name] = function(self, a, b, c, d, e)
+                local r1, r2 = orig(self, a, b, c, d, e)
+                if sliders[self] ~= nil then
+                    syncNow(self)
+                    deferSync(self)
+                end
+                return r1, r2
+            end
+        end
+        hookImmediate("SetValue")
+        hookImmediate("SetMinMaxValues")
+        hookImmediate("SetOrientation")
+        if m.SetThumbTexture then
+            local origSetThumb = m.SetThumbTexture
+            m.SetThumbTexture = function(self, a, b, c, d)
+                local r1, r2 = origSetThumb(self, a, b, c, d)
+                if sliders[self] ~= nil then
+                    thumbs[self] = stock(self)
+                    sliders[self] = false
+                    syncNow(self)
+                    deferSync(self)
+                end
+                return r1, r2
+            end
+        end
+        hookLayout("SetWidth")
+        hookLayout("SetHeight")
+        hookLayout("Show")
+        hookLayout("SetPoint")
+        hookLayout("SetAllPoints")
         m.GetThumbTexture = function(self)
             local thumb = stock(self)
             if thumb then
                 thumbs[self] = thumb
-                if not sliders[self] then
+                if sliders[self] == nil then
                     sliders[self] = false
                     place(self, thumb)
+                    deferSync(self)
                 end
             end
             return thumb
