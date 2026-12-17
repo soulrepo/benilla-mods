@@ -1,4 +1,4 @@
-From db527783f08a3172f25e10147abeb6ebbbbb28cf Mon Sep 17 00:00:00 2001
+From 52c6df4243cd81d6a72d7c35151abc232fc9a46a Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 21:20:26 +0100
 Subject: [PATCH] octo/superwow: NameplateMotion 0 leaves plates unspread
@@ -9,7 +9,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 8 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-app/src/vplates.rs b/crates/benilla-app/src/vplates.rs
-index dd7c01484..c0c6a6dad 100644
+index 4395dd04c..f8a55b3f0 100644
 --- a/crates/benilla-app/src/vplates.rs
 +++ b/crates/benilla-app/src/vplates.rs
 @@ -133,6 +133,9 @@ const MAX_DIST_SQ: f32 = 20.0 * 20.0;
@@ -22,7 +22,7 @@ index dd7c01484..c0c6a6dad 100644
  /// `CreatureType.dbc` id 11, Totem: a friendly one gets no plate (`0x60f757` `cmp eax,0xb`).
  const CREATURE_TYPE_TOTEM: u32 = 11;
  /// Deviation: the reference dims non-target plates to `0x7F`; raised because that fades them too
-@@ -648,7 +651,11 @@ fn drive_vplates(
+@@ -653,7 +656,11 @@ fn drive_vplates(
                  screen.x + pw * 0.5,
                  screen.y + ph,
              );

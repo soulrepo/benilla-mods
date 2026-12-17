@@ -1,4 +1,4 @@
-From 2b9134f210718bd02b1ef74b6cc9e8d936fb7bf7 Mon Sep 17 00:00:00 2001
+From db9693844dc872eeb1ab76180a30c1c72115c569 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 16:13:55 +0100
 Subject: [PATCH] octo/superwow: totemN and nameplateN tokens name nobody too
@@ -9,10 +9,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 3 insertions(+), 2 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index dca66caa9..31a88a0f7 100644
+index 9b6cedf60..364bd7cf6 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
-@@ -623,9 +623,10 @@ pub static RAID_MARKS: std::sync::RwLock<[u64; 8]> = std::sync::RwLock::new([0;
+@@ -708,9 +708,10 @@ pub static RAID_MARKS: std::sync::RwLock<[u64; 8]> = std::sync::RwLock::new([0;
  /// names in place of the world pick's.
  pub static MOUSEOVER_OVERRIDE: std::sync::RwLock<u64> = std::sync::RwLock::new(0);
  

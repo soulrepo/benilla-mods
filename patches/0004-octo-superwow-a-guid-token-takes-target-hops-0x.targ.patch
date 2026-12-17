@@ -1,4 +1,4 @@
-From bf3da90998a9dbddbdd31225206f924693ea8208 Mon Sep 17 00:00:00 2001
+From 2cf8c2213224d939820761643dabf885fb9c0a1c Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 12:36:50 +0100
 Subject: [PATCH] octo/superwow: a guid token takes target hops (0x...target)
@@ -9,10 +9,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 23 insertions(+), 9 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index fcac351b7..6a0f06d51 100644
+index 9c875a378..233619efb 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
-@@ -635,13 +635,18 @@ fn base_of(token: &[u8]) -> Option<(Base, usize)> {
+@@ -720,13 +720,18 @@ fn base_of(token: &[u8]) -> Option<(Base, usize)> {
          .map(|&(p, b)| (b, p.len()))
  }
  
@@ -24,19 +24,19 @@ index fcac351b7..6a0f06d51 100644
 +fn guid_prefix(token: &str) -> Option<(u64, &[u8])> {
 +    let b = token.as_bytes();
 +    if b.len() < 3 || b[0] != b'0' || !matches!(b[1], b'x' | b'X') {
++        return None;
++    }
++    let digits = b[2..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
++    if digits == 0 || digits > 16 {
          return None;
      }
 -    u64::from_str_radix(hex, 16).ok().filter(|g| *g != 0)
-+    let digits = b[2..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
-+    if digits == 0 || digits > 16 {
-+        return None;
-+    }
 +    let guid = u64::from_str_radix(&token[2..2 + digits], 16).ok().filter(|g| *g != 0)?;
 +    Some((guid, &b[2 + digits..]))
  }
  
  /// Whether the resolver recognises the token, not whether it names a unit: `"party5"` solo is
-@@ -649,7 +654,7 @@ pub fn guid_token(token: &str) -> Option<u64> {
+@@ -734,7 +739,7 @@ pub fn guid_token(token: &str) -> Option<u64> {
  pub(crate) fn token_recognised(token: &str) -> bool {
      token.eq_ignore_ascii_case("npc")
          || base_of(token.as_bytes()).is_some()
@@ -45,7 +45,7 @@ index fcac351b7..6a0f06d51 100644
          || (token.len() >= 5
              && has_prefix(token.as_bytes(), "mark")
              && (b'1'..=b'8').contains(&token.as_bytes()[4]))
-@@ -691,11 +696,20 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
+@@ -779,11 +784,20 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
              hops,
          };
      }

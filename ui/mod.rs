@@ -235,9 +235,10 @@ fn quest_at(model: &Model, index: u32) -> Option<(u32, &crate::script::quest_log
 }
 
 /// The CVars the DLL registers, with the defaults its registration passes (`0x10004b72`-
-/// `0x10004cf8`), each at the value of a client that never touched it. All but `UncapSounds`
-/// and `InterfaceVolume` are live (`app/mod.rs`): this client has no channel cap to lift and no
-/// separate interface-sound bus, so those two are kept for addons and SuperAPI's panel only.
+/// `0x10004cf8`), each at the value of a client that never touched it. All but `InterfaceVolume`
+/// are live (`app/mod.rs`). `InterfaceVolume` does nothing audible in the DLL either: its callback
+/// (`0x10001b70`) stores the clamped value where no code reads it and re-applies volumes to the
+/// channels whose category bits (`[chan+0x38] & 0xa`) equal 0x20, which none can.
 const CVARS: &[(&str, &str)] = &[
     ("FoV", "1.57079"),
     ("NameplateRange", "20"),

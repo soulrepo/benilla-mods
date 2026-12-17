@@ -1,4 +1,4 @@
-From afb4e7ad0277dc8b4095085a1171e0ac5d3ded21 Mon Sep 17 00:00:00 2001
+From 4ce0365f1fc19bb31338352be39fb1bb38e0337e Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 20:49:45 +0100
 Subject: [PATCH] octo/superwow: a guid token names its guid while the object
@@ -15,10 +15,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 19 insertions(+), 9 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/unit/bindings.rs b/crates/benilla-ui/src/script/unit/bindings.rs
-index a6245faec..9746aff50 100644
+index 04299fb56..1ce954510 100644
 --- a/crates/benilla-ui/src/script/unit/bindings.rs
 +++ b/crates/benilla-ui/src/script/unit/bindings.rs
-@@ -171,7 +171,20 @@ pub(in crate::script) fn install(lua: &Lua) -> mlua::Result<()> {
+@@ -172,7 +172,20 @@ pub(in crate::script) fn install(lua: &Lua) -> mlua::Result<()> {
                  .as_deref()
                  .and_then(|t| read_identity(lua, t, |u, id| (id.name(), u.has_object, u.guid)));
              let name = match name {
@@ -41,10 +41,10 @@ index a6245faec..9746aff50 100644
                  Some((None, held, guid)) => {
                      // A unit with no object reads the name cache by guid with a callback
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index 31a88a0f7..4028e91a9 100644
+index 364bd7cf6..f9469ce64 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
-@@ -119,13 +119,10 @@ pub fn resolve_unit_in(
+@@ -201,13 +201,10 @@ pub fn resolve_unit_in(
              }
              guid
          }
@@ -62,7 +62,7 @@ index 31a88a0f7..4028e91a9 100644
      };
      follow(objects, guid, hops)
  }
-@@ -661,7 +658,7 @@ fn base_of(token: &[u8]) -> Option<(Base, usize)> {
+@@ -746,7 +743,7 @@ fn base_of(token: &[u8]) -> Option<(Base, usize)> {
  }
  
  /// benilla-octo (SuperWoW): a token's leading `0x<hex>` guid and the bytes after it.

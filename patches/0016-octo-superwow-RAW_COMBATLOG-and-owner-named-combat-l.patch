@@ -1,4 +1,4 @@
-From ed4fd24c208e82f719e87c616a6078525d803c17 Mon Sep 17 00:00:00 2001
+From 6759759fa3380b52353c6087a723e6d3c63512b1 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 4 Dec 2026 20:15:18 +0100
 Subject: [PATCH] octo/superwow: RAW_COMBATLOG and owner-named combat lines,
@@ -169,10 +169,10 @@ index f8fd5fb3c..260399944 100644
      visibility
  }
 diff --git a/crates/benilla-ui/src/script/types.rs b/crates/benilla-ui/src/script/types.rs
-index 97dcae9fc..aebf3cd98 100644
+index 07dfa7ac6..83c630196 100644
 --- a/crates/benilla-ui/src/script/types.rs
 +++ b/crates/benilla-ui/src/script/types.rs
-@@ -12,6 +12,8 @@ pub enum ScriptValue {
+@@ -15,6 +15,8 @@ pub enum ScriptValue {
      Int(i64),
      Number(f64),
      Str(String),
@@ -181,7 +181,7 @@ index 97dcae9fc..aebf3cd98 100644
  }
  
  impl ScriptValue {
-@@ -22,6 +24,10 @@ impl ScriptValue {
+@@ -26,6 +28,10 @@ impl ScriptValue {
              ScriptValue::Int(i) => Value::Integer(i),
              ScriptValue::Number(n) => Value::Number(n),
              ScriptValue::Str(s) => Value::String(lua.create_string(&s)?),

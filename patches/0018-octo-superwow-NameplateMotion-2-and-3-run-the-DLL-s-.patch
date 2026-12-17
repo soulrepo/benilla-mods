@@ -1,0 +1,364 @@
+From 1050f7b6c6438608aa071b670772b59fe563cf4c Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 15:59:13 +0100
+Subject: [PATCH] octo/superwow: NameplateMotion 2 and 3 run the DLL's Smart
+ and Compact solvers
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/vplates.rs        |  52 ++++-
+ crates/benilla-app/src/vplates/motion.rs | 251 +++++++++++++++++++++++
+ 2 files changed, 296 insertions(+), 7 deletions(-)
+ create mode 100644 crates/benilla-app/src/vplates/motion.rs
+
+diff --git a/crates/benilla-app/src/vplates.rs b/crates/benilla-app/src/vplates.rs
+index f8a55b3f0..ac535ab83 100644
+--- a/crates/benilla-app/src/vplates.rs
++++ b/crates/benilla-app/src/vplates.rs
+@@ -38,6 +38,8 @@ use benilla_world::view::WorldCamera;
+ 
+ /// The plate border, sharp-resampled so its 128x32 art stays crisp when magnified.
+ pub(crate) mod border;
++/// SuperWoW's `NameplateMotion` 2 and 3 solvers.
++pub(crate) mod motion;
+ /// The gate's tests of a unit and the bind's reads, shared by the frame and the packets.
+ mod gate;
+ /// The host's reads for the plates' callbacks and the gate inside a packet.
+@@ -133,9 +135,10 @@ const MAX_DIST_SQ: f32 = 20.0 * 20.0;
+ /// `NP_NameplateDistance`): both mods write the reference's one constant, so the last write wins;
+ /// 0 keeps the reference's 20.
+ pub(crate) static OCTO_PLATE_RANGE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+-/// Whether overlapping plates are pushed apart (SuperWoW's `NameplateMotion`, 0 is "Overlap":
+-/// each plate sits on its own projected point). `true` is the reference's spread.
+-pub(crate) static OCTO_PLATE_SPREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
++/// How plates are placed (SuperWoW's `NameplateMotion`, read as an integer by its seat detour
++/// `0x10005090`): 1 is the reference's seat, 2 and 3 the DLL's own solvers ([`motion`]), and any
++/// other value "Overlap", each plate on its own projected point.
++pub(crate) static OCTO_PLATE_MOTION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+ /// `CreatureType.dbc` id 11, Totem: a friendly one gets no plate (`0x60f757` `cmp eax,0xb`).
+ const CREATURE_TYPE_TOTEM: u32 = 11;
+ /// Deviation: the reference dims non-target plates to `0x7F`; raised because that fades them too
+@@ -450,6 +453,7 @@ fn drive_vplates(
+     mut retired_told: Local<crate::ui_script::VmMemo<bool>>,
+     mut states: Local<Vec<PlateState>>,
+     mut cands: Local<Vec<(f32, Vec2, Vec3, u8, bool, Entity, u64)>>,
++    mut smart: Local<motion::Smart>,
+ ) {
+     states.clear();
+     cands.clear();
+@@ -639,6 +643,33 @@ fn drive_vplates(
+             };
+         }
+         cands.sort_by(|a, b| a.0.total_cmp(&b.0));
++        // `NameplateMotion` 2 and 3 solve every plate at once, in gx units (the diagonal), Y up,
++        // before any is placed; 0 and 1 place each in turn below.
++        let motion = OCTO_PLATE_MOTION.load(std::sync::atomic::Ordering::Relaxed);
++        let solved_points: Vec<(u64, Vec2)> = match motion {
++            2 | 3 => {
++                let to_gx = |p: Vec2| Vec2::new(p.x / diag, (viewport.y - p.y) / diag);
++                let size = Vec2::new(pw, ph) / diag;
++                if motion == 3 {
++                    let mut bodies: Vec<motion::Body> = cands
++                        .iter()
++                        .map(|c| motion::Body::at_anchor(to_gx(c.1), size))
++                        .collect();
++                    motion::compact(&mut bodies);
++                    cands.iter().zip(&bodies).map(|(c, b)| (c.6, b.pos)).collect()
++                } else {
++                    static CLOCK: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
++                    let now_ms = CLOCK.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64;
++                    let px = window.map_or(Vec2::ZERO, |w| {
++                        Vec2::new(w.physical_width() as f32, w.physical_height() as f32)
++                    });
++                    let plates: Vec<(u64, Vec2, Vec2)> =
++                        cands.iter().map(|c| (c.6, to_gx(c.1), size)).collect();
++                    smart.frame(&plates, px, now_ms)
++                }
++            }
++            _ => Vec::new(),
++        };
+         for &(_, screen, anchor, rank, is_player, entity, guid) in cands.iter() {
+             let store = world.units.get(entity).ok().and_then(|u| u.4);
+             plates.0.insert(entity);
+@@ -656,10 +687,17 @@ fn drive_vplates(
+                 screen.x + pw * 0.5,
+                 screen.y + ph,
+             );
+-            let solved = if OCTO_PLATE_SPREAD.load(std::sync::atomic::Ordering::Relaxed) {
+-                bucket.resolve(desired, viewport)
+-            } else {
+-                desired
++            let solved = match motion {
++                1 => bucket.resolve(desired, viewport),
++                2 | 3 => match solved_points.iter().find(|p| p.0 == guid) {
++                    // The plate's TOP on the solved point (`0x767c70(1, parent, 6, x, y, 1)`).
++                    Some(&(_, p)) => {
++                        let (x, y) = (p.x * diag, viewport.y - p.y * diag);
++                        Rect::new(x - pw * 0.5, y, x + pw * 0.5, y + ph)
++                    }
++                    None => desired,
++                },
++                _ => desired,
+             };
+             // Snap the left edge, not the centre, which an odd width would put between texels; the
+             // claim takes the snapped rect, so later plates dodge what is drawn.
+diff --git a/crates/benilla-app/src/vplates/motion.rs b/crates/benilla-app/src/vplates/motion.rs
+new file mode 100644
+index 000000000..7efb06ca5
+--- /dev/null
++++ b/crates/benilla-app/src/vplates/motion.rs
+@@ -0,0 +1,251 @@
++//! SuperWoW's `NameplateMotion` 2 ("Smart") and 3 ("Compact"): the DLL's detour of the seat pass
++//! (`0x608ce0` → `0x10005090`) reads the CVar each frame. 1 calls the stock pass, 0 sets each plate
++//! on its own projected point, and 2 and 3 run the DLL's own relaxation solvers over every plate
++//! at once, then set each plate's TOP on its solved point off the parent's BOTTOMLEFT
++//! (`0x767c70(1, parent, 6, x, y, 1)`), with no seat clamp.
++//!
++//! Both solvers work on boxes centred on the plate's anchor point (`[plate+0x508]`,
++//! `[plate+0x50c]`) with the plate's width and height (`[plate+0x74]`, `[plate+0x78]`), in the
++//! reference's Y-up gx space. Each overlapping pair is pushed apart along the axis of the smaller
++//! overlap, the plate lower (or further left) taking the negative push; a spring pulls each plate
++//! back toward its anchor.
++//!
++//! - Compact (`0x10006870`): fresh every frame from the anchors, in the plate list's order; spring
++//!   0.2, push 0.5 of the overlap, repeated until no pair overlaps, at most 100 passes.
++//! - Smart (`0x10006580`, `0x10006060`): positions persist across frames per plate frame, in
++//!   window pixels (gx times the window's width and height, 1920x1080 before the device has one);
++//!   the records are sorted by the plate frame's address. Each pass sums a spring of 2x the
++//!   offset and 4x every overlap (the earlier box padded by 1 px), and moves each plate by that
++//!   times the frame's seconds (`0x42c010` deltas, 1/60 on the first frame, clamped to 0..0.1),
++//!   at most 5000 px/s; it repeats while a pair overlaps or a plate moved more than 0.1 px, at
++//!   most 20 passes. Here a plate's unit guid stands in for its frame, the identity both keep for
++//!   the plate's life.
++
++use bevy::math::Vec2;
++
++/// One plate for a solver: its point and anchor in the solver's space, and its size.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub(crate) struct Body {
++    pub(crate) pos: Vec2,
++    pub(crate) size: Vec2,
++    pub(crate) anchor: Vec2,
++}
++
++impl Body {
++    pub(crate) fn at_anchor(anchor: Vec2, size: Vec2) -> Self {
++        Self { pos: anchor, size, anchor }
++    }
++}
++
++/// The push between `a` (padded by `pad` on every side) and `b`, or `None` when the boxes are
++/// apart. Touching boxes overlap with a zero push.
++fn push(a: &Body, b: &Body, pad: f32) -> Option<Vec2> {
++    let (ah, bh) = (a.size * 0.5, b.size * 0.5);
++    let (a_min, a_max) = (a.pos - ah - Vec2::splat(pad), a.pos + ah + Vec2::splat(pad));
++    let (b_min, b_max) = (b.pos - bh, b.pos + bh);
++    if !(b_min.x <= a_max.x && a_min.x <= b_max.x && b_min.y <= a_max.y && a_min.y <= b_max.y) {
++        return None;
++    }
++    let ox = (a_max.x - b_min.x).min(b_max.x - a_min.x);
++    let oy = (a_max.y - b_min.y).min(b_max.y - a_min.y);
++    Some(if oy <= ox {
++        Vec2::new(0.0, if a.pos.y < b.pos.y { -oy } else { oy })
++    } else {
++        Vec2::new(if a.pos.x < b.pos.x { -ox } else { ox }, 0.0)
++    })
++}
++
++/// Compact (`0x10006870`, called with a push factor of 0.5 in `xmm1`).
++pub(crate) fn compact(bodies: &mut [Body]) {
++    const SPRING: f32 = 0.2; // `[0x100ec728]`
++    const PUSH: f32 = 0.5; // `[0x100ec72c]`
++    let n = bodies.len();
++    let mut delta = vec![Vec2::ZERO; n];
++    for _ in 0..100 {
++        delta.iter_mut().for_each(|d| *d = Vec2::ZERO);
++        let mut overlapped = false;
++        for i in 0..n {
++            delta[i] += (bodies[i].anchor - bodies[i].pos) * SPRING;
++            for j in i + 1..n {
++                let Some(p) = push(&bodies[i], &bodies[j], 0.0) else { continue };
++                if p.x != 0.0 || p.y != 0.0 {
++                    overlapped = true;
++                    delta[i] += p * PUSH;
++                    delta[j] -= p * PUSH;
++                }
++            }
++        }
++        for (b, d) in bodies.iter_mut().zip(&delta) {
++            b.pos += *d;
++        }
++        if !overlapped {
++            break;
++        }
++    }
++}
++
++/// Smart's persistent records (`[0x100f1a24]`..`[0x100f1a28]`) and last clock (`[0x100f1a18]`).
++#[derive(Default)]
++pub(crate) struct Smart {
++    records: Vec<(u64, Body)>,
++    last_ms: Option<u64>,
++}
++
++impl Smart {
++    /// One frame (`0x10006580`): `plates` are each plate's key, gx anchor and gx size, `window`
++    /// the window's pixel size (0 for none) and `now_ms` the clock. Returns each record's key and
++    /// solved gx point, in record order.
++    pub(crate) fn frame(
++        &mut self,
++        plates: &[(u64, Vec2, Vec2)],
++        window: Vec2,
++        now_ms: u64,
++    ) -> Vec<(u64, Vec2)> {
++        let dt = match self.last_ms {
++            None => 1.0 / 60.0, // `[0x100ec720]`
++            Some(last) => now_ms.wrapping_sub(last) as u32 as i32 as f32 / 1000.0,
++        };
++        let dt = dt.min(0.1).max(0.0);
++        self.last_ms = Some(now_ms);
++        // No plates: nothing moves and the records stay as they are.
++        if plates.is_empty() {
++            return Vec::new();
++        }
++        let scale = Vec2::new(
++            if window.x != 0.0 { window.x } else { 1920.0 },
++            if window.y != 0.0 { window.y } else { 1080.0 },
++        );
++        let mut alive = vec![false; self.records.len()];
++        for &(key, anchor, size) in plates {
++            let (anchor, size) = (anchor * scale, size * scale);
++            if let Some(i) = self.records.iter().position(|r| r.0 == key) {
++                let r = &mut self.records[i].1;
++                r.anchor = anchor;
++                r.size = size;
++                alive[i] = true;
++            } else {
++                self.records.push((key, Body::at_anchor(anchor, size)));
++                alive.push(true);
++            }
++        }
++        let mut keep = alive.into_iter();
++        self.records.retain(|_| keep.next().unwrap_or(false));
++        if !self.records.is_empty() {
++            self.records.sort_unstable_by_key(|r| r.0);
++            let mut bodies: Vec<Body> = self.records.iter().map(|r| r.1).collect();
++            smart(&mut bodies, dt);
++            for (r, b) in self.records.iter_mut().zip(bodies) {
++                r.1 = b;
++            }
++        }
++        self.records.iter().map(|(k, b)| (*k, b.pos / scale)).collect()
++    }
++}
++
++/// Smart's passes (`0x10006060`, `dt` in `xmm1`).
++fn smart(bodies: &mut [Body], dt: f32) {
++    const SPRING: f32 = 2.0; // `fVar12 + fVar12`
++    const PAD: f32 = 1.0; // `[0x100ec730]`
++    const PUSH: f32 = 4.0; // `[0x100ec744]`
++    const SETTLED: f32 = 0.1; // `[0x100ec724]`
++    let max_step = dt * 5000.0; // `[0x100ec760]`
++    let n = bodies.len();
++    let mut force = vec![Vec2::ZERO; n];
++    for _ in 0..20 {
++        force.iter_mut().for_each(|f| *f = Vec2::ZERO);
++        let mut overlapped = false;
++        let mut moved = false;
++        for i in 0..n {
++            force[i] += (bodies[i].anchor - bodies[i].pos) * SPRING;
++            for j in i + 1..n {
++                let Some(p) = push(&bodies[i], &bodies[j], PAD) else { continue };
++                overlapped = true;
++                force[i] += p * PUSH;
++                force[j] -= p * PUSH;
++            }
++        }
++        for (b, f) in bodies.iter_mut().zip(&force) {
++            let mut step = *f * dt;
++            let len = ((step.x * step.x + step.y * step.y) as f64).sqrt() as f32;
++            if len > max_step && len > 0.0 {
++                step *= max_step / len;
++            }
++            if len > SETTLED {
++                moved = true;
++            }
++            b.pos += step;
++        }
++        if !(overlapped || moved) {
++            break;
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const S: Vec2 = Vec2::new(0.1, 0.02);
++
++    #[test]
++    fn compact_leaves_apart_plates_on_their_anchors() {
++        let mut b = [Body::at_anchor(Vec2::new(0.2, 0.3), S), Body::at_anchor(Vec2::new(0.5, 0.3), S)];
++        compact(&mut b);
++        assert_eq!(b[0].pos, b[0].anchor);
++        assert_eq!(b[1].pos, b[1].anchor);
++    }
++
++    #[test]
++    fn compact_splits_a_stacked_pair_vertically() {
++        let mut b = [Body::at_anchor(Vec2::new(0.3, 0.30), S), Body::at_anchor(Vec2::new(0.3, 0.31), S)];
++        compact(&mut b);
++        assert!(b[1].pos.y > b[0].pos.y, "the higher anchor goes up: {b:?}");
++        assert_eq!(b[0].pos.x, 0.3);
++        // Pushed to touching (0.295, 0.315), then the last pass's spring, applied after the
++        // push it no longer sees, pulls each 0.001 back: the DLL leaves them overlapping a little.
++        assert!((b[0].pos.y - 0.296).abs() < 1e-6 && (b[1].pos.y - 0.314).abs() < 1e-6, "{b:?}");
++    }
++
++    #[test]
++    fn compact_pushes_along_the_smaller_overlap() {
++        // Overlapping 0.01 in x and 0.02 in y: pushed apart in x.
++        let mut b = [Body::at_anchor(Vec2::new(0.30, 0.3), S), Body::at_anchor(Vec2::new(0.39, 0.3), S)];
++        compact(&mut b);
++        assert_eq!(b[0].pos.y, 0.3);
++        assert!(b[0].pos.x < 0.30 && b[1].pos.x > 0.39, "{b:?}");
++        // Overlapping 0.08 in x and 0.02 in y: pushed apart in y, the first (not lower) up.
++        let mut b = [Body::at_anchor(Vec2::new(0.30, 0.3), S), Body::at_anchor(Vec2::new(0.32, 0.3), S)];
++        compact(&mut b);
++        assert!(b[0].pos.y > 0.3 && b[1].pos.y < 0.3 && b[0].pos.x == 0.30, "{b:?}");
++    }
++
++    #[test]
++    fn smart_eases_apart_over_frames_and_keeps_positions() {
++        let mut s = Smart::default();
++        let plates = [(7, Vec2::new(0.3, 0.30), S), (3, Vec2::new(0.3, 0.305), S)];
++        let w = Vec2::new(1920.0, 1080.0);
++        let first = s.frame(&plates, w, 1000);
++        assert_eq!(first.iter().map(|p| p.0).collect::<Vec<_>>(), [3, 7], "sorted by key");
++        let gap0 = (first[0].1.y - first[1].1.y).abs();
++        let mut t = 1000;
++        let mut last = first;
++        for _ in 0..120 {
++            t += 16;
++            last = s.frame(&plates, w, t);
++        }
++        let gap = (last[0].1.y - last[1].1.y).abs();
++        assert!(gap > gap0, "{gap0} -> {gap}");
++        // The spring (2x) and the push (4x the padded overlap) balance short of touching.
++        assert!(gap > S.y * 0.8 && gap < S.y, "settled apart: {last:?}");
++    }
++
++    #[test]
++    fn smart_dt_is_clamped_and_starts_at_a_sixtieth() {
++        let mut s = Smart::default();
++        let w = Vec2::new(1000.0, 1000.0);
++        // One plate off its anchor by nothing: no motion whatever the gap.
++        let p = [(1, Vec2::new(0.5, 0.5), S)];
++        assert_eq!(s.frame(&p, w, 0)[0].1, Vec2::new(0.5, 0.5));
++        assert_eq!(s.frame(&p, w, 60_000)[0].1, Vec2::new(0.5, 0.5));
++    }
++}
+-- 
+2.56.1
+

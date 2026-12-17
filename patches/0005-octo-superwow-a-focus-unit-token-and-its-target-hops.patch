@@ -1,4 +1,4 @@
-From ac7d5aea0120cb52b81cdd1ae0d0d45e86c5ef5a Mon Sep 17 00:00:00 2001
+From 5e09fdf2fb7bfd39a5029afa3e90688d900d0be4 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:47:26 +0100
 Subject: [PATCH] octo/superwow: a focus unit token and its target hops (FOCUS,
@@ -12,10 +12,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 48 insertions(+), 2 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index ca5ee32be..736362f96 100644
+index 2a2304547..39a75de90 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
-@@ -1453,7 +1453,7 @@ impl Model {
+@@ -1476,7 +1476,7 @@ impl Model {
      fn chained_unit(&self, token: &str) -> Option<&UnitState> {
          match parse_unit_token(token) {
              UnitTokenParse::Unit { base, hops }
@@ -25,10 +25,10 @@ index ca5ee32be..736362f96 100644
                  let guid = self.unit_guids.resolve_unit(base, hops)?;
                  self.units_by_guid.get(&guid)
 diff --git a/crates/benilla-ui/src/script/unit/mod.rs b/crates/benilla-ui/src/script/unit/mod.rs
-index e1ca4b6ba..769c60fbb 100644
+index 5bec950ea..015d891fd 100644
 --- a/crates/benilla-ui/src/script/unit/mod.rs
 +++ b/crates/benilla-ui/src/script/unit/mod.rs
-@@ -861,7 +861,7 @@ pub use record::{PlayerNameQuery, UnitRecord, UnitRecordQuery};
+@@ -993,7 +993,7 @@ pub use record::{PlayerNameQuery, UnitRecord, UnitRecordQuery};
  pub(crate) use relations::with_relations;
  pub use relations::{RelationAnswer, RelationQuery, UnitRelations};
  pub use resolve::{
@@ -38,10 +38,10 @@ index e1ca4b6ba..769c60fbb 100644
      UnitTokenGlobals, UnitTokenObjects, UnitTokenParse,
  };
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index 6a0f06d51..8b1e8b6b9 100644
+index 233619efb..eec5fc7a2 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
-@@ -108,6 +108,17 @@ pub fn resolve_unit_in(
+@@ -190,6 +190,17 @@ pub fn resolve_unit_in(
              }
              guid
          }
@@ -59,7 +59,7 @@ index 6a0f06d51..8b1e8b6b9 100644
          // benilla-octo (SuperWoW): a guid token names that unit while it is held.
          UnitBase::Guid(guid) => {
              if guid != objects.active_player() {
-@@ -349,6 +360,7 @@ fn reads_objects(base: UnitBase, hops: usize) -> bool {
+@@ -432,6 +443,7 @@ fn reads_objects(base: UnitBase, hops: usize) -> bool {
                  | UnitBase::Mouseover
                  | UnitBase::Guid(_)
                  | UnitBase::Mark(_)
@@ -67,7 +67,7 @@ index 6a0f06d51..8b1e8b6b9 100644
          )
  }
  
-@@ -599,6 +611,8 @@ pub enum UnitBase {
+@@ -684,6 +696,8 @@ pub enum UnitBase {
      /// benilla-octo (SuperWoW): `mark1` to `mark8`, the unit holding that raid target icon
      /// (star to skull), off [`RAID_MARKS`].
      Mark(u8),
@@ -76,7 +76,7 @@ index 6a0f06d51..8b1e8b6b9 100644
  }
  
  /// benilla-octo (SuperWoW): the guid on each raid target icon, star to skull, 0 for none. The
-@@ -609,6 +623,16 @@ pub static RAID_MARKS: std::sync::RwLock<[u64; 8]> = std::sync::RwLock::new([0;
+@@ -694,6 +708,16 @@ pub static RAID_MARKS: std::sync::RwLock<[u64; 8]> = std::sync::RwLock::new([0;
  /// names in place of the world pick's.
  pub static MOUSEOVER_OVERRIDE: std::sync::RwLock<u64> = std::sync::RwLock::new(0);
  
@@ -93,7 +93,7 @@ index 6a0f06d51..8b1e8b6b9 100644
  /// What `0x515970` makes of a token's text, before it reads any state.
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
  pub enum UnitTokenParse {
-@@ -655,6 +679,8 @@ pub(crate) fn token_recognised(token: &str) -> bool {
+@@ -740,6 +764,8 @@ pub(crate) fn token_recognised(token: &str) -> bool {
      token.eq_ignore_ascii_case("npc")
          || base_of(token.as_bytes()).is_some()
          || guid_prefix(token).is_some()
@@ -102,7 +102,7 @@ index 6a0f06d51..8b1e8b6b9 100644
          || (token.len() >= 5
              && has_prefix(token.as_bytes(), "mark")
              && (b'1'..=b'8').contains(&token.as_bytes()[4]))
-@@ -680,6 +706,26 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
+@@ -768,6 +794,26 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
      if bytes.is_empty() {
          return UnitTokenParse::Nobody;
      }

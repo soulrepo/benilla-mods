@@ -73,10 +73,12 @@ fn mirror_cvars(
     if let Some(r) = changed("NameplateRange") {
         crate::vplates::OCTO_PLATE_RANGE.store(r.clamp(10.0, 80.0).to_bits(), Relaxed);
     }
-    // `NameplateMotion` 0 ("Overlap") leaves plates on their own points; 1-3 spread them with the
-    // reference's solver (2 and 3, SuperAPI's "Smart" and "Compact", have no published algorithm).
+    // `NameplateMotion`, read as an integer (`[cvar+0x28]` in `0x10005090`): 1 the reference's
+    // seat, 2 "Smart" and 3 "Compact" the DLL's solvers, anything else "Overlap"
+    // (`crate::vplates::OCTO_PLATE_MOTION`).
     if let Some(m) = changed("NameplateMotion") {
-        crate::vplates::OCTO_PLATE_SPREAD.store(m != 0.0, Relaxed);
+        let m = m as i32;
+        crate::vplates::OCTO_PLATE_MOTION.store(if (1..=3).contains(&m) { m as u8 } else { 0 }, Relaxed);
     }
     // `SelectionCircleStyle`: the DLL's own branches (`0x10001c70`, `0x10001d90`) read it as an
     // integer, so anything past 4 draws as 4 (`crate::target::ring::OCTO_RING_STYLE`).
@@ -89,6 +91,10 @@ fn mirror_cvars(
         if let Some(mut sound) = sound {
             sound.background_sound = b != 0.0;
         }
+    }
+    // `UncapSounds`: every voice bus but bus 1 skips its cap (`crate::sound::OCTO_UNCAP_SOUNDS`).
+    if let Some(u) = changed("UncapSounds") {
+        crate::sound::OCTO_UNCAP_SOUNDS.store(u != 0.0, Relaxed);
     }
     if let Some(r) = changed("ChatBubbleRange") {
         crate::chat_bubble::OCTO_BUBBLE_RANGE.store(r.clamp(10.0, 200.0).to_bits(), Relaxed);

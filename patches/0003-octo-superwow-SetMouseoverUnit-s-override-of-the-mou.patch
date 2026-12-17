@@ -1,4 +1,4 @@
-From fedd7dec8ea373f28f9f9fec04c8f0ac125d7447 Mon Sep 17 00:00:00 2001
+From 4954526f420f3cbf6a6d539c8a0fe1cfb360ece1 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 12:24:23 +0100
 Subject: [PATCH] octo/superwow: SetMouseoverUnit's override of the mouseover
@@ -11,10 +11,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 8 insertions(+), 2 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/unit/mod.rs b/crates/benilla-ui/src/script/unit/mod.rs
-index 475bfb4dd..e1ca4b6ba 100644
+index 6762507eb..5bec950ea 100644
 --- a/crates/benilla-ui/src/script/unit/mod.rs
 +++ b/crates/benilla-ui/src/script/unit/mod.rs
-@@ -861,7 +861,7 @@ pub use record::{PlayerNameQuery, UnitRecord, UnitRecordQuery};
+@@ -993,7 +993,7 @@ pub use record::{PlayerNameQuery, UnitRecord, UnitRecordQuery};
  pub(crate) use relations::with_relations;
  pub use relations::{RelationAnswer, RelationQuery, UnitRelations};
  pub use resolve::{
@@ -24,10 +24,10 @@ index 475bfb4dd..e1ca4b6ba 100644
      UnitTokenGlobals, UnitTokenObjects, UnitTokenParse,
  };
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index 059d0e1ca..fcac351b7 100644
+index f99a6bc14..9c875a378 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
-@@ -91,7 +91,9 @@ pub fn resolve_unit_in(
+@@ -173,7 +173,9 @@ pub fn resolve_unit_in(
          UnitBase::RaidPet(row) => pet(globals.raid(row), &|| globals.raid_pet_record(row)),
          UnitBase::Raid(row) => globals.raid(row),
          UnitBase::Mouseover => {
@@ -38,7 +38,7 @@ index 059d0e1ca..fcac351b7 100644
              objects.target_of(guid)?;
              guid
          }
-@@ -603,6 +605,10 @@ pub enum UnitBase {
+@@ -688,6 +690,10 @@ pub enum UnitBase {
  /// app's group board writes it (the superwow mod's app half); `markN` reads it.
  pub static RAID_MARKS: std::sync::RwLock<[u64; 8]> = std::sync::RwLock::new([0; 8]);
  
