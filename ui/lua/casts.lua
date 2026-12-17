@@ -7,18 +7,11 @@ local casts = {}        -- guid -> { spell, startMs, endMs, channel, castID }
 local serial = 0
 local now_ms = function() return GetTime() * 1000 end
 
-local BASE_TOKENS = { "player", "target", "focus", "pet", "mouseover", "targettarget",
-    "party1", "party2", "party3", "party4" }
-
+-- Every token naming the caster, the engine's then the later clients' (nameplateN, bossN,
+-- targettarget, focus, ...), in ClassicAPI's order (Unit::Identity::TokensForGUID).
 local function each_token(guid, f)
-    for _, t in ipairs(BASE_TOKENS) do
-        if UnitExists(t) and UnitGUID(t) == guid then f(t) end
-    end
-    local n = GetNumRaidMembers and GetNumRaidMembers() or 0
-    for k = 1, n do
-        local t = "raid" .. k
-        if UnitGUID(t) == guid then f(t) end
-    end
+    local tokens = { __classicapi_unit_tokens(guid) }
+    for i = 1, table.getn(tokens) do f(tokens[i]) end
 end
 
 local function fire(event, guid, cast, spell)

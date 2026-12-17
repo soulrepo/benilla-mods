@@ -1,8 +1,16 @@
 //! ClassicAPI's `UnitSubName` and `C_NamePlate`'s plate lookups (`GetNamePlates`,
 //! `GetNamePlateGUIDs`, `GetNamePlateForUnit`, `GetNamePlateForGUID`), over the core's unit
-//! snapshot and nameplate pool.
+//! snapshot and nameplate pool; the plates' lifecycle events and `nameplateN` slots
+//! (`nameplate/Events.cpp`), and the later clients' tokens every unit event also goes to
+//! (`unit/TokenEvents.cpp`).
+
+use std::sync::Mutex;
 
 use mlua::{Lua, Table, Value};
+
+use crate::script::unit::OCTO_PLATE_SLOTS;
+use crate::script::ScriptValue;
+use crate::widget::FrameHandle;
 
 use crate::script::Model;
 
@@ -21,6 +29,11 @@ fn guid_of(lua: &Lua, token: &str) -> Option<u64> {
 
 fn plate_for(lua: &Lua, guid: Option<u64>) -> mlua::Result<Option<Table>> {
     let Some(guid) = guid.filter(|g| *g != 0) else { return Ok(None) };
+    // During its `NAME_PLATE_UNIT_REMOVED` the unit still answers with the plate it is losing
+    // (`nameplate/Walk.h` `PlateBeingRemoved`).
+    if let Some(frame) = being_removed(guid) {
+        return plate_frame(lua, frame).map(Some);
+    }
     let frame = {
         let model = lua.app_data_ref::<Model>().expect("model app_data");
         model.nameplates.octo_live().into_iter().find(|(_, g)| *g == guid).map(|(f, _)| f)
@@ -130,4 +143,185 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     g.set("C_NamePlate", ns)?;
 
     Ok(())
+}
+
+/// The plate diff between ticks (`nameplate/Events.cpp`): last tick's bindings in pool order and
+/// every plate frame `NAME_PLATE_CREATED` has introduced.
+#[derive(Default)]
+struct PlateDiff {
+    last: Vec<(u64, FrameHandle)>,
+    seen: Vec<FrameHandle>,
+}
+
+static DIFF: Mutex<Option<PlateDiff>> = Mutex::new(None);
+
+/// The binding torn down while its `NAME_PLATE_UNIT_REMOVED` runs (`g_removingGuid`,
+/// `g_removingPlate`), `None` at any other time.
+static REMOVING: Mutex<Option<(u64, FrameHandle)>> = Mutex::new(None);
+
+fn being_removed(guid: u64) -> Option<FrameHandle> {
+    REMOVING.lock().ok().and_then(|r| *r).filter(|(g, _)| *g == guid).map(|(_, f)| f)
+}
+
+/// The registry mark of the VM the diff belongs to: a new VM (a `/reload`) starts the diff over,
+/// so every shown plate is created and added again (`PrepareForReload`).
+const VM_MARK: &str = "__classicapi_plate_diff";
+
+/// `OnWorldTick`: walk the shown plates, fire `NAME_PLATE_UNIT_REMOVED` for each binding gone (or
+/// released since the last tick) and free its slot, then `NAME_PLATE_CREATED` for each plate frame
+/// never introduced and `NAME_PLATE_UNIT_ADDED` for each new binding, its slot the lowest free.
+pub fn plate_tick(lua: &Lua) {
+    let fresh_vm = !matches!(lua.named_registry_value::<Value>(VM_MARK), Ok(Value::Boolean(true)));
+    if fresh_vm {
+        let _ = lua.set_named_registry_value(VM_MARK, true);
+        if let Ok(mut d) = DIFF.lock() {
+            *d = Some(PlateDiff::default());
+        }
+        if let Ok(mut s) = OCTO_PLATE_SLOTS.write() {
+            s.clear();
+        }
+    }
+    let (current, released) = {
+        let Some(mut model) = lua.app_data_mut::<Model>() else { return };
+        let live: Vec<(u64, FrameHandle)> =
+            model.nameplates.octo_live().into_iter().map(|(f, g)| (g, f)).collect();
+        (live, model.nameplates.octo_take_released())
+    };
+    let Some(mut diff) = DIFF.lock().ok().and_then(|mut d| d.take()) else { return };
+    let gone = |b: &(u64, FrameHandle)| !current.contains(b) || released.contains(b);
+
+    for b in diff.last.iter().filter(|b| gone(b)) {
+        let Some(slot) = OCTO_PLATE_SLOTS.read().ok().and_then(|s| s.iter().position(|g| *g == b.0))
+        else {
+            continue;
+        };
+        // The handler reaches the frame it is told about, unless the engine already bound the
+        // frame to another unit.
+        let still_ours = {
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            model.nameplates.octo_plate_unit(b.1) == b.0
+        };
+        if still_ours {
+            if let Ok(mut r) = REMOVING.lock() {
+                *r = Some(*b);
+            }
+        }
+        crate::script::tick::fire_event_into(
+            lua,
+            "NAME_PLATE_UNIT_REMOVED",
+            vec![ScriptValue::Str(format!("nameplate{}", slot + 1))],
+        );
+        if let Ok(mut r) = REMOVING.lock() {
+            *r = None;
+        }
+        if let Ok(mut s) = OCTO_PLATE_SLOTS.write() {
+            if let Some(g) = s.get_mut(slot) {
+                *g = 0;
+            }
+            while s.last() == Some(&0) {
+                s.pop();
+            }
+        }
+    }
+
+    for b in &current {
+        if !diff.seen.contains(&b.1) {
+            diff.seen.push(b.1);
+            crate::script::tick::fire_event_into(lua, "NAME_PLATE_CREATED", vec![ScriptValue::Frame(b.1)]);
+        }
+        if diff.last.contains(b) && !released.contains(b) {
+            continue;
+        }
+        let slot = {
+            let Ok(mut s) = OCTO_PLATE_SLOTS.write() else { continue };
+            match s.iter().position(|g| *g == 0) {
+                Some(i) => {
+                    s[i] = b.0;
+                    i
+                }
+                None => {
+                    s.push(b.0);
+                    s.len() - 1
+                }
+            }
+        };
+        crate::script::tick::fire_event_into(
+            lua,
+            "NAME_PLATE_UNIT_ADDED",
+            vec![ScriptValue::Str(format!("nameplate{}", slot + 1))],
+        );
+    }
+
+    diff.last = current;
+    if let Ok(mut d) = DIFF.lock() {
+        *d = Some(diff);
+    }
+}
+
+/// `ListTokens`: the later clients' tokens of `guid` in the 3.80.2 client's unit-event order, then
+/// ClassicAPI's extensions: `nameplateN`, `bossN`, `targettarget`, `focus`, `focustarget`,
+/// `pettarget`, `markN`. Deviation: the soft-target tokens are left out, because only `UnitGUID`
+/// answers them here and every other unit function would refuse the token an event handed it.
+pub(crate) fn extra_tokens(lua: &Lua, guid: u64) -> Vec<String> {
+    let mut out = Vec::new();
+    if guid == 0 {
+        return out;
+    }
+    if let Some(i) = OCTO_PLATE_SLOTS.read().ok().and_then(|s| s.iter().position(|g| *g == guid)) {
+        out.push(format!("nameplate{}", i + 1));
+    }
+    if let Some(i) = crate::script::unit::OCTO_BOSSES.read().ok().and_then(|b| b.iter().position(|g| *g == guid)) {
+        out.push(format!("boss{}", i + 1));
+    }
+    let names = |token: &str| -> bool {
+        let Some(model) = lua.app_data_ref::<Model>() else { return false };
+        crate::script::unit::guid_of(lua, &model, token).ok().flatten() == Some(guid)
+    };
+    let focus = crate::script::unit::FOCUS.read().map(|g| *g).unwrap_or(0);
+    if names("targettarget") {
+        out.push("targettarget".into());
+    }
+    if focus == guid && names("focus") {
+        out.push("focus".into());
+    }
+    if focus != 0 && names("focustarget") {
+        out.push("focustarget".into());
+    }
+    if names("pettarget") {
+        out.push("pettarget".into());
+    }
+    if let Some(i) = crate::script::unit::RAID_MARKS.read().ok().and_then(|m| m.iter().position(|g| *g == guid)) {
+        out.push(format!("mark{}", i + 1));
+    }
+    out
+}
+
+fn guid_arg(v: &Value) -> Option<u64> {
+    let s = match v {
+        Value::String(s) => s.to_str().ok()?.to_string(),
+        _ => return None,
+    };
+    let hex = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X"))?;
+    u64::from_str_radix(hex, 16).ok()
+}
+
+pub(crate) fn install_tokens(lua: &Lua) -> mlua::Result<()> {
+    if let Ok(mut h) = crate::script::inspect::OCTO_EXTRA_TOKENS.write() {
+        *h = Some(extra_tokens);
+    }
+    // __classicapi_unit_tokens(guid) -> token, ...: every token naming the unit, the engine's
+    // then the later clients' (`Unit::Identity::TokensForGUID`), for the unit events the Lua half
+    // fires.
+    lua.globals().set(
+        "__classicapi_unit_tokens",
+        lua.create_function(|lua, guid: Value| {
+            let Some(guid) = guid_arg(&guid).filter(|g| *g != 0) else { return Ok(mlua::MultiValue::new()) };
+            let tokens = crate::script::inspect::unit_tokens_in_vm(lua, guid);
+            let values = tokens
+                .iter()
+                .map(|t| lua.create_string(t).map(Value::String))
+                .collect::<mlua::Result<Vec<_>>>()?;
+            Ok(mlua::MultiValue::from_iter(values))
+        })?,
+    )
 }

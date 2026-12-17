@@ -13,6 +13,7 @@ mod combatlog;
 mod loads;
 mod loot;
 mod options;
+mod plates;
 mod player;
 mod soft;
 mod totems;
@@ -61,6 +62,7 @@ pub(crate) fn build(app: &mut App) {
     sysinfo::build(app);
     lockout::build(app);
     auras::build(app);
+    plates::build(app);
 }
 
 /// Hand `GetSpellInfo` the client's Spell.dbc, once, when the spell catalogs have loaded.

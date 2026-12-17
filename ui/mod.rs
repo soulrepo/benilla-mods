@@ -157,6 +157,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "PREVIEW_TALENT_POINTS_CHANGED",
         "ITEM_DATA_LOAD_RESULT", "GET_ITEM_INFO_RECEIVED", "CREATURE_DATA_LOAD_RESULT",
         "GAMEOBJECT_DATA_LOAD_RESULT", "SPELL_DATA_LOAD_RESULT", "INSTANCE_ENCOUNTER_ENGAGE_UNIT", "USER_WAYPOINT_UPDATED",
+        "NAME_PLATE_CREATED", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED",
     ]);
     let g = lua.globals();
     // coroutine: ClassicAPI's coroutine/Library.cpp, 5.1's six functions over the client's 5.0
@@ -202,6 +203,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     combatfile::install(lua)?;
     player::install(lua)?;
     units2::install(lua)?;
+    units2::install_tokens(lua)?;
     bindings::install(lua)?;
     links::install(lua)?;
     tradelinks::install(lua)?;
