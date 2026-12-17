@@ -115,3 +115,64 @@ poll:SetScript("OnUpdate", function()
         end
     end
 end)
+
+-- QUEST_ACCEPTED(questLogIndex, questID) (quest/LogEvents.cpp): the slot's accept gate, after its
+-- "Quest accepted" line, once the quest is in the log. On a cold quest cache the line waits for the
+-- quest's data, and so does the event: it fires when the quest shows up in the log.
+local waiting = {}   -- questID -> true
+
+local function log_index(id)
+    for i = 1, GetNumQuestLogEntries() do
+        if C_QuestLog.GetQuestIDForLogIndex(i) == id then return i end
+    end
+end
+
+local function try_accepted(id)
+    local index = log_index(id)
+    if not index then return false end
+    waiting[id] = nil
+    __classicapi_fire("QUEST_ACCEPTED", index, id)
+    return true
+end
+
+local q = CreateFrame("Frame")
+q:RegisterEvent("CLASSICAPI_QUEST_ACCEPTED")
+q:RegisterEvent("QUEST_LOG_UPDATE")
+q:RegisterEvent("QUEST_REMOVED")
+q:RegisterEvent("PLAYER_LEAVING_WORLD")
+q:SetScript("OnEvent", function()
+    if event == "CLASSICAPI_QUEST_ACCEPTED" then
+        if not try_accepted(arg1) then waiting[arg1] = true end
+    elseif event == "QUEST_LOG_UPDATE" then
+        for id in pairs(waiting) do try_accepted(id) end
+    elseif event == "QUEST_REMOVED" then
+        waiting[arg1] = nil
+    else
+        waiting = {}
+    end
+end)
+
+-- BAG_UPDATE_DELAYED (bag/UpdateDelayed.cpp): once per frame in which any BAG_UPDATE fired, after
+-- them all; held while out of the world, and fired once the world is entered.
+do
+    local dirty, in_world = false, false
+    local b = CreateFrame("Frame")
+    b:RegisterEvent("BAG_UPDATE")
+    b:RegisterEvent("PLAYER_ENTERING_WORLD")
+    b:RegisterEvent("PLAYER_LEAVING_WORLD")
+    b:SetScript("OnEvent", function()
+        if event == "BAG_UPDATE" then
+            dirty = true
+        elseif event == "PLAYER_ENTERING_WORLD" then
+            in_world = true
+        else
+            in_world = false
+        end
+    end)
+    b:SetScript("OnUpdate", function()
+        if dirty and in_world then
+            dirty = false
+            __classicapi_fire("BAG_UPDATE_DELAYED")
+        end
+    end)
+end

@@ -44,7 +44,7 @@ fn member_stats(
     fn differ<T: PartialEq + Default + Copy>(a: Option<T>, b: Option<T>) -> bool {
         a.unwrap_or_default() != b.unwrap_or_default()
     }
-    let mut push = |guid: u64, tag: u16, arg: u32| out.push(FieldNotice::Octo { guid, tag, arg });
+    let mut push = |guid: u64, tag: u16, arg: u32| out.push(FieldNotice::Octo { guid, tag, args: [arg, 0, 0] });
     let power = u32::from(new.power_type.unwrap_or(0));
     let mut power_moved = differ(old.cur_power, new.cur_power);
     let flips = old.status.unwrap_or(0) ^ new.status.unwrap_or(0);
@@ -108,7 +108,35 @@ fn signal(script: &mut UiScript, guid: u64, events: &[&str], rest: &[V]) {
 }
 
 fn notice_fired(script: &mut UiScript, notice: FieldNotice) {
-    if let FieldNotice::Octo { guid, tag, arg } = notice {
+    if let FieldNotice::Octo { guid, tag, args } = notice {
+        let arg = args[0];
+        use crate::field_watch::octo_tag;
+        let int = |v: u32| V::Int(i64::from(v));
+        match tag {
+            // `QUEST_ACCEPTED(questLogIndex, questID)` once the quest is in the log, which
+            // `ui/lua/unitevents.lua` finds (and waits for, on a cold quest cache).
+            octo_tag::QUEST_ACCEPTED => {
+                script.fire_event("CLASSICAPI_QUEST_ACCEPTED", vec![int(arg)]);
+                return;
+            }
+            octo_tag::QUEST_REMOVED => {
+                script.fire_event("QUEST_REMOVED", vec![int(arg)]);
+                return;
+            }
+            // The packet's first four uint32s less the constant: questID, experience, money.
+            // `PLAYER_EQUIPMENT_CHANGED(equipmentSlot, hasCurrent)`, after the inventory
+            // watcher's run at the seat (`src/player/Equipment.cpp`).
+            octo_tag::EQUIPMENT_CHANGED => {
+                script.fire_event("PLAYER_EQUIPMENT_CHANGED", vec![int(arg), V::Bool(args[1] != 0)]);
+                super::gear::equipment_changed(arg);
+                return;
+            }
+            octo_tag::QUEST_TURNED_IN => {
+                script.fire_event("QUEST_TURNED_IN", vec![int(args[0]), int(args[1]), int(args[2])]);
+                return;
+            }
+            _ => {}
+        }
         // A stats packet's signals reach every token naming the member, with no watcher of its
         // own (`0x515e50`, as the engine's record signals).
         let power = || type_token(arg as u16).map(|t| V::Str(t.to_string()));

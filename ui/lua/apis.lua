@@ -197,10 +197,7 @@ end
 
 -- ── C_NamePlate, C_NewItems, maps ────────────────────────────────────────────────────────────
 -- C_NamePlate is units2.rs.
-local N = ns("C_NewItems")
-def(N, "IsNewItem", function() return false end)
-def(N, "ClearAll", function() end)
-def(N, "RemoveNewItem", function() end)
+-- C_NewItems is newitems.rs.
 -- C_Map's zone reads and C_MapExplorationInfo are ui/map.rs.
 
 -- ── C_PaperDollInfo.GetInventorySlotInfoForInvSlot(slot) -> slot, texture, checkRelic, name ───

@@ -13,6 +13,7 @@ pub mod loads;
 pub mod loot;
 pub mod map;
 pub mod message_frame;
+pub mod newitems;
 pub mod player;
 pub mod reputation;
 pub mod soft;
@@ -162,6 +163,9 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "UNIT_POWER_UPDATE", "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER", "UNIT_CONNECTION",
         "UNIT_AREA_CHANGED", "UNIT_TARGET", "UNIT_SPELL_HASTE",
         "UNIT_IN_RANGE_UPDATE", "UNIT_DISTANCE_CHECK_UPDATE", "UNIT_VISIBILITY_CHANGED",
+        "CLASSICAPI_QUEST_ACCEPTED", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN",
+        "PLAYER_EQUIPMENT_CHANGED", "UPDATE_INVENTORY_DURABILITY", "WEAPON_SLOT_CHANGED",
+        "WEAPON_ENCHANT_CHANGED", "BAG_UPDATE_DELAYED", "BAG_NEW_ITEMS_UPDATED",
     ]);
     let g = lua.globals();
     // coroutine: ClassicAPI's coroutine/Library.cpp, 5.1's six functions over the client's 5.0
@@ -215,6 +219,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     sysinfo::install(lua)?;
     talents::install(lua)?;
     map::install(lua)?;
+    newitems::install(lua)?;
     // __classicapi_item_class(itemID) -> classID, subClassID, inventoryType, itemLevel, maxCount,
     // quality, off the item template cache; asks
     // for an uncached one, as GetItemInfo does.
