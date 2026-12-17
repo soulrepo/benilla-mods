@@ -115,8 +115,9 @@ test("ImportFile and ExportFile", { function()
     check("ExportFile wants exactly two arguments", not ok and string.find(err or "", "Usage: ExportFile", 1, true), err)
     ok, err = pcall(ImportFile, "a:b")
     check("ImportFile refuses a bad name", not ok and string.find(err or "", "Invalid or empty filename", 1, true), err)
-    ok, err = pcall(ExportFile, "..", "x")
-    check("ExportFile keeps inside Imports", not ok and string.find(err or "", "must remain inside Imports", 1, true), err)
+    -- With ".txt" appended, ".." is the plain file "...txt" inside Imports, as on Windows.
+    ExportFile("..", "dots")
+    check_eq("\"..\" is Imports/...txt", ImportFile(".."), "dots")
 end })
 
 test("ExecuteCustomLuaFile", { function()
