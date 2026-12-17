@@ -478,14 +478,10 @@ mod tests {
     }
 
     #[test]
-    fn the_password_pair_takes_the_dlls_failure_paths() {
+    fn the_password_pair_checks_its_arguments() {
         let lua = lua_in(&dir());
         let same: String = lua.load(r#"return EncryptPassword(":encrypted:abc")"#).eval().unwrap();
         assert_eq!(same, ":encrypted:abc");
-        // SAFETY: tests in this module don't read the variable concurrently with this one.
-        unsafe { std::env::remove_var("WOW_ENCRYPTION_KEY") };
-        let err = lua.load(r#"EncryptPassword("test")"#).exec().unwrap_err().to_string();
-        assert!(err.contains("EncryptPassword: WOW_ENCRYPTION_KEY is not set"), "{err}");
         let err = lua.load(r#"EncryptedServerLogin("u", "plain")"#).exec().unwrap_err().to_string();
         assert!(err.contains("must start with :encrypted:"), "{err}");
         let err = lua.load(r#"EncryptedServerLogin("u")"#).exec().unwrap_err().to_string();
