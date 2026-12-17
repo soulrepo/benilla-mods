@@ -1,0 +1,117 @@
+-- ClassicAPI's unit events that ride 1.12's own events.
+--
+-- UNIT_CONNECTION(unit, isConnected) for the group list (Group::MemberEvents' AddMemberSite and
+-- RaidRosterSite): a member whose online bit flipped as the list was stored, once per token
+-- naming it, after the roster is in place. A stats packet's flips are app/unitevents.rs's; both
+-- keep the bits below current, so neither fires a flip the other did.
+--
+-- UNIT_POWER_UPDATE / UNIT_POWER_FREQUENT ("player", "COMBO_POINTS") beside 1.12's own
+-- PLAYER_COMBO_POINTS (target/ComboPoints.cpp: an observer on the same byte).
+
+local online = {}   -- guid -> last known online bit
+
+local function each_token(guid, f)
+    local tokens = { __classicapi_unit_tokens(guid) }
+    for i = 1, table.getn(tokens) do f(tokens[i]) end
+end
+
+local function scan(prefix, n)
+    for i = 1, n do
+        local unit = prefix .. i
+        local guid = UnitGUID(unit)
+        if guid then
+            local now = UnitIsConnected(unit) and true or false
+            local was = online[guid]
+            online[guid] = now
+            if was ~= nil and was ~= now then
+                each_token(guid, function(t) __classicapi_fire("UNIT_CONNECTION", t, now) end)
+            end
+        end
+    end
+end
+
+local f = CreateFrame("Frame")
+f:RegisterEvent("PARTY_MEMBERS_CHANGED")
+f:RegisterEvent("RAID_ROSTER_UPDATE")
+f:RegisterEvent("UNIT_CONNECTION")
+f:RegisterEvent("PLAYER_COMBO_POINTS")
+f:RegisterEvent("PLAYER_ENTERING_WORLD")
+f:SetScript("OnEvent", function()
+    if event == "UNIT_CONNECTION" then
+        local guid = UnitGUID(arg1)
+        if guid then online[guid] = arg2 and true or false end
+    elseif event == "PLAYER_COMBO_POINTS" then
+        __classicapi_fire("UNIT_POWER_UPDATE", "player", "COMBO_POINTS")
+        __classicapi_fire("UNIT_POWER_FREQUENT", "player", "COMBO_POINTS")
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        online = {}
+        scan("party", 4)
+        scan("raid", 40)
+    elseif GetNumRaidMembers() > 0 then
+        scan("raid", 40)
+    else
+        scan("party", 4)
+    end
+end)
+
+-- UNIT_IN_RANGE_UPDATE(unit, isInRange) and UNIT_DISTANCE_CHECK_UPDATE(unit, isInDistance), as
+-- Unit::PolledEvent polls them every frame: the units are the tokens frames named with
+-- RegisterUnitEvent for the event (a plain RegisterEvent names none); the answer is kept per
+-- GUID, its first check fires and later ones fire on a change; a fire goes out once per token
+-- naming the GUID then. The answers are cleared behind every loading screen.
+--
+-- In range is UnitInRange's first return (Unit::Range::InRange). In distance is within 250 yards
+-- for you and the group's units (Group::Roster::IsGroupUnit), any other unit being in distance,
+-- as is a unit with no position.
+
+local function is_group_unit(unit)
+    if UnitIsUnit(unit, "player") or UnitIsUnit(unit, "pet") then return true end
+    if UnitInParty(unit) or UnitInRaid(unit) then return true end
+    for i = 1, 4 do if UnitIsUnit(unit, "partypet" .. i) then return true end end
+    for i = 1, GetNumRaidMembers() do
+        if UnitIsUnit(unit, "raidpet" .. i) then return true end
+    end
+    return false
+end
+
+local function in_range(unit)
+    local yes = UnitInRange(unit)
+    return yes and true or false
+end
+
+local function in_distance(unit)
+    if not is_group_unit(unit) or UnitIsUnit(unit, "player") then return true end
+    local d = __unitxp_distance and __unitxp_distance("player", unit, "Gaussian")
+    if not d then return true end
+    return d * d < 62500
+end
+
+local polled = {
+    { event = "UNIT_IN_RANGE_UPDATE", check = in_range, answers = {} },
+    { event = "UNIT_DISTANCE_CHECK_UPDATE", check = in_distance, answers = {} },
+}
+
+local poll = CreateFrame("Frame")
+poll:RegisterEvent("PLAYER_ENTERING_WORLD")
+poll:RegisterEvent("PLAYER_LEAVING_WORLD")
+poll:SetScript("OnEvent", function()
+    for _, p in ipairs(polled) do p.answers = {} end
+    if event == "PLAYER_LEAVING_WORLD" then poll:Hide() else poll:Show() end
+end)
+poll:SetScript("OnUpdate", function()
+    for _, p in ipairs(polled) do
+        local units = { __classicapi_unit_event_units(p.event) }
+        local seen = {}
+        for i = 1, table.getn(units) do
+            local guid = UnitGUID(units[i])
+            if guid and not seen[guid] then
+                seen[guid] = true
+                local now = p.check(units[i])
+                if p.answers[guid] ~= now then
+                    p.answers[guid] = now
+                    each_token(guid, function(t) __classicapi_fire(p.event, t, now) end)
+                end
+            end
+        end
+    end
+end)

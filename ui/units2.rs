@@ -70,6 +70,33 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
+    // __classicapi_unit_event_units(event) -> unit, ...: every unit any frame's RegisterUnitEvent
+    // named for `event`, each once (the units a polled event checks, Unit::PolledEvent).
+    lua.globals().set(
+        "__classicapi_unit_event_units",
+        lua.create_function(|lua, event: String| {
+            let mut out: Vec<String> = Vec::new();
+            if let Ok(m) = crate::script::tick::OCTO_UNIT_EVENTS.read() {
+                for rows in m.iter().flat_map(|m| m.values()) {
+                    for (e, units) in rows {
+                        if !e.eq_ignore_ascii_case(&event) {
+                            continue;
+                        }
+                        for u in units {
+                            if !out.iter().any(|o| o.eq_ignore_ascii_case(u)) {
+                                out.push(u.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            let values = out
+                .into_iter()
+                .map(|u| lua.create_string(&u).map(mlua::Value::String))
+                .collect::<mlua::Result<Vec<_>>>()?;
+            Ok(mlua::MultiValue::from_iter(values))
+        })?,
+    )?;
     lua.globals().set(
         "__classicapi_unit_event_clear",
         lua.create_function(|lua, (frame, event): (mlua::Table, Option<String>)| {

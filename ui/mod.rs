@@ -110,6 +110,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("basics2.lua", include_str!("lua/basics2.lua")),
     ("basics3.lua", include_str!("lua/basics3.lua")),
     ("totems.lua", include_str!("lua/totems.lua")),
+    ("unitevents.lua", include_str!("lua/unitevents.lua")),
     ("quests.lua", include_str!("lua/quests.lua")),
     ("tradelinks.lua", include_str!("lua/tradelinks.lua")),
     ("calls.lua", include_str!("lua/calls.lua")),
@@ -158,6 +159,9 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "ITEM_DATA_LOAD_RESULT", "GET_ITEM_INFO_RECEIVED", "CREATURE_DATA_LOAD_RESULT",
         "GAMEOBJECT_DATA_LOAD_RESULT", "SPELL_DATA_LOAD_RESULT", "INSTANCE_ENCOUNTER_ENGAGE_UNIT", "USER_WAYPOINT_UPDATED",
         "NAME_PLATE_CREATED", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED",
+        "UNIT_POWER_UPDATE", "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER", "UNIT_CONNECTION",
+        "UNIT_AREA_CHANGED", "UNIT_TARGET", "UNIT_SPELL_HASTE",
+        "UNIT_IN_RANGE_UPDATE", "UNIT_DISTANCE_CHECK_UPDATE", "UNIT_VISIBILITY_CHANGED",
     ]);
     let g = lua.globals();
     // coroutine: ClassicAPI's coroutine/Library.cpp, 5.1's six functions over the client's 5.0

@@ -28,6 +28,7 @@ mod charcvars;
 mod stats;
 mod sysinfo;
 mod tradelinks;
+mod unitevents;
 
 pub(crate) use spellinfo::ClassicapiLive;
 
@@ -63,6 +64,7 @@ pub(crate) fn build(app: &mut App) {
     lockout::build(app);
     auras::build(app);
     plates::build(app);
+    unitevents::build(app);
 }
 
 /// Hand `GetSpellInfo` the client's Spell.dbc, once, when the spell catalogs have loaded.
