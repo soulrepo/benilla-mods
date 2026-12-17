@@ -29,6 +29,7 @@ pub(crate) fn build(app: &mut App) {
         .net_handler(K::QuestGreeting, quest_dialog);
     if let Some(home) = crate::local_state::home() {
         benilla_ui::script::octo_mods::nampower::files::set_custom_dir(home.join("CustomData"));
+        benilla_ui::script::octo_mods::nampower::files::set_imports_dir(home.join("Imports"));
     }
     if let Ok(mut h) = crate::ui_unit::field_events::OCTO_UNIT_SIGNAL.write() {
         *h = Some(unit_signal);

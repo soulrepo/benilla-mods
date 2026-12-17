@@ -6,6 +6,7 @@
 //! a version turns those on before the events and spell queue they need exist here.
 
 pub mod cooldown;
+pub mod crypt;
 pub mod data;
 pub mod files;
 pub mod inventory;
@@ -13,7 +14,7 @@ pub mod scripts;
 pub mod spell;
 pub mod unitdata;
 
-use mlua::{Lua, Value};
+use mlua::{Lua, MultiValue, Value};
 
 use crate::script::Model;
 
@@ -48,6 +49,10 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     scripts::install(lua)?;
     data::install(lua)?;
     unitdata::install(lua)?;
+
+    // StartItemExport(): sets the export going (`items.cpp`); the DLL's per-frame step,
+    // `ProcessItemExport`, is commented out in `main.cpp`, so nothing more ever happens.
+    lua.globals().set("StartItemExport", lua.create_function(|_, _: MultiValue| Ok(()))?)?;
 
     // GetUnitField(unit, field[, copy]): one descriptor field (UNIT_FIELDS.md); nil for a unit with
     // no object; "Unknown field name" for a name nampower does not have.
@@ -93,6 +98,11 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.load(*src).set_name(format!("@nampower\\{name}")).exec()?;
     }
     Ok(())
+}
+
+/// The login screens' VM: the file functions and the password pair (`files::install_glue`).
+pub(crate) fn install_glue(lua: &Lua) -> mlua::Result<()> {
+    files::install_glue(lua)
 }
 
 /// A unit whose descriptor was never published (the addon test VM, which seats auras but no
