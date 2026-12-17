@@ -43,6 +43,11 @@ fn install_common(lua: &Lua) -> mlua::Result<()> {
     g.set("SUPERWOW_VERSION", SUPERWOW_VERSION)?;
     g.set("SUPERWOW_STRING", SUPERWOW_STRING)?;
 
+    // nampower registers its own ImportFile/ExportFile after the client's tables, where SuperWoW
+    // put its pair, so with both mods built in nampower's (installed first) are the ones kept.
+    if !matches!(g.get::<Value>("ImportFile")?, Value::Nil) {
+        return Ok(());
+    }
     // ImportFile(name) -> the text of Imports/<name>.txt, nil when there is none.
     g.set(
         "ImportFile",
