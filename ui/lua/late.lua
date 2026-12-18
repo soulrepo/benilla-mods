@@ -73,8 +73,113 @@ function GetCurrentChatEvent()
     return nil
 end
 
--- IsSpellOverlayed(spellID): the later clients' proc glow; 1.12 has none.
-IsSpellOverlayed = IsSpellOverlayed or function() return false end
+-- The spell activation overlay (spell/ActivationOverlay.cpp): 4.3.4's proc alerts and button
+-- glows from 1.12's sources. The engine's reactive list (AttributesEx4 0x200: Overpower, Revenge,
+-- Execute, ...) glows every book spell with a usable entry's name; two aura rows show art, and
+-- Shadow Trance glows the warlock spells with family flag 0x1 (Shadow Bolt). Recomputed at the
+-- usable refresh, the player's aura changes and a book change; on entering the world, HIDE with no
+-- spell, SHOW again for each active row, then the glows reconciled.
+do
+    local ROWS = {
+        { id = 17941, texture = "Textures\\SpellActivationOverlays\\Nightfall", mask = 1 },
+        { id = 16870, texture = "Textures\\SpellActivationOverlays\\Natures_Grace", mask = 0 },
+    }
+    local LEFT_RIGHT = 9
+    local shown, glowing, glow_set = {}, {}, {}
+    local function active_rows()
+        local on = {}
+        local n = 1
+        while true do
+            local a = C_UnitAuras.GetAuraDataByIndex("player", n, "HELPFUL")
+            if not a then break end
+            for i = 1, table.getn(ROWS) do
+                if a.spellId == ROWS[i].id then on[i] = true end
+            end
+            n = n + 1
+        end
+        return on
+    end
+    local function targets(on)
+        local names, masks = {}, {}
+        for _, id in ipairs({ __classicapi_reactive_usable() }) do
+            local name = C_Spell.GetSpellName(id)
+            if name then names[name] = true end
+        end
+        for i = 1, table.getn(ROWS) do
+            if on[i] and ROWS[i].mask ~= 0 then
+                table.insert(masks, { __classicapi_spell_family(ROWS[i].id) or 0, ROWS[i].mask })
+            end
+        end
+        local out, seen = {}, {}
+        local i = 1
+        while true do
+            local name, rank = GetSpellName(i, "spell")
+            if not name then break end
+            local id = __nampower_id and __nampower_id(name, rank or "")
+            if id and not seen[id] then
+                local glow = names[name] or false
+                for _, m in ipairs(masks) do
+                    glow = glow or __classicapi_fits_family(id, m[1], m[2], 0)
+                end
+                if glow then seen[id] = true; table.insert(out, id) end
+            end
+            i = i + 1
+        end
+        table.sort(out)
+        return out
+    end
+    local function step(enter)
+        local on = active_rows()
+        if enter then
+            __classicapi_fire("SPELL_ACTIVATION_OVERLAY_HIDE")
+            shown = {}
+        end
+        for i = 1, table.getn(ROWS) do
+            local r = ROWS[i]
+            if on[i] and not shown[i] then
+                __classicapi_fire("SPELL_ACTIVATION_OVERLAY_SHOW", r.id, r.texture, LEFT_RIGHT, 1, 255, 255, 255)
+            elseif not on[i] and shown[i] then
+                __classicapi_fire("SPELL_ACTIVATION_OVERLAY_HIDE", r.id)
+            end
+        end
+        shown = on
+        local was = glow_set
+        glowing = targets(on)
+        glow_set = {}
+        for _, id in ipairs(glowing) do glow_set[id] = true end
+        local stopped = {}
+        for id in pairs(was) do if not glow_set[id] then table.insert(stopped, id) end end
+        table.sort(stopped)
+        for _, id in ipairs(stopped) do __classicapi_fire("SPELL_ACTIVATION_OVERLAY_GLOW_HIDE", id) end
+        for _, id in ipairs(glowing) do
+            if not was[id] then __classicapi_fire("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", id) end
+        end
+    end
+    local busy, again, again_enter = false, false, false
+    local function reconcile(enter)
+        if busy then again = true; again_enter = again_enter or enter; return end
+        busy = true
+        step(enter)
+        while again do
+            local e = again_enter
+            again, again_enter = false, false
+            step(e)
+        end
+        busy = false
+    end
+    IsSpellOverlayed = function(id) return glow_set[tonumber(id) or 0] == true end
+    C_SpellActivationOverlay = C_SpellActivationOverlay or {}
+    C_SpellActivationOverlay.IsSpellOverlayed = IsSpellOverlayed
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("SPELL_UPDATE_USABLE")
+    f:RegisterEvent("UNIT_AURA")
+    f:RegisterEvent("SPELLS_CHANGED")
+    f:RegisterEvent("PLAYER_ENTERING_WORLD")
+    f:SetScript("OnEvent", function()
+        if event == "UNIT_AURA" and arg1 ~= "player" then return end
+        reconcile(event == "PLAYER_ENTERING_WORLD")
+    end)
+end
 
 -- DirtiableMixin: MarkDirty defers the dirty method to the next frame, once however many marks.
 DirtiableMixin = DirtiableMixin or {}
@@ -144,7 +249,7 @@ INVSLOT_RANGED = INVSLOT_RANGED or 18
 INVSLOT_TABARD = INVSLOT_TABARD or 19
 
 -- UnitHasIncomingResurrection(unit): 1.12 sends no resurrection-pending state.
-UnitHasIncomingResurrection = UnitHasIncomingResurrection or function() return false end
+-- UnitHasIncomingResurrection(unit) is casts.lua's.
 
 -- UnitPower(unit [, powerType]) / UnitPowerMax: the unit's own power type is what 1.12 sends
 -- (UnitMana); another type reads 0.
@@ -247,11 +352,71 @@ do
     end
 end
 
--- C_SwingTimer: PLAYER_SWING comes from the combat log (combatlog.lua). No range check is made
--- here, which the API answers as nil ("no check could be made", not out of range).
+-- C_SwingTimer: PLAYER_SWING comes from the combat log (combatlog.lua). The range check is
+-- combat/SwingRange.cpp's: nil with no weapon for the swing type, no target or one I cannot
+-- attack; melee by the server's 2D reach (UnitXP's meleeAutoAttack meter), ranged by the range of
+-- the attack the ranged weapon makes. PLAYER_SWING_RANGE_UPDATE(swingType, isInRange,
+-- checksRange) fires when an enabled type's answer changes, polled each frame.
 C_SwingTimer = C_SwingTimer or {}
-C_SwingTimer.EnableRangeCheck = C_SwingTimer.EnableRangeCheck or function() end
-C_SwingTimer.IsTargetWithinSwingRange = C_SwingTimer.IsTargetWithinSwingRange or function() return nil end
+do
+    local SUBCLASS_PROBE = { Wands = { 5019 }, Bows = { 75, 2480 }, Guns = { 75, 7918 },
+        Crossbows = { 75, 7919 }, Thrown = { 2764 } }
+    local function ranged_probe()
+        local link = GetInventoryItemLink("player", 18)
+        local id = link and tonumber(string.match(link, "item:(%d+)"))
+        if not id then return nil end
+        local _, _, _, _, _, _, sub = GetItemInfo(id)
+        local probes = sub and SUBCLASS_PROBE[sub]
+        if not probes then return nil end
+        for i = 1, table.getn(probes) do
+            if IsSpellKnown and IsSpellKnown(probes[i]) then return probes[i] end
+        end
+        return probes[table.getn(probes)]
+    end
+    local function evaluate(kind)
+        if kind == 2 then
+            local speed = UnitRangedDamage("player")
+            if not speed or speed <= 0 then return nil end
+        else
+            local mh, oh = UnitAttackSpeed("player")
+            if (kind == 0 and not mh) or (kind == 1 and not oh) then return nil end
+        end
+        if not UnitExists("target") or not UnitCanAttack("player", "target") then return nil end
+        if kind ~= 2 then
+            local d = __unitxp_distance and __unitxp_distance("player", "target", "meleeAutoAttack")
+            if not d then return nil end
+            return d <= 0
+        end
+        local probe = ranged_probe()
+        if not probe or not IsSpellInRange then return nil end
+        local ok, r = pcall(IsSpellInRange, probe, "target")
+        if not ok or r == nil then return nil end
+        return r == 1 or r == true
+    end
+    local enabled, last = {}, {}
+    C_SwingTimer.EnableRangeCheck = function(kind, enable)
+        if type(kind) ~= "number" then error("Usage: C_SwingTimer.EnableRangeCheck(swingType, enable)", 2) end
+        if kind < 0 or kind > 2 then return end
+        enabled[kind] = enable and true or nil
+        if enable then last[kind] = evaluate(kind) else last[kind] = nil end
+    end
+    C_SwingTimer.IsTargetWithinSwingRange = function(kind)
+        if type(kind) ~= "number" or kind < 0 or kind > 2 then return nil end
+        return evaluate(kind)
+    end
+    local f = CreateFrame("Frame")
+    f:SetScript("OnUpdate", function()
+        for kind = 0, 2 do
+            if enabled[kind] then
+                local now = evaluate(kind)
+                if now ~= last[kind] then
+                    last[kind] = now
+                    __classicapi_fire("PLAYER_SWING_RANGE_UPDATE", kind, now, now ~= nil)
+                end
+            end
+        end
+    end)
+end
 
 -- StatusBar:SetTimerDuration(duration [, interpolation [, direction]]): the bar follows a
 -- C_DurationUtil duration every frame, filling with the time gone (ElapsedTime, 0) or the time

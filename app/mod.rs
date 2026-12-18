@@ -69,6 +69,11 @@ pub(crate) fn build(app: &mut App) {
     unitevents::build(app);
     gear::build(app);
     inputevents::build(app);
+    if let Ok(mut h) = crate::ui_action::reactive::OCTO_REACTIVE_REFRESHED.write() {
+        *h = Some(|usable| {
+            *benilla_ui::script::octo_mods::classicapi::spell::REACTIVE_USABLE.lock().unwrap() = usable.to_vec();
+        });
+    }
 }
 
 /// Hand `GetSpellInfo` the client's Spell.dbc, once, when the spell catalogs have loaded.
@@ -109,6 +114,10 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
                     )
                 }),
                 effect_mechanics: d.effect_mechanic,
+                prevention_type: d.prevention_type,
+                trigger_spells: d.effect_trigger_spell,
+                family: (d.spell_family, d.spell_family_flags),
+                mechanic: d.mechanic,
                 equipped: (
                     d.equipped_item_class,
                     d.equipped_item_subclass_mask,

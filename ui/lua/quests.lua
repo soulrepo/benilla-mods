@@ -55,10 +55,10 @@ end
 -- School lockouts (CLASSICAPI_SCHOOL_LOCK from app/lockout.rs): C_LossOfControl.GetSchoolLockout
 -- ([filterMask]) -> lockedMask[, seconds until every locked school is clear].
 do
-    local ends = {}   -- school index -> GetTime() end
+    local ends, starts = {}, {}   -- school index -> GetTime() end and start
     local l = CreateFrame("Frame")
     l:RegisterEvent("CLASSICAPI_SCHOOL_LOCK")
-    l:SetScript("OnEvent", function() ends[arg1] = GetTime() + (arg2 or 0) / 1000 end)
+    l:SetScript("OnEvent", function() starts[arg1] = GetTime(); ends[arg1] = GetTime() + (arg2 or 0) / 1000 end)
     C_LossOfControl = C_LossOfControl or {}
     C_LossOfControl.GetSchoolLockout = function(filter)
         filter = tonumber(filter) or 0
@@ -76,6 +76,138 @@ do
         return locked, longest
     end
     GetSchoolLockout = GetSchoolLockout or C_LossOfControl.GetSchoolLockout
+
+    -- The loss-of-control list (lossofcontrol/Info.cpp): live school lockouts, then each
+    -- control-loss effect of my debuffs in UnitDebuff's order, kept once a frame the way 3.80.2's
+    -- insert keeps it. LOSS_OF_CONTROL_ADDED("player", index) at each insert (a refresh only
+    -- when its end moved later), LOSS_OF_CONTROL_UPDATE("player") once in a frame that changed it.
+    local TYPES = {
+        [1] = { "POSSESS", 5, 2 }, [2] = { "CONFUSE", 5, 2 }, [3] = { "CHARM", 5, 2 },
+        [4] = { "FEAR", 5, 2 }, [5] = { "STUN", 5, 2 }, [6] = { "PACIFY", 3, 1 },
+        [7] = { "ROOT", 1, 0 }, [8] = { "SILENCE", 3, 1 }, [9] = { "PACIFYSILENCE", 4, 1 },
+        [10] = { "DISARM", 3, 1 }, [11] = { "SCHOOL_INTERRUPT", 2, 1 },
+    }
+    local MECHANICS = { "Charm", "Disorient", "Disarm", "Distract", "Fear", "Death Grip/Knockback",
+        "Root", "Pacify", "Silence", "Sleep", "Snare", "Stun", "Freeze", "Incapacitate", "Bleed",
+        "Provoke", "Polymorph", "Banish", "HW: Shield", "Shackle Undead", "Mounted", "Encounter 0",
+        "Turn Undead", "Horror", "Invulnerability", "Interrupt", "Daze", "Discovery (alchemy)",
+        "Magical Immunity", "Sap", "Enrage", "Wound", "Encounter 1", "Encounter 2", "Encounter 3",
+        "Taunt" }
+    local function display_text(e)
+        local name = MECHANICS[e.mechanic] or TYPES[e.type][1]
+        local key = "LOSS_OF_CONTROL_DISPLAY_" .. string.gsub(string.upper(name), "[^A-Z]", "_")
+        local v = getglobal(key)
+        if type(v) ~= "string" or v == "" then return key end
+        return v
+    end
+    local list = {}
+    local function same(a, b) return a.slot == b.slot and a.effect == b.effect and a.spell == b.spell end
+    local function reached(t, at) return at and t >= at end
+    local function collect()
+        local out, now = {}, GetTime()
+        for s = 0, 6 do
+            local e = ends[s]
+            if e and e > now then
+                table.insert(out, { type = 11, spell = 0, slot = -1, effect = s, mechanic = 0,
+                    school = 2 ^ s, endT = e, dur = e - (starts[s] or now) })
+            end
+        end
+        local n = 1
+        while true do
+            local a = C_UnitAuras.GetAuraDataByIndex("player", n, "HARMFUL")
+            if not a then break end
+            if a.spellId then
+                local fx = { __classicapi_control_effects(a.spellId) }
+                local endT = (a.expirationTime and a.expirationTime > 0) and a.expirationTime or nil
+                local dur = (endT and a.duration) or nil
+                for i = 1, table.getn(fx), 3 do
+                    table.insert(out, { type = fx[i + 1], spell = a.spellId, slot = n, effect = fx[i],
+                        mechanic = fx[i + 2], school = 0, endT = endT, dur = dur,
+                        instance = a.auraInstanceID })
+                end
+            end
+            n = n + 1
+        end
+        return out
+    end
+    local function insert(e)
+        local t = TYPES[e.type]
+        if t[3] == 2 then
+            for i = 1, table.getn(list) do
+                local o = list[i]
+                local ot = TYPES[o.type]
+                if ot[2] < t[2] or ot[3] ~= 2 or (ot[2] == t[2] and o.endT and not reached(o.endT, e.endT or 0)) then
+                    table.insert(list, i, e)
+                    return i
+                end
+            end
+        end
+        table.insert(list, e)
+        return table.getn(list)
+    end
+    local function index_of(e)
+        for i = 1, table.getn(list) do if same(list[i], e) then return i end end
+    end
+    local tick = CreateFrame("Frame")
+    tick:SetScript("OnUpdate", function()
+        if not UnitExists("player") then return end
+        local now_list, t = collect(), GetTime()
+        local changed = false
+        local i = 1
+        while i <= table.getn(list) do
+            local live = false
+            for _, e in ipairs(now_list) do live = live or same(list[i], e) end
+            if live then i = i + 1 else table.remove(list, i); changed = true end
+        end
+        for _, e in ipairs(now_list) do
+            local at = index_of(e)
+            if not at then
+                if not (e.endT and reached(t, e.endT)) then
+                    local idx = insert(e)
+                    changed = true
+                    __classicapi_fire("LOSS_OF_CONTROL_ADDED", "player", idx)
+                end
+            else
+                local old = list[at]
+                if not (e.endT == nil and old.endT and reached(t, old.endT))
+                    and not (old.endT == e.endT and old.dur == e.dur and old.instance == e.instance) then
+                    table.remove(list, at)
+                    local idx = insert(e)
+                    changed = true
+                    if not reached(old.endT or 0, e.endT or 0) then
+                        __classicapi_fire("LOSS_OF_CONTROL_ADDED", "player", idx)
+                    end
+                end
+            end
+        end
+        if changed then __classicapi_fire("LOSS_OF_CONTROL_UPDATE", "player") end
+    end)
+    local function data(e)
+        if not e then return nil end
+        local t = TYPES[e.type]
+        local d = { locType = t[1], spellID = e.spell, displayText = display_text(e),
+            iconTexture = (e.spell ~= 0 and C_Spell.GetSpellTexture(e.spell)) or "",
+            lockoutSchool = e.school, priority = t[2], displayType = t[3],
+            auraInstanceID = e.instance }
+        if e.endT then
+            d.startTime = e.endT - (e.dur or 0)
+            d.timeRemaining = math.max(0, e.endT - GetTime())
+            d.duration = e.dur
+        end
+        return d
+    end
+    local function is_player(unit) return unit and UnitIsUnit(unit, "player") end
+    C_LossOfControl.GetActiveLossOfControlDataCount = function() return table.getn(list) end
+    C_LossOfControl.GetActiveLossOfControlDataCountByUnit = function(unit)
+        return is_player(unit) and table.getn(list) or 0
+    end
+    C_LossOfControl.GetActiveLossOfControlData = function(index)
+        return data(list[tonumber(index) or 0])
+    end
+    C_LossOfControl.GetActiveLossOfControlDataByUnit = function(unit, index)
+        if not is_player(unit) then return nil end
+        return data(list[tonumber(index) or 0])
+    end
 end
 
 -- The quest cache (ui/links.rs): RequestLoadQuestByID asks for a quest as the quest log does,

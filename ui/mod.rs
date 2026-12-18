@@ -168,7 +168,9 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "WEAPON_ENCHANT_CHANGED", "BAG_UPDATE_DELAYED", "BAG_NEW_ITEMS_UPDATED",
         "PLAYER_STARTED_MOVING", "PLAYER_STOPPED_MOVING", "PLAYER_STARTED_LOOKING", "PLAYER_STOPPED_LOOKING",
         "GLOBAL_MOUSE_DOWN", "GLOBAL_MOUSE_UP", "PLAYER_MOUNT_DISPLAY_CHANGED", "HEARTHSTONE_BOUND",
-        "MAP_EXPLORATION_UPDATED", "UI_SCALE_CHANGED",
+        "MAP_EXPLORATION_UPDATED", "UI_SCALE_CHANGED", "ACTION_USABLE_CHANGED", "INCOMING_RESURRECT_CHANGED",
+        "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE",
+        "SPELL_ACTIVATION_OVERLAY_SHOW", "SPELL_ACTIVATION_OVERLAY_HIDE", "LOSS_OF_CONTROL_ADDED", "LOSS_OF_CONTROL_UPDATE",
     ]);
     let g = lua.globals();
     // coroutine: ClassicAPI's coroutine/Library.cpp, 5.1's six functions over the client's 5.0
@@ -196,6 +198,17 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 })
                 .collect();
             crate::script::tick::fire_event_into(lua, &event, args);
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_fire_table(event, t): raise an event whose one argument is the table `t` (a
+    // list refilled for every fire, as ACTION_USABLE_CHANGED's).
+    g.set(
+        "__classicapi_fire_table",
+        lua.create_function(|lua, (event, t): (String, mlua::Table)| {
+            const KEY: &str = "classicapi.fire_table";
+            lua.set_named_registry_value(KEY, t)?;
+            crate::script::tick::fire_event_into(lua, &event, vec![crate::script::ScriptValue::Registry(KEY)]);
             Ok(())
         })?,
     )?;

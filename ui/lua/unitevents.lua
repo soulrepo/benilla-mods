@@ -176,3 +176,48 @@ do
         end
     end)
 end
+
+-- ACTION_USABLE_CHANGED(changes) (action/UsableChanged.cpp): after a bulk usable refresh's
+-- ACTIONBAR_UPDATE_USABLE, the slots whose usable / noMana pair changed, as { slot, usable,
+-- noMana } entries in one list refilled for every fire. The pairs the bar's cache held are kept
+-- here; a single slot's refresh (ACTIONBAR_SLOT_CHANGED) stores its pair without the event.
+-- Deviation: it fires from this frame's ACTIONBAR_UPDATE_USABLE handler, so a frame registered
+-- after this one sees it before its own ACTIONBAR_UPDATE_USABLE.
+do
+    local usable, nomana = {}, {}
+    local list = {}
+    local function pair(slot)
+        local u, n = IsUsableAction(slot)
+        return u and true or false, n and true or false
+    end
+    local function seat()
+        for slot = 1, 120 do usable[slot], nomana[slot] = pair(slot) end
+    end
+    local a = CreateFrame("Frame")
+    a:RegisterEvent("ACTIONBAR_UPDATE_USABLE")
+    a:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
+    a:RegisterEvent("PLAYER_ENTERING_WORLD")
+    a:SetScript("OnEvent", function()
+        if event == "PLAYER_ENTERING_WORLD" then
+            seat()
+        elseif event == "ACTIONBAR_SLOT_CHANGED" then
+            local slot = arg1
+            if slot and slot >= 1 and slot <= 120 then usable[slot], nomana[slot] = pair(slot) end
+        else
+            local n = 0
+            for slot = 1, 120 do
+                local u, m = pair(slot)
+                if u ~= usable[slot] or m ~= nomana[slot] then
+                    usable[slot], nomana[slot] = u, m
+                    n = n + 1
+                    local e = list[n]
+                    if type(e) ~= "table" then e = {}; list[n] = e end
+                    e.slot, e.usable, e.noMana = slot, u, m
+                end
+            end
+            for i = table.getn(list), n + 1, -1 do list[i] = nil end
+            table.setn(list, n)
+            if n > 0 then __classicapi_fire_table("ACTION_USABLE_CHANGED", list) end
+        end
+    end)
+end

@@ -41,6 +41,72 @@ pub struct SpellRow {
     pub equipped: (i32, u32, u32),
     /// `EffectMechanic[3]`: each effect's `SpellMechanic.dbc` id, 0 for none.
     pub effect_mechanics: [u32; 3],
+    /// `PreventionType`: 1 silence, 2 pacify.
+    pub prevention_type: u32,
+    /// `EffectTriggerSpell[3]`.
+    pub trigger_spells: [u32; 3],
+    /// `SpellFamilyName` and `SpellFamilyFlags`.
+    pub family: (u32, u64),
+    /// `Mechanic`: the spell's own, which an effect with none takes.
+    pub mechanic: u32,
+}
+
+/// The reactive spells the engine's list last called usable (`app/overlay.rs`).
+pub static REACTIVE_USABLE: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// `Spell::Interruptible`'s spell facts: the schools of the interrupt and silence effects a
+/// spell carries (one `TRIGGER_SPELL` hop followed, the triggered spell's school counting).
+fn stops(row: &SpellRow, follow: bool, out: &mut (u32, u32)) {
+    const INTERRUPT_CAST: u32 = 68;
+    const APPLY_AURA: u32 = 6;
+    const TRIGGER_SPELL: u32 = 64;
+    const MOD_SILENCE: u32 = 27;
+    for i in 0..3 {
+        match row.effects[i] {
+            INTERRUPT_CAST => out.0 |= row.school_mask,
+            APPLY_AURA if row.auras[i].0 == MOD_SILENCE => out.1 |= row.school_mask,
+            TRIGGER_SPELL if follow && row.trigger_spells[i] != 0 => {
+                if let Some(t) = self::row(row.trigger_spells[i]) {
+                    stops(t, false, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `__classicapi_spell_stops(id) -> interruptSchools, silenceSchools`.
+fn spell_stops(id: u32) -> (u32, u32) {
+    let mut out = (0, 0);
+    if let Some(r) = row(id) {
+        stops(r, true, &mut out);
+    }
+    out
+}
+
+/// `__classicapi_cast_strip(id, interrupt, silence) -> interrupt, silence`: the schools left
+/// once an aura `id` the caster has strips what it makes the caster immune to.
+fn cast_strip(id: u32, mut cap: (u32, u32)) -> (u32, u32) {
+    const INTERRUPT_CAST: i32 = 68;
+    const MOD_SILENCE: i32 = 27;
+    const MECHANIC_SILENCE: i32 = 9;
+    const MECHANIC_INTERRUPT: i32 = 26;
+    let Some(r) = row(id) else { return cap };
+    for &(aura, misc, _) in &r.auras {
+        match aura {
+            // SPELL_AURA_EFFECT_IMMUNITY, STATE_IMMUNITY, SCHOOL_IMMUNITY, MECHANIC_IMMUNITY.
+            37 if misc == INTERRUPT_CAST => cap.0 = 0,
+            38 if misc == MOD_SILENCE => cap.1 = 0,
+            39 => {
+                cap.0 &= !(misc as u32);
+                cap.1 &= !(misc as u32);
+            }
+            77 if misc == MECHANIC_INTERRUPT => cap.0 = 0,
+            77 if misc == MECHANIC_SILENCE => cap.1 = 0,
+            _ => {}
+        }
+    }
+    cap
 }
 
 struct Table {
@@ -260,6 +326,68 @@ fn spell_link(id: u32) -> Option<String> {
 }
 
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+    lua.globals().set("__classicapi_spell_stops", lua.create_function(|_, id: u32| Ok(spell_stops(id)))?)?;
+    lua.globals().set(
+        "__classicapi_cast_strip",
+        lua.create_function(|_, (id, i, s): (u32, u32, u32)| Ok(cast_strip(id, (i, s))))?,
+    )?;
+    // __classicapi_spell_resurrects(id): a resurrect effect, RESURRECT (18) or RESURRECT_NEW (113).
+    lua.globals().set(
+        "__classicapi_spell_resurrects",
+        lua.create_function(|_, id: u32| Ok(row(id).is_some_and(|r| r.effects.iter().any(|&e| e == 18 || e == 113))))?,
+    )?;
+    // __classicapi_reactive_usable() -> spellID...: the reactive list's usable entries.
+    lua.globals().set(
+        "__classicapi_reactive_usable",
+        lua.create_function(|_, ()| Ok(mlua::Variadic::from_iter(REACTIVE_USABLE.lock().unwrap().iter().copied())))?,
+    )?;
+    // __classicapi_fits_family(id, family, flagsLo, flagsHi): the spell is of the family with any
+    // of the flags (`IsFitToFamily`).
+    lua.globals().set(
+        "__classicapi_fits_family",
+        lua.create_function(|_, (id, family, lo, hi): (u32, u32, u32, u32)| {
+            let mask = u64::from(lo) | (u64::from(hi) << 32);
+            Ok(row(id).is_some_and(|r| r.family.0 == family && r.family.1 & mask != 0))
+        })?,
+    )?;
+    lua.globals().set(
+        "__classicapi_spell_family",
+        lua.create_function(|_, id: u32| Ok(row(id).map(|r| r.family.0)))?,
+    )?;
+    // __classicapi_control_effects(id) -> type, mechanic, ...: each effect whose aura is a loss
+    // of control (lossofcontrol/Info.cpp TypeForAura), its type and mechanic (the spell's when
+    // the effect has none), in effect order, with the effect index first: index, type, mechanic.
+    lua.globals().set(
+        "__classicapi_control_effects",
+        lua.create_function(|_, id: u32| {
+            let mut out = mlua::Variadic::new();
+            let Some(r) = row(id) else { return Ok(out) };
+            for i in 0..3 {
+                let t = match r.auras[i].0 {
+                    2 => 1,
+                    5 => 2,
+                    6 => 3,
+                    7 => 4,
+                    12 => 5,
+                    25 => 6,
+                    26 => 7,
+                    27 => 8,
+                    60 => 9,
+                    67 => 10,
+                    _ => continue,
+                };
+                let m = if r.effect_mechanics[i] != 0 { r.effect_mechanics[i] } else { r.mechanic };
+                out.push(i as u32);
+                out.push(t);
+                out.push(m);
+            }
+            Ok(out)
+        })?,
+    )?;
+    lua.globals().set(
+        "__classicapi_prevention",
+        lua.create_function(|_, id: u32| Ok(row(id).map(|r| r.prevention_type)))?,
+    )?;
     // C_Spell: the later clients' spell readers, by id or name, over Spell.dbc. Casting state and
     // cooldowns of other units are not known to this half yet: those answer nil.
     let c = lua.create_table()?;

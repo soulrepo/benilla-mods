@@ -19,10 +19,35 @@ local function fire(event, guid, cast, spell)
     each_token(guid, function(t) __classicapi_fire(event, t, castGUID, spell) end)
 end
 
+-- Incoming resurrections (unit/IncomingResurrection.cpp): a cast with a resurrect effect at a
+-- unit is pending on that unit until the cast ends, one per caster; each change fires
+-- INCOMING_RESURRECT_CHANGED to every token naming the target. Deviation: a corpse target is
+-- not mapped to its owner.
+local rez = {}   -- caster guid -> target guid
+local function rez_changed(target)
+    local tokens = { __classicapi_unit_tokens(target) }
+    for i = 1, table.getn(tokens) do __classicapi_fire("INCOMING_RESURRECT_CHANGED", tokens[i]) end
+end
+local function rez_end(caster)
+    local target = rez[caster]
+    if not target then return end
+    rez[caster] = nil
+    rez_changed(target)
+end
+UnitHasIncomingResurrection = function(unit)
+    local guid = unit and UnitGUID(unit)
+    if not guid then return false end
+    for _, target in pairs(rez) do
+        if target == guid then return true end
+    end
+    return false
+end
+
 local function stop(guid, how)
     local c = casts[guid]
     if not c then return end
     casts[guid] = nil
+    rez_end(guid)
     if how then fire(how, guid, c, c.spell) end
     fire(c.channel and "UNIT_SPELLCAST_CHANNEL_STOP" or "UNIT_SPELLCAST_STOP", guid, c, c.spell)
 end
@@ -53,6 +78,11 @@ local function begin(guid, spell, ms, channel, target)
     casts[guid] = c
     listener:Show()
     if not channel then sent(guid, c, target) end
+    rez_end(guid)
+    if c.target and __classicapi_spell_resurrects(spell) then
+        rez[guid] = c.target
+        rez_changed(c.target)
+    end
     fire(channel and "UNIT_SPELLCAST_CHANNEL_START" or "UNIT_SPELLCAST_START", guid, c, spell)
 end
 
@@ -127,6 +157,45 @@ listener:SetScript("OnUpdate", function()
     end
 end)
 
+-- notInterruptible (spell/Interruptible.cpp), relative to me: can none of my interrupts or
+-- silences stop this cast? My capability is the schools of my spellbook's interrupt and silence
+-- effects (one trigger hop followed), recomputed when the book changes. A cast is not
+-- interruptible when its PreventionType is not silence, or when the caster's auras strip every
+-- school I could stop it with; with no interrupt or silence known, never.
+local cap_i, cap_s
+local function capability()
+    if cap_i then return cap_i, cap_s end
+    cap_i, cap_s = 0, 0
+    local i = 1
+    while true do
+        local name, rank = GetSpellName(i, "spell")
+        if not name then break end
+        local id = __nampower_id and __nampower_id(name, rank or "")
+        if id then
+            local a, b = __classicapi_spell_stops(id)
+            cap_i, cap_s = bit.bor(cap_i, a), bit.bor(cap_s, b)
+        end
+        i = i + 1
+    end
+    return cap_i, cap_s
+end
+
+local function not_interruptible(guid, spell)
+    local ci, cs = capability()
+    if ci == 0 and cs == 0 then return false end
+    if __classicapi_prevention(spell) ~= 1 then return true end
+    for _, filter in ipairs({ "HELPFUL", "HARMFUL" }) do
+        local n = 1
+        while ci ~= 0 or cs ~= 0 do
+            local a = C_UnitAuras.GetAuraDataByIndex(guid, n, filter)
+            if not a then break end
+            if a.spellId then ci, cs = __classicapi_cast_strip(a.spellId, ci, cs) end
+            n = n + 1
+        end
+    end
+    return ci == 0 and cs == 0
+end
+
 local function info(unit, channel)
     if not unit then return nil end
     local guid = UnitGUID(unit)
@@ -134,11 +203,43 @@ local function info(unit, channel)
     if not c or (c.channel and true or false) ~= channel then return nil end
     local name = C_Spell.GetSpellName(c.spell) or ""
     local icon = C_Spell.GetSpellTexture(c.spell)
+    local ni = not_interruptible(guid, c.spell)
     if channel then
-        return name, name, icon, c.startMs, c.endMs, false, false, c.spell
+        return name, name, icon, c.startMs, c.endMs, false, ni, c.spell
     end
-    return name, name, icon, c.startMs, c.endMs, false, "Cast-" .. c.castID, false, c.spell,
+    return name, name, icon, c.startMs, c.endMs, false, "Cast-" .. c.castID, ni, c.spell,
         nil, c.delayMs or 0
+end
+
+-- UNIT_SPELLCAST_INTERRUPTIBLE / _NOT_INTERRUPTIBLE (spell/Cast.cpp PollInterruptible): the
+-- target's and the focus's cast answered frame to frame; a flip within one cast fires, once per
+-- token naming the caster. A new cast only sets the baseline.
+do
+    local watch = { {}, {} }
+    local w = CreateFrame("Frame")
+    w:RegisterEvent("SPELLS_CHANGED")
+    w:RegisterEvent("LEARNED_SPELL_IN_TAB")
+    w:SetScript("OnEvent", function() cap_i = nil end)
+    w:SetScript("OnUpdate", function()
+        local target = UnitGUID("target")
+        local focus = UnitExists("focus") and UnitGUID("focus") or nil
+        local guids = { target, focus ~= target and focus or nil }
+        for i = 1, 2 do
+            local guid, o = guids[i], watch[i]
+            local c = guid and casts[guid]
+            if not c then
+                watch[i] = {}
+            else
+                local ni = not_interruptible(guid, c.spell)
+                if o.guid == guid and o.id == c.castID and o.ni ~= ni then
+                    each_token(guid, function(t)
+                        __classicapi_fire(ni and "UNIT_SPELLCAST_NOT_INTERRUPTIBLE" or "UNIT_SPELLCAST_INTERRUPTIBLE", t)
+                    end)
+                end
+                watch[i] = { guid = guid, id = c.castID, ni = ni }
+            end
+        end
+    end)
 end
 
 C_Spell.UnitCastingInfo = function(unit) return info(unit, false) end
