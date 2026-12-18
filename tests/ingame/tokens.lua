@@ -43,15 +43,15 @@ test("a hunter bot's pet: <pet guid>owner is the bot, <bot guid>pet the pet; a s
     gm_at("player", ".gm off"),
     function(c) c.gm_off = true end,
     function() gm(".partybot add hunter") end,
-    until_(function() return UnitExists("party1pet") end, 20, "the bot and its pet"),
+    until_(function() return UnitExists("partypet1") end, 20, "the bot and its pet"),
     function(c)
         local _, bot = UnitExists("party1")
-        local _, pet = UnitExists("party1pet")
+        local _, pet = UnitExists("partypet1")
         need("both have guids", bot and pet, { bot, pet })
         check_eq("<pet guid>owner is the bot", UnitName(pet .. "owner"), UnitName("party1"))
         check("UnitIsUnit(<pet guid>owner, party1)", UnitIsUnit(pet .. "owner", "party1"))
-        check_eq("party1petowner is the bot", UnitName("party1petowner"), UnitName("party1"))
-        check_eq("<bot guid>pet is the pet", UnitName(bot .. "pet"), UnitName("party1pet"))
+        check_eq("partypet1owner is the bot", UnitName("partypet1owner"), UnitName("party1"))
+        check_eq("<bot guid>pet is the pet", UnitName(bot .. "pet"), UnitName("partypet1"))
         c.bot = bot
         SetCVar("ChatBubbles", "1")
         SetCVar("ChatBubblesWhisper", "1")
