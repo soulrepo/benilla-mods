@@ -157,6 +157,11 @@ fn notice_fired(script: &mut UiScript, notice: FieldNotice) {
         }
         return;
     }
+    // `MAP_EXPLORATION_UPDATED`, after the engine's explored-bytes watcher (`src/map/MapExploration.cpp`).
+    if matches!(notice, FieldNotice::ExploredZones) {
+        script.fire_event("MAP_EXPLORATION_UPDATED", Vec::new());
+        return;
+    }
     let (guid, events, slot): (u64, &[&str], u16) = match notice {
         FieldNotice::Unit { guid, id } if (POWER1..POWER1 + 4).contains(&id) => {
             (guid, &["UNIT_POWER_UPDATE", "UNIT_POWER_FREQUENT"], id - POWER1)
