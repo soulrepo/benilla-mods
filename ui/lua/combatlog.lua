@@ -157,7 +157,7 @@ local function write_line(e)
         string.format("0x%x", e[10] or 0), string.format("0x%x", e[11] or 0) }
     local i = 12
     local sub = e[2] or ""
-    if string.find(sub, "^SPELL_") or string.find(sub, "^RANGE_") then
+    if string.find(sub, "^SPELL_") or string.find(sub, "^RANGE_") or string.find(sub, "^DAMAGE_S") then
         table.insert(parts, era_value(e[12]))
         table.insert(parts, '"' .. tostring(e[13] or "") .. '"')
         table.insert(parts, string.format("0x%x", tonumber(e[14]) or 0))

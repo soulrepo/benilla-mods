@@ -22,8 +22,18 @@ pub(super) fn build(app: &mut App) {
         .net_handler(K::PartyKillLog, packet)
         .net_handler(K::EnvironmentalDamageLog, packet)
         .net_handler(K::SpellLogExecute, packet)
-        .net_handler(K::SpellInstaKillLog, packet);
-    app.add_systems(Update, auras);
+        .net_handler(K::SpellInstaKillLog, packet)
+        .net_handler(K::DamageShield, packet)
+        .net_handler(K::SpellOrDamageImmune, packet)
+        .net_handler(K::ProcResist, packet)
+        .net_handler(K::SpellDispelLog, packet)
+        .net_handler(K::DispelFailed, packet)
+        .net_handler(K::AuraDuration, aura_refresh);
+    app.init_resource::<AuraSeen>();
+    if let Ok(mut q) = crate::ui_action::OCTO_CAST_FAIL_LOG.lock() {
+        q.get_or_insert_with(Vec::new);
+    }
+    app.add_systems(Update, (auras, cast_failed));
 }
 
 fn g(v: u64) -> V {
@@ -111,6 +121,16 @@ fn spell(spells: Option<&crate::ui_action::Spells>, id: u32) -> (V, V) {
     }
 }
 
+/// `Ranged`: `AttributesEx3 0x8000`, a ranged weapon's spell (Auto Shot, Aimed Shot, Shoot).
+fn ranged(spells: Option<&crate::ui_action::Spells>, id: u32) -> bool {
+    spells.and_then(|s| s.catalog.get(id)).is_some_and(|d| d.attributes_ex3 & 0x8000 != 0)
+}
+
+/// `Spell::Lookup::HasEffect`.
+fn has_effect(spells: Option<&crate::ui_action::Spells>, id: u32, effects: &[u32]) -> bool {
+    spells.and_then(|s| s.catalog.get(id)).is_some_and(|d| d.effects.iter().any(|e| effects.contains(e)))
+}
+
 /// `RecentCasts`: the newest 16 casts and the units each hit, for a line that names no caster.
 #[derive(Default)]
 struct RecentCasts(std::collections::VecDeque<(f64, u64, u32, Vec<u64>)>);
@@ -136,7 +156,21 @@ impl RecentCasts {
             .find(|c| c.2 == spell && c.3.contains(&target))
             .map_or(0, |c| c.1)
     }
+
+    /// `SpellByEffect`: the newest cast by `caster` that hit `target` within the window and has
+    /// one of the effects; 0 for none.
+    fn spell_by_effect(&self, now: f64, caster: u64, target: u64, ok: impl Fn(u32) -> bool) -> u32 {
+        (self.0.iter().rev())
+            .take_while(|c| now - c.0 <= RECENT_WINDOW)
+            .find(|c| c.1 == caster && c.3.contains(&target) && ok(c.2))
+            .map_or(0, |c| c.2)
+    }
 }
+
+/// The aura slots each unit held last frame (`auras`), which a duration packet reads to tell a
+/// refresh from an application.
+#[derive(Resource, Default)]
+struct AuraSeen(std::collections::HashMap<u64, [(u32, u8); 48]>);
 
 /// `Hidden`: a spell the combat log leaves out, `DO_NOT_DISPLAY` or `DO_NOT_LOG`, or one with no
 /// record or name.
@@ -218,6 +252,7 @@ fn packet(
     spells: Option<Res<crate::ui_action::Spells>>,
     items: Option<Res<crate::items::Items>>,
     time: Res<Time<Real>>,
+    units: Query<(&crate::net::Guid, &crate::net::ObjectStore)>,
     mut recent: Local<RecentCasts>,
     mut vm: crate::script_calls::VmWith<()>,
 ) {
@@ -243,8 +278,24 @@ fn packet(
         E::AttackerState(a) => out.extend(swing(&a)),
         E::SpellDamageLog(d) => {
             let (name, school) = spell(sp, d.spell_id);
+            // `SPELL_HIT_SPLIT`: UnitCombatLogSplitDamage.
+            if d.hit_info & 0x8 != 0 {
+                if !hidden(sp, d.spell_id) {
+                    out.push(vec![
+                        s("DAMAGE_SPLIT"), g(d.attacker), g(d.target), i(d.spell_id), name, school,
+                        i(d.damage), i(-1), i(1i64 << u32::from(d.school).min(6)),
+                        i(d.resist.max(0)), i(d.blocked), i(d.absorb), b(d.hit_info & 0x2 != 0), V::Nil, V::Nil,
+                    ]);
+                }
+                return fire(&mut vm, out);
+            }
+            let rng = !d.periodic && ranged(sp, d.spell_id);
             if d.damage == 0 {
-                let sub = if d.periodic { "SPELL_PERIODIC_MISSED" } else { "SPELL_MISSED" };
+                let sub = match (d.periodic, rng) {
+                    (true, _) => "SPELL_PERIODIC_MISSED",
+                    (false, true) => "RANGE_MISSED",
+                    (false, false) => "SPELL_MISSED",
+                };
                 if let Some((miss, amount)) = zero_damage_miss(d.absorb, d.blocked, d.resist) {
                     out.push(vec![
                         s(sub), g(d.attacker), g(d.target), i(d.spell_id), name, school,
@@ -253,7 +304,11 @@ fn packet(
                 }
                 return fire(&mut vm, out);
             }
-            let sub = if d.periodic { "SPELL_PERIODIC_DAMAGE" } else { "SPELL_DAMAGE" };
+            let sub = match (d.periodic, rng) {
+                (true, _) => "SPELL_PERIODIC_DAMAGE",
+                (false, true) => "RANGE_DAMAGE",
+                (false, false) => "SPELL_DAMAGE",
+            };
             out.push(vec![
                 s(sub), g(d.attacker), g(d.target), i(d.spell_id), name, school.clone(),
                 i(d.damage), i(-1), i(1i64 << u32::from(d.school).min(6)),
@@ -298,10 +353,11 @@ fn packet(
         }
         E::SpellLogMiss(m) => {
             let (name, school) = spell(sp, m.spell_id);
+            let sub = if ranged(sp, m.spell_id) { "RANGE_MISSED" } else { "SPELL_MISSED" };
             for (target, reason) in &m.misses {
                 let miss = MISS_TYPES.get(*reason as usize).copied().unwrap_or("MISS");
                 out.push(vec![
-                    s("SPELL_MISSED"), g(m.caster), g(*target), i(m.spell_id), name.clone(),
+                    s(sub), g(m.caster), g(*target), i(m.spell_id), name.clone(),
                     school.clone(), s(miss), V::Nil, miss_amount(miss, 0),
                 ]);
             }
@@ -339,9 +395,135 @@ fn packet(
                 i(e.resist.max(0)), i(0), i(e.absorb), V::Nil, V::Nil, V::Nil,
             ]);
         }
+        // `SMSG_SPELLDAMAGESHIELD`: the shield's bearer hits the striker; the spell is the
+        // bearer's one damage-shield aura of that school, none when it has two.
+        E::DamageShield(d) => {
+            let school_mask = 1i64 << d.school.min(6);
+            let mut found = None;
+            let mut many = false;
+            if let Some((_, store)) = units.iter().find(|(gd, _)| gd.0 == d.victim) {
+                for a in store.0.unit_auras() {
+                    let Some(r) = sp.and_then(|s| s.catalog.get(a.spell_id)) else { continue };
+                    if r.school == d.school && r.effect_apply_aura.contains(&15) {
+                        if found.is_some_and(|f| f != a.spell_id) {
+                            many = true;
+                        }
+                        found = Some(a.spell_id);
+                    }
+                }
+            }
+            let id = found.filter(|&f| !many && !hidden(sp, f)).unwrap_or(0);
+            let (name, _) = if id != 0 { spell(sp, id) } else { (V::Nil, V::Nil) };
+            out.push(vec![
+                s("DAMAGE_SHIELD"), g(d.victim), g(d.attacker), i(id), name, i(school_mask),
+                i(d.damage), i(-1), i(school_mask), i(0), i(0), i(0), V::Nil, V::Nil, V::Nil,
+            ]);
+        }
+        // `SMSG_SPELLORDAMAGE_IMMUNE`: an IMMUNE miss, DAMAGE_SHIELD_MISSED unless the debug byte.
+        E::SpellOrDamageImmune(m) => {
+            if !hidden(sp, m.spell_id) {
+                let (name, school) = spell(sp, m.spell_id);
+                let sub = if m.log_format != 0 { "SPELL_PERIODIC_MISSED" } else { "DAMAGE_SHIELD_MISSED" };
+                out.push(vec![s(sub), g(m.caster), g(m.target), i(m.spell_id), name, school, s("IMMUNE"), V::Nil, V::Nil]);
+            }
+        }
+        // `SMSG_PROCRESIST`: a resisted proc.
+        E::ProcResist(m) => {
+            if !hidden(sp, m.spell_id) {
+                let (name, school) = spell(sp, m.spell_id);
+                out.push(vec![s("SPELL_MISSED"), g(m.caster), g(m.target), i(m.spell_id), name, school, s("RESIST"), V::Nil, i(0)]);
+            }
+        }
+        // `SMSG_SPELLDISPELLOG` / `SMSG_DISPEL_FAILED`: one row per dispelled spell, the spell the
+        // caster's recent dispel cast at the target (effects 38, 108) when one was seen.
+        E::SpellDispelLog(x) => {
+            let by = recent.spell_by_effect(now, x.caster, x.victim, |id| has_effect(sp, id, &[38, 108]));
+            let (by_name, by_school) = if by != 0 && !hidden(sp, by) { spell(sp, by) } else { (V::Nil, i(0)) };
+            let by = if by != 0 && !hidden(sp, by) { by } else { 0 };
+            let slots: Vec<(u32, u8)> = units
+                .iter()
+                .find(|(gd, _)| gd.0 == x.victim)
+                .map(|(_, st)| st.0.unit_auras().map(|a| (a.spell_id, a.slot)).collect())
+                .unwrap_or_default();
+            for &d in &x.spell_ids {
+                if hidden(sp, d) {
+                    continue;
+                }
+                let (n, sc) = spell(sp, d);
+                let harmful = slots.iter().any(|&(id, slot)| id == d && slot >= 32);
+                out.push(vec![
+                    s("SPELL_DISPEL"), g(x.caster), g(x.victim), i(by), by_name.clone(), by_school.clone(),
+                    i(d), n, sc, s(if harmful { "DEBUFF" } else { "BUFF" }),
+                ]);
+            }
+        }
+        E::DispelFailed(x) => {
+            let by = recent.spell_by_effect(now, x.caster, x.victim, |id| has_effect(sp, id, &[38, 108]));
+            let (by_name, by_school) = if by != 0 && !hidden(sp, by) { spell(sp, by) } else { (V::Nil, i(0)) };
+            let by = if by != 0 && !hidden(sp, by) { by } else { 0 };
+            for &d in &x.spell_ids {
+                if hidden(sp, d) {
+                    continue;
+                }
+                let (n, sc) = spell(sp, d);
+                out.push(vec![
+                    s("SPELL_DISPEL_FAILED"), g(x.caster), g(x.victim), i(by), by_name.clone(), by_school.clone(),
+                    i(d), n, sc,
+                ]);
+            }
+        }
         _ => return,
     }
     fire(&mut vm, out);
+}
+
+/// `SPELL_AURA_REFRESH` (`Auras.cpp`): a duration packet for a slot of mine that held the same
+/// spell at the same stacks last frame is a recast's refresh; a new application or a stack change
+/// is the slot diff's to log.
+fn aura_refresh(
+    In(ev): In<benilla_protocol::SessionEvent>,
+    me: Query<(&crate::net::Guid, &crate::net::ObjectStore), With<crate::net::SelfPlayer>>,
+    seen: Res<AuraSeen>,
+    spells: Option<Res<crate::ui_action::Spells>>,
+    mut vm: crate::script_calls::VmWith<()>,
+) {
+    let benilla_protocol::SessionEvent::AuraDuration { slot, .. } = ev else { return };
+    let Ok((guid, store)) = me.single() else { return };
+    let Some(a) = store.0.unit_auras().find(|a| a.slot == slot) else { return };
+    let Some(was) = seen.0.get(&guid.0).map(|w| w[slot as usize]) else { return };
+    let sp = spells.as_deref();
+    if was != (a.spell_id, a.stacks) || a.spell_id == 0 || hidden(sp, a.spell_id) {
+        return;
+    }
+    let (name, school) = spell(sp, a.spell_id);
+    let kind = s(if slot < 32 { "BUFF" } else { "DEBUFF" });
+    fire(&mut vm, vec![vec![s("SPELL_AURA_REFRESH"), g(0), g(guid.0), i(a.spell_id), name, school, kind]]);
+}
+
+/// `SPELL_CAST_FAILED` (`Casts.cpp`): each failure line the engine logged for my cast, with its
+/// text as `failedType`.
+fn cast_failed(
+    me: Query<&crate::net::Guid, With<crate::net::SelfPlayer>>,
+    spells: Option<Res<crate::ui_action::Spells>>,
+    mut vm: crate::script_calls::VmWith<()>,
+) {
+    let fails = match crate::ui_action::OCTO_CAST_FAIL_LOG.lock() {
+        Ok(mut q) => match q.as_mut() {
+            Some(q) if !q.is_empty() => std::mem::take(q),
+            _ => return,
+        },
+        Err(_) => return,
+    };
+    let Ok(guid) = me.single() else { return };
+    let sp = spells.as_deref();
+    let rows = fails
+        .into_iter()
+        .map(|(id, text)| {
+            let (name, school) = spell(sp, id);
+            vec![s("SPELL_CAST_FAILED"), g(guid.0), g(0), i(id), name, school, s(&text)]
+        })
+        .collect();
+    fire(&mut vm, rows);
 }
 
 fn fire(vm: &mut crate::script_calls::VmWith<()>, rows: Vec<Vec<V>>) {
@@ -361,7 +543,7 @@ fn fire(vm: &mut crate::script_calls::VmWith<()>, rows: Vec<Vec<V>>) {
 fn auras(
     units: Query<(&crate::net::Guid, &crate::net::ObjectStore), Changed<crate::net::ObjectStore>>,
     spells: Option<Res<crate::ui_action::Spells>>,
-    mut seen: Local<std::collections::HashMap<u64, [(u32, u8); 48]>>,
+    mut seen: ResMut<AuraSeen>,
     mut vm: crate::script_calls::VmWith<()>,
 ) {
     let sp = spells.as_deref();
@@ -371,7 +553,7 @@ fn auras(
         for a in store.0.unit_auras() {
             now[a.slot as usize] = (a.spell_id, a.stacks);
         }
-        let Some(was) = seen.insert(guid.0, now) else { continue };
+        let Some(was) = seen.0.insert(guid.0, now) else { continue };
         for slot in 0..48 {
             let (old, new) = (was[slot], now[slot]);
             if old == new {

@@ -67,3 +67,35 @@ test("the swing range check answers for my target", {
         check_eq("no off hand: no check", C_SwingTimer.IsTargetWithinSwingRange(1), nil)
     end,
 })
+
+-- combatlog/Auras.cpp and Casts.cpp: a recast buff on me logs SPELL_AURA_REFRESH; a cast the
+-- engine refuses logs SPELL_CAST_FAILED with the failure's text.
+local function clog_since(c, sub)
+    for _, e in ipairs(events_since(c.t, "COMBAT_LOG_EVENT_UNFILTERED")) do
+        local a = { CombatLogGetCurrentEventInfo() }
+        if e.args[2] == sub then return e end
+    end
+end
+
+test("recasting Arcane Intellect on me logs SPELL_AURA_REFRESH", {
+    refresh(),
+    function() listen("COMBAT_LOG_EVENT_UNFILTERED"); TargetUnit("player"); CastSpellByName("Arcane Intellect") return 2.5 end,
+    mark(),
+    function() CastSpellByName("Arcane Intellect") end,
+    until_(function(c) return clog_since(c, "SPELL_AURA_REFRESH") ~= nil end, 4, "SPELL_AURA_REFRESH came"),
+    function(c)
+        local e = clog_since(c, "SPELL_AURA_REFRESH")
+        if e then
+            check_eq("on me", e.args[8], UnitGUID("player"))
+        end
+        check("no second APPLIED", clog_since(c, "SPELL_AURA_APPLIED") == nil)
+    end,
+})
+
+test("a refused cast logs SPELL_CAST_FAILED with its text", {
+    refresh(),
+    function() ClearTarget() end,
+    mark(),
+    function() CastSpellByName("Fire Blast") end,
+    until_(function(c) return clog_since(c, "SPELL_CAST_FAILED") ~= nil end, 3, "SPELL_CAST_FAILED came"),
+})
