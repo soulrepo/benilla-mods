@@ -26,7 +26,9 @@ test("spell records", { function()
     local min, max, flags, rname = GetSpellRangeData(4)
     check("GetSpellRangeData(4) is Medium Range 0-30", min == 0 and max == 30 and rname == "Medium Range",
         { min, max, flags, rname })
-    check("GetSpellDuration answers a number", type(GetSpellDuration(FROSTBOLT)) == "number")
+    check_eq("GetSpellDuration without modifiers: the slow's 9 s", GetSpellDuration(FROSTBOLT, 1), 9000)
+    check("GetSpellDuration with my talents is no shorter", (GetSpellDuration(FROSTBOLT) or 0) >= 9000,
+        GetSpellDuration(FROSTBOLT))
     local flat, pct, any = GetSpellModifiers(FROSTBOLT, 0)
     check("GetSpellModifiers answers three numbers", type(flat) == "number" and type(pct) == "number" and any ~= nil,
         { flat, pct, any })
