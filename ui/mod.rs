@@ -101,6 +101,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("combatlog.lua", include_str!("lua/combatlog.lua")),
     ("casts.lua", include_str!("lua/casts.lua")),
     ("late.lua", include_str!("lua/late.lua")),
+    ("loothistory.lua", include_str!("lua/loothistory.lua")),
     ("apis.lua", include_str!("lua/apis.lua")),
     ("maps.lua", include_str!("lua/maps.lua")),
     ("sort.lua", include_str!("lua/sort.lua")),
@@ -171,6 +172,8 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "MAP_EXPLORATION_UPDATED", "UI_SCALE_CHANGED", "ACTION_USABLE_CHANGED", "INCOMING_RESURRECT_CHANGED",
         "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE",
         "SPELL_ACTIVATION_OVERLAY_SHOW", "SPELL_ACTIVATION_OVERLAY_HIDE", "LOSS_OF_CONTROL_ADDED", "LOSS_OF_CONTROL_UPDATE",
+        "CLASSICAPI_LOOT_RAW", "LOOT_HISTORY_FULL_UPDATE", "LOOT_HISTORY_ROLL_CHANGED", "LOOT_HISTORY_ROLL_COMPLETE",
+        "LOOT_HISTORY_AUTO_SHOW",
     ]);
     let g = lua.globals();
     // coroutine: ClassicAPI's coroutine/Library.cpp, 5.1's six functions over the client's 5.0

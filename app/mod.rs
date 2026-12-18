@@ -31,6 +31,7 @@ mod tradelinks;
 mod unitevents;
 mod gear;
 mod inputevents;
+mod loothistory;
 
 pub(crate) use spellinfo::ClassicapiLive;
 
@@ -69,6 +70,7 @@ pub(crate) fn build(app: &mut App) {
     unitevents::build(app);
     gear::build(app);
     inputevents::build(app);
+    loothistory::build(app);
     if let Ok(mut h) = crate::ui_action::reactive::OCTO_REACTIVE_REFRESHED.write() {
         *h = Some(|usable| {
             *benilla_ui::script::octo_mods::classicapi::spell::REACTIVE_USABLE.lock().unwrap() = usable.to_vec();
