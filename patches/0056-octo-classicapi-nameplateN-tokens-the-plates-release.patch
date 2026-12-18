@@ -1,0 +1,252 @@
+From 69e3b22e40ab258c5d9cef008ef20e9bee5d989e Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 17:09:02 +0100
+Subject: [PATCH] octo/classicapi: nameplateN tokens, the plates' released
+ bindings, and the later clients' tokens in the unit-event fan-out
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/inspect.rs      | 38 +++++++++++--
+ crates/benilla-ui/src/script/model.rs        |  5 ++
+ crates/benilla-ui/src/script/nameplate.rs    | 19 +++++++
+ crates/benilla-ui/src/script/unit/mod.rs     |  1 +
+ crates/benilla-ui/src/script/unit/resolve.rs | 59 ++++++++++++++++++++
+ 5 files changed, 116 insertions(+), 6 deletions(-)
+
+diff --git a/crates/benilla-ui/src/script/inspect.rs b/crates/benilla-ui/src/script/inspect.rs
+index 790333556..101af7021 100644
+--- a/crates/benilla-ui/src/script/inspect.rs
++++ b/crates/benilla-ui/src/script/inspect.rs
+@@ -72,16 +72,20 @@ impl super::UiScript {
+     /// The tokens naming one unit as its event is signalled ([`super::unit::tokens_in`]), the list
+     /// `0x515e50` signals a unit event for, read as [`Self::bound_unit_tokens`] reads.
+     pub fn unit_tokens_of(&self, guid: u64) -> Vec<String> {
+-        let model = self.model_ref();
+-        let guids = &model.unit_guids;
+-        let globals = super::unit::LiveGlobals::asked(self.lua(), guids);
+-        super::unit::with_live_objects(self.lua(), |o| super::unit::tokens_in(&globals, o, guid))
+-            .unwrap_or_else(|| guids.tokens_of(guid))
++        unit_tokens_in_vm(self.lua(), guid)
+     }
+ 
+     /// Whether `guid`'s unit-field watchers are linked, as its token flags leave them (`0x60c4a0`).
++    /// octo/classicapi: a unit one of the later clients' tokens names is watched too, as
++    /// ClassicAPI's registration bit keeps it (`unit/TokenEvents.cpp` `Recompute_h`).
+     pub fn unit_has_field_watchers(&self, guid: u64) -> bool {
+-        self.model_ref().unit_watches.linked(guid)
++        let linked = self.model_ref().unit_watches.linked(guid);
++        linked
++            || OCTO_EXTRA_TOKENS
++                .read()
++                .ok()
++                .and_then(|h| *h)
++                .is_some_and(|extra| !extra(self.lua(), guid).is_empty())
+     }
+ 
+     /// Push, or clear with `None`, the visible items of the player `guid` by slot id 1..=19:
+@@ -476,3 +480,25 @@ mod tests {
+         assert!(s.take_ui_errors().is_empty(), "nothing waits for the feed");
+     }
+ }
++
++/// octo/classicapi: the tokens the later clients add for a unit (`nameplateN`, `bossN`,
++/// `targettarget`, `focus`, ...), in their fan-out order; every unit event the engine signals for
++/// the unit goes to them after its own tokens.
++pub type OctoExtraTokens = fn(&mlua::Lua, u64) -> Vec<String>;
++pub static OCTO_EXTRA_TOKENS: std::sync::RwLock<Option<OctoExtraTokens>> = std::sync::RwLock::new(None);
++
++/// octo/classicapi: [`super::UiScript::unit_tokens_of`] off the VM alone, for a mod's Lua call:
++/// the engine's tokens of the unit, then the later clients' (`unit/TokenEvents.cpp`).
++pub(crate) fn unit_tokens_in_vm(lua: &Lua, guid: u64) -> Vec<String> {
++    let mut tokens = {
++        let model = lua.app_data_ref::<Model>().expect("model app_data");
++        let guids = &model.unit_guids;
++        let globals = super::unit::LiveGlobals::asked(lua, guids);
++        super::unit::with_live_objects(lua, |o| super::unit::tokens_in(&globals, o, guid))
++            .unwrap_or_else(|| guids.tokens_of(guid))
++    };
++    if let Some(extra) = OCTO_EXTRA_TOKENS.read().ok().and_then(|h| *h) {
++        tokens.extend(extra(lua, guid));
++    }
++    tokens
++}
+diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
+index 39a75de90..f5456a170 100644
+--- a/crates/benilla-ui/src/script/model.rs
++++ b/crates/benilla-ui/src/script/model.rs
+@@ -1486,6 +1486,11 @@ impl Model {
+                 let guid = self.unit_guids.resolve_unit(base, hops)?;
+                 self.units_by_guid.get(&guid)
+             }
++            // benilla-octo (ClassicAPI): a nameplate token reads its unit's snapshot.
++            UnitTokenParse::Unit { base: base @ UnitBase::OctoPlate(_), hops } => {
++                let guid = self.unit_guids.resolve_unit(base, hops)?;
++                self.units_by_guid.get(&guid)
++            }
+             _ => None,
+         }
+     }
+diff --git a/crates/benilla-ui/src/script/nameplate.rs b/crates/benilla-ui/src/script/nameplate.rs
+index 000dba792..f84203167 100644
+--- a/crates/benilla-ui/src/script/nameplate.rs
++++ b/crates/benilla-ui/src/script/nameplate.rs
+@@ -234,6 +234,11 @@ pub(crate) struct NamePlates {
+     levels_due: bool,
+     /// Bumped whenever `pending_paint` membership changes, invalidating [`super::extract::PaintCache`].
+     pub(super) paint_gen: u64,
++    /// octo/classicapi: each `(unit, plate)` binding a retire let go of since the classicapi plate
++    /// tick last took them, as ClassicAPI's `ReleaseNamePlate` co-hook records them
++    /// (`nameplate/Events.cpp`): a unit released and bound again before the tick still counts as
++    /// gone.
++    octo_released: Vec<(u64, FrameHandle)>,
+ }
+ 
+ impl NamePlates {
+@@ -256,6 +261,17 @@ impl NamePlates {
+         self.by_frame.keys().copied()
+     }
+ 
++    /// octo/classicapi: the bindings retired since the last call ([`Self::octo_released`]).
++    pub(crate) fn octo_take_released(&mut self) -> Vec<(u64, FrameHandle)> {
++        std::mem::take(&mut self.octo_released)
++    }
++
++    /// octo/classicapi: the unit `frame` was last bound to, held or retired (`[plate+0x4e8]`), 0
++    /// for none or no plate.
++    pub(crate) fn octo_plate_unit(&self, frame: FrameHandle) -> u64 {
++        self.by_frame.get(&frame).and_then(|&i| self.plates.get(i)).map_or(0, |p| p.guid)
++    }
++
+     /// octo/classicapi: each unit holding a plate, with its plate frame, in pool order.
+     pub(crate) fn octo_live(&self) -> Vec<(FrameHandle, u64)> {
+         let mut out: Vec<(usize, FrameHandle, u64)> = self
+@@ -1390,6 +1406,9 @@ impl Plate {
+             model.nameplates.retired_in_batch.insert(frame);
+         }
+         effects.shown(frame, false);
++        if let Some(key) = model.nameplates.plates[i].key() {
++            model.nameplates.octo_released.push((key, frame));
++        }
+         model.nameplates.plates[i].shown = None;
+     }
+ }
+diff --git a/crates/benilla-ui/src/script/unit/mod.rs b/crates/benilla-ui/src/script/unit/mod.rs
+index 410f6bc60..60f58d82a 100644
+--- a/crates/benilla-ui/src/script/unit/mod.rs
++++ b/crates/benilla-ui/src/script/unit/mod.rs
+@@ -572,6 +572,7 @@ impl super::UiScript {
+ 
+ use resolve::token_recognised;
+ pub use resolve::OCTO_BOSSES;
++pub use resolve::OCTO_PLATE_SLOTS;
+ 
+ /// The resolver's token check: an unrecognised token raises `Unknown unit name`, as `0x515970`
+ /// ends in `luaL_error`; `""`, an absent token and a recognised one naming nothing pass. Whether
+diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
+index ae9edc1a8..4efb2ecad 100644
+--- a/crates/benilla-ui/src/script/unit/resolve.rs
++++ b/crates/benilla-ui/src/script/unit/resolve.rs
+@@ -66,6 +66,36 @@ pub trait UnitTokenObjects {
+ /// encounter the combat log tracks, in the order they joined it (ClassicAPI's `unit/Boss.cpp`).
+ pub static OCTO_BOSSES: std::sync::RwLock<[u64; 5]> = std::sync::RwLock::new([0; 5]);
+ 
++/// benilla-octo (ClassicAPI): the guid each `nameplateN` token names, slot N-1, 0 for a free slot
++/// (ClassicAPI's `nameplate/Events.cpp` `g_slots`): a plate keeps its slot while its unit holds
++/// it, a removal frees the slot without moving the others, and a new plate takes the lowest free
++/// one. The classicapi mod's plate tick writes it.
++pub static OCTO_PLATE_SLOTS: std::sync::RwLock<Vec<u64>> = std::sync::RwLock::new(Vec::new());
++
++/// benilla-octo (ClassicAPI): `nameplateN` and its `target` hops (`unit/TokenExtensions.cpp`); a
++/// number past the slots, or 0, names nobody.
++fn octo_plate_token(token: &str) -> Option<UnitTokenParse> {
++    let b = token.as_bytes();
++    if b.len() < 10 || !b[..9].eq_ignore_ascii_case(b"nameplate") || !b[9].is_ascii_digit() {
++        return None;
++    }
++    let digits = b[9..].iter().take_while(|c| c.is_ascii_digit()).count();
++    let n: usize = token[9..9 + digits].parse().unwrap_or(0);
++    let mut rest = &b[9 + digits..];
++    let mut hops = 0;
++    while !rest.is_empty() {
++        if rest.len() < 6 || !rest[..6].eq_ignore_ascii_case(b"target") {
++            return Some(UnitTokenParse::Nobody);
++        }
++        rest = &rest[6..];
++        hops += 1;
++    }
++    Some(match u16::try_from(n) {
++        Ok(n) if n >= 1 => UnitTokenParse::Unit { base: UnitBase::OctoPlate(n - 1), hops },
++        _ => UnitTokenParse::Nobody,
++    })
++}
++
+ /// benilla-octo (ClassicAPI): `boss1` to `boss5` and their `target` hops; any other `boss<digit>`
+ /// text names nobody.
+ fn octo_boss_token(token: &str) -> Option<UnitTokenParse> {
+@@ -106,6 +136,15 @@ mod octo_boss_tests {
+         assert_eq!(parse_unit_token("boss"), UnitTokenParse::Unknown);
+     }
+ 
++    #[test]
++    fn nameplate_tokens_name_their_slots_and_targets() {
++        let plate = |n, hops| UnitTokenParse::Unit { base: UnitBase::OctoPlate(n), hops };
++        assert_eq!(parse_unit_token("nameplate1"), plate(0, 0));
++        assert_eq!(parse_unit_token("NamePlate12target"), plate(11, 1));
++        assert_eq!(parse_unit_token("nameplate0"), UnitTokenParse::Nobody);
++        assert_eq!(parse_unit_token("nameplate3pet"), UnitTokenParse::Nobody);
++    }
++
+     #[test]
+     fn a_boss_names_its_guid_while_it_is_held() {
+         struct Held(u64);
+@@ -157,6 +196,19 @@ pub fn resolve_unit_in(
+             objects.target_of(guid)?;
+             guid
+         }
++        // benilla-octo (ClassicAPI): the unit holding nameplate slot N, while it is held.
++        UnitBase::OctoPlate(n) => {
++            let guid = OCTO_PLATE_SLOTS
++                .read()
++                .ok()
++                .and_then(|s| s.get(usize::from(n)).copied())
++                .unwrap_or(0);
++            if guid == 0 {
++                return None;
++            }
++            objects.target_of(guid)?;
++            guid
++        }
+         UnitBase::Player => objects.active_player(),
+         UnitBase::Pet => match objects.active_player() {
+             0 => return None,
+@@ -433,6 +485,7 @@ fn reads_objects(base: UnitBase, hops: usize) -> bool {
+         || matches!(
+             base,
+             UnitBase::OctoBoss(_)
++                | UnitBase::OctoPlate(_)
+                 | UnitBase::Player
+                 | UnitBase::Pet
+                 | UnitBase::PartyPet(_)
+@@ -742,6 +795,9 @@ const PREFIXES: [(&str, Base); 8] = [
+ pub enum UnitBase {
+     /// benilla-octo (ClassicAPI): `boss1` to `boss5`, the bosses of the encounter under way.
+     OctoBoss(u8),
++    /// benilla-octo (ClassicAPI): `nameplateN`, the unit in nameplate slot N-1
++    /// ([`OCTO_PLATE_SLOTS`]).
++    OctoPlate(u16),
+     Player,
+     Pet,
+     Target,
+@@ -855,6 +911,9 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
+     if let Some(parse) = octo_boss_token(token) {
+         return parse;
+     }
++    if let Some(parse) = octo_plate_token(token) {
++        return parse;
++    }
+     let bytes = token.as_bytes();
+     if bytes.is_empty() {
+         return UnitTokenParse::Nobody;
+-- 
+2.56.1
+

@@ -1,0 +1,153 @@
+From c8cc77dabdf9786412f0c18e655e9e892681a41e Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 19:15:31 +0100
+Subject: [PATCH] octo/classicapi: UNIT_TARGET and UNIT_SPELL_HASTE bridge
+ slots, and hooks after a notice and on a member's stats
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/field_watch.rs         | 11 ++++++--
+ crates/benilla-app/src/ui_party/net.rs        | 19 ++++++++++++-
+ .../benilla-app/src/ui_unit/field_events.rs   | 27 +++++++++++++++----
+ 3 files changed, 49 insertions(+), 8 deletions(-)
+
+diff --git a/crates/benilla-app/src/field_watch.rs b/crates/benilla-app/src/field_watch.rs
+index 2b4460acf..694fb12cb 100644
+--- a/crates/benilla-app/src/field_watch.rs
++++ b/crates/benilla-app/src/field_watch.rs
+@@ -38,6 +38,9 @@ pub(crate) enum FieldNotice {
+     /// Any other callback's own `0x515e50(guid, id)`: a type watcher's, a packet handler's or a
+     /// cache answer's. It reaches every token naming `guid`, with no watcher of the unit's own.
+     Signal { guid: u64, id: u16 },
++    /// A mod's own unit signal (octo), raised in its place among the engine's and fired by the
++    /// mod's [`crate::ui_unit::field_events::OCTO_NOTICE_FIRED`] hook: `tag` is the mod's.
++    Octo { guid: u64, tag: u16, arg: u32 },
+     /// `RefreshTooltipForUnit` (`0x4919d0`) on a held unit: `GameTooltip`'s unit plate built
+     /// again while it still shows `guid`. `NotifyUnitNameUpdate` (`0x491a00`) runs it for a unit the
+     /// object manager holds (`0x491a1a`-`0x491a27`) ahead of its `UNIT_NAME_UPDATE`, from the name
+@@ -500,8 +503,12 @@ const PLAYER_SECTION: u16 = 188;
+ 
+ /// The bridge ids: every unit field below `0xb6` (`0x51bc1d`) whose name in the event table
+ /// `0xbe1198` is set (`0x51bbc3`), each one watch of [`bridge_len`] bytes.
+-pub(crate) const BRIDGE_IDS: [u16; 54] = [
+-    0, 2, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 40, 41, 107, 120, 121, 122,
++///
++/// Octo (ClassicAPI): ids 10, `UNIT_FIELD_TARGET`, and 139, `UNIT_MOD_CAST_SPEED`, are named too
++/// (`UNIT_TARGET`, `UNIT_SPELL_HASTE`, `src/unit/TargetEvent.cpp`, `src/unit/SpellHaste.cpp`):
++/// naming the table's slot is the DLL's whole backport.
++pub(crate) const BRIDGE_IDS: [u16; 56] = [
++    0, 2, 10, 139, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 40, 41, 107, 120, 121, 122,
+     128, 129, 130, 131, 132, 135, 136, 137, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
+     154, 155, 159, 160, 161, 162, 163, 164, 165, 166, 167, 174,
+ ];
+diff --git a/crates/benilla-app/src/ui_party/net.rs b/crates/benilla-app/src/ui_party/net.rs
+index d9178f295..11e3fc137 100644
+--- a/crates/benilla-app/src/ui_party/net.rs
++++ b/crates/benilla-app/src/ui_party/net.rs
+@@ -312,11 +312,28 @@ fn on_member_stats(
+             log.close();
+         }
+         if let Some(new) = group.stats.get(&guid) {
+-            notices.write_batch(super::records::record_notices(guid, &old, new));
++            let mut batch = super::records::record_notices(guid, &old, new);
++            if let Some(hook) = OCTO_MEMBER_STATS.read().ok().and_then(|h| *h) {
++                hook(guid, full, &old, new, &mut batch);
++            }
++            notices.write_batch(batch);
+         }
+     }
+ }
+ 
++/// A mod's own signals for a stats packet's record change, after the engine's (octo:
++/// ClassicAPI's `Group::MemberEvents`): the member, whether the packet was the full one, the old
++/// and the new record, and the batch to add to.
++pub(crate) type OctoMemberStats = fn(
++    u64,
++    bool,
++    &benilla_protocol::messages::PartyMemberStatsInfo,
++    &benilla_protocol::messages::PartyMemberStatsInfo,
++    &mut Vec<crate::field_watch::FieldNotice>,
++);
++pub(crate) static OCTO_MEMBER_STATS: std::sync::RwLock<Option<OctoMemberStats>> =
++    std::sync::RwLock::new(None);
++
+ fn on_raid_target(In(ev): In<SessionEvent>, mut group: ResMut<GroupState>) {
+     match ev {
+         SessionEvent::RaidTargetSet { icon, guid } => group.apply_raid_target_update(icon, guid),
+diff --git a/crates/benilla-app/src/ui_unit/field_events.rs b/crates/benilla-app/src/ui_unit/field_events.rs
+index 6196c6458..c5d5a1f35 100644
+--- a/crates/benilla-app/src/ui_unit/field_events.rs
++++ b/crates/benilla-app/src/ui_unit/field_events.rs
+@@ -484,8 +484,13 @@ fn fire_lane(vm: &mut NoticeVm, lane: &mut NoticeLane, firing: &mut NoticeFiring
+                         marks.mark(guid);
+                     }
+                 } else {
+-                    let (yielded, moved) =
+-                        crate::lanes::firing(st, || firing.fire(script, n, tr));
++                    let (yielded, moved) = crate::lanes::firing(st, || {
++                        let yielded = firing.fire(script, n, tr);
++                        if let Some(hook) = OCTO_NOTICE_FIRED.read().ok().and_then(|h| *h) {
++                            hook(script, n);
++                        }
++                        yielded
++                    });
+                     if moved || yielded {
+                         return true;
+                     }
+@@ -505,6 +510,12 @@ fn fire_lane(vm: &mut NoticeVm, lane: &mut NoticeLane, firing: &mut NoticeFiring
+     }
+ }
+ 
++/// A mod's own work after a notice's signals (octo: ClassicAPI's type-wide power observers,
++/// which fire after the engine's per-type power events).
++pub(crate) type OctoNoticeFired = fn(&mut UiScript, FieldNotice);
++pub(crate) static OCTO_NOTICE_FIRED: std::sync::RwLock<Option<OctoNoticeFired>> =
++    std::sync::RwLock::new(None);
++
+ /// The notice lane's `fire_until`.
+ fn fire_notices(
+     In(until): In<Until>,
+@@ -779,7 +790,8 @@ pub(crate) fn fire(
+         | FieldNotice::Plate { .. }
+         | FieldNotice::TokenFlags { .. }
+         | FieldNotice::CorpsePlate
+-        | FieldNotice::RecruitmentCascade => {}
++        | FieldNotice::RecruitmentCascade
++        | FieldNotice::Octo { .. } => {}
+         // Put on the trainer lane by the packet's handler ([`crate::ui_trainer::TrainerPasses`]).
+         FieldNotice::TrainerPass
+         | FieldNotice::AutoMoveStop
+@@ -922,6 +934,9 @@ fn fire_player(script: &mut UiScript, id: u16) {
+ fn unit_event(id: u16) -> Option<&'static str> {
+     Some(match id {
+         0 | 2 => "UNIT_PET",
++        // Octo (ClassicAPI): the two slots its `EngineName`s name ([`crate::field_watch::BRIDGE_IDS`]).
++        10 => "UNIT_TARGET",
++        139 => "UNIT_SPELL_HASTE",
+         16 => "UNIT_HEALTH",
+         17 | 167 | 174 => "UNIT_MANA",
+         18 => "UNIT_RAGE",
+@@ -1044,7 +1059,7 @@ mod tests {
+     fn each_id_fires_the_event_the_table_names() {
+         let table = event_table();
+         for id in 0..=600 {
+-            if let Some(event) = unit_event(id) {
++            if let Some(event) = unit_event(id).filter(|_| !matches!(id, 10 | 139)) {
+                 assert_eq!(Some(event), table.get(&id).map(String::as_str), "id {id}");
+             }
+         }
+@@ -1073,8 +1088,10 @@ mod tests {
+     /// the table is set.
+     #[test]
+     fn the_bridge_ids_are_every_named_field_of_the_table() {
+-        let want: std::collections::BTreeSet<u16> =
++        let mut want: std::collections::BTreeSet<u16> =
+             event_table().into_keys().filter(|&id| id < 0xb6).collect();
++        // Octo (ClassicAPI): the two slots it names.
++        want.extend([10, 139]);
+         let have: std::collections::BTreeSet<u16> =
+             crate::field_watch::BRIDGE_IDS.into_iter().collect();
+         assert_eq!(have, want);
+-- 
+2.56.1
+

@@ -1,0 +1,103 @@
+From b166c0ef845669d2d11d9c87de5114c51ea9f5cf Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 10:08:01 +0100
+Subject: [PATCH] octo/classicapi: the input word and look turn for the input
+ events, UI_SCALE_CHANGED after each scale reaching UIParent and before
+ PLAYER_LOGIN
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/player.rs            |  1 +
+ crates/benilla-app/src/player/controller.rs | 13 +++++++++++++
+ crates/benilla-ui/src/script/session.rs     |  2 ++
+ crates/benilla-ui/src/script/ui_scale.rs    | 11 ++++++++++-
+ 4 files changed, 26 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/player.rs b/crates/benilla-app/src/player.rs
+index 0e51bc59c..926a0a09e 100644
+--- a/crates/benilla-app/src/player.rs
++++ b/crates/benilla-app/src/player.rs
+@@ -34,6 +34,7 @@ mod camera_clip;
+ pub(crate) mod camera_dynamics;
+ pub(crate) mod camera_zoom;
+ mod controller;
++pub(crate) use controller::{OCTO_INPUT_WORD, OCTO_LOOK_TURNED};
+ mod world_focus;
+ #[cfg(test)]
+ pub(crate) use world_focus::insert_test_room;
+diff --git a/crates/benilla-app/src/player/controller.rs b/crates/benilla-app/src/player/controller.rs
+index dd42ba3b4..b06a6bc58 100644
+--- a/crates/benilla-app/src/player/controller.rs
++++ b/crates/benilla-app/src/player/controller.rs
+@@ -8,6 +8,12 @@ use super::*;
+ #[cfg(test)]
+ mod tests;
+ 
++/// Octo (ClassicAPI): the camera's input command word, 1.12's `[InputControl+0x4]`, as the frame's
++/// look sample read it.
++pub(crate) static OCTO_INPUT_WORD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++/// Octo (ClassicAPI): the mouse turned the camera this frame inside a look session.
++pub(crate) static OCTO_LOOK_TURNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
+ /// What the frame's mouse input handed the controller: [`sample_look`] writes it among the input
+ /// records, ahead of the packets, and [`control`] reads it in the frame time.
+ #[derive(Resource, Default, Clone, Copy)]
+@@ -161,6 +167,13 @@ pub(super) fn sample_look(
+     let (mut window, mut cursor_opts) = window.into_inner();
+     let (inspect, binds, far_sight, scoped) = (&gates.0, &gates.1, &gates.2, &gates.3);
+     let follow_command = input::look_input(binds, &player, &lock).follow_command;
++    // Octo (ClassicAPI's input events): the input word and whether the camera turned this frame
++    // under a look session (the camera-relative yaw's change).
++    OCTO_INPUT_WORD.store(follow_command, std::sync::atomic::Ordering::Relaxed);
++    OCTO_LOOK_TURNED.store(
++        rig.look.is_some() && pointer.0.delta.x != 0.0,
++        std::sync::atomic::Ordering::Relaxed,
++    );
+     let body = body.single().ok();
+     let dynamics = dynamics_input(
+         &pointer.3,
+diff --git a/crates/benilla-ui/src/script/session.rs b/crates/benilla-ui/src/script/session.rs
+index 6ffd4dd8e..483b91889 100644
+--- a/crates/benilla-ui/src/script/session.rs
++++ b/crates/benilla-ui/src/script/session.rs
+@@ -137,6 +137,8 @@ impl super::UiScript {
+         // `0x703bc0` with 1: the threshold set to 0 (`0x703bd6`), so the collection runs now.
+         self.lua.set_gc_threshold_kb(0);
+         if armed {
++            // Octo (ClassicAPI, `src/ui/Scale.cpp`): once per interface, right before PLAYER_LOGIN.
++            self.fire_event("UI_SCALE_CHANGED", Vec::new());
+             self.fire_event("PLAYER_LOGIN", Vec::new());
+         }
+         self.fire_event("PLAYER_ENTERING_WORLD", Vec::new());
+diff --git a/crates/benilla-ui/src/script/ui_scale.rs b/crates/benilla-ui/src/script/ui_scale.rs
+index a676d7b6b..9b5a6381c 100644
+--- a/crates/benilla-ui/src/script/ui_scale.rs
++++ b/crates/benilla-ui/src/script/ui_scale.rs
+@@ -83,6 +83,9 @@ impl UiScript {
+             return false;
+         };
+         self.model_mut().set_frame_scale(ui_parent, v, true);
++        // Octo (ClassicAPI, `src/ui/Scale.cpp`): the sink's pair.
++        self.fire_event("DISPLAY_SIZE_CHANGED", Vec::new());
++        self.fire_event("UI_SCALE_CHANGED", Vec::new());
+         true
+     }
+ 
+@@ -137,7 +140,13 @@ impl UiScript {
+             self.model_mut().set_frame_scale(ui_parent, v, true);
+             true
+         });
+-        if signal {
++        // Octo (ClassicAPI, `src/ui/Scale.cpp`): a scale that reached `UIParent` fires
++        // `DISPLAY_SIZE_CHANGED` and `UI_SCALE_CHANGED` after the sink, and the handler's own
++        // `DISPLAY_SIZE_CHANGED` after it is dropped.
++        if scaled {
++            self.fire_event("DISPLAY_SIZE_CHANGED", Vec::new());
++            self.fire_event("UI_SCALE_CHANGED", Vec::new());
++        } else if signal {
+             self.fire_event("DISPLAY_SIZE_CHANGED", Vec::new());
+         }
+         scaled
+-- 
+2.56.1
+

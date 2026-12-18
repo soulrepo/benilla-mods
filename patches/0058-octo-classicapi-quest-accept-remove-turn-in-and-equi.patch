@@ -1,0 +1,177 @@
+From 8ff0085f8597d06f2ba6578baba7076454b74a49 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 19:27:39 +0100
+Subject: [PATCH] octo/classicapi: quest accept/remove/turn-in and
+ equipment-seat octo notices, durability event after the alert recompute
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/field_watch.rs         | 29 +++++++++++++++++--
+ crates/benilla-app/src/item_watch.rs          |  9 ++++++
+ crates/benilla-app/src/ui_quest/net.rs        |  7 +++++
+ .../benilla-app/src/ui_unit/field_events.rs   | 14 +++++++--
+ crates/benilla-ui/src/script/char_stats.rs    |  4 +++
+ 5 files changed, 57 insertions(+), 6 deletions(-)
+
+diff --git a/crates/benilla-app/src/field_watch.rs b/crates/benilla-app/src/field_watch.rs
+index 694fb12cb..93ef0a3b4 100644
+--- a/crates/benilla-app/src/field_watch.rs
++++ b/crates/benilla-app/src/field_watch.rs
+@@ -28,6 +28,19 @@ use bevy::prelude::*;
+ use crate::tutorial::id as tutorial;
+ use crate::vplates::PlateCall;
+ 
++/// The [`FieldNotice::Octo`] tags the core raises for ClassicAPI (octo), at the places its
++/// hooks fire: a quest slot's accept and remove gates (`src/quest/LogEvents.cpp`), after the
++/// slot's own run, `[questID]`; a turn-in after its lines (`src/quest/TurnedIn.cpp`),
++/// `[questID, experience, money]`.
++pub(crate) mod octo_tag {
++    pub(crate) const QUEST_ACCEPTED: u16 = 0x100;
++    pub(crate) const QUEST_REMOVED: u16 = 0x101;
++    pub(crate) const QUEST_TURNED_IN: u16 = 0x102;
++    /// The inventory watcher on an equipment seat whose item changed (`src/player/Equipment.cpp`),
++    /// after its unlock: `[slot (1-based), holds an item, 0]`.
++    pub(crate) const EQUIPMENT_CHANGED: u16 = 0x103;
++}
++
+ /// One signal a reference callback raised, in the order the packets raised them.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub(crate) enum FieldNotice {
+@@ -38,9 +51,10 @@ pub(crate) enum FieldNotice {
+     /// Any other callback's own `0x515e50(guid, id)`: a type watcher's, a packet handler's or a
+     /// cache answer's. It reaches every token naming `guid`, with no watcher of the unit's own.
+     Signal { guid: u64, id: u16 },
+-    /// A mod's own unit signal (octo), raised in its place among the engine's and fired by the
+-    /// mod's [`crate::ui_unit::field_events::OCTO_NOTICE_FIRED`] hook: `tag` is the mod's.
+-    Octo { guid: u64, tag: u16, arg: u32 },
++    /// A mod's own signal (octo), raised in its place among the engine's and fired by the mod's
++    /// [`crate::ui_unit::field_events::OCTO_NOTICE_FIRED`] hook: `tag` is the mod's, or one of
++    /// [`octo_tag`]'s that the core raises for it.
++    Octo { guid: u64, tag: u16, args: [u32; 3] },
+     /// `RefreshTooltipForUnit` (`0x4919d0`) on a held unit: `GameTooltip`'s unit plate built
+     /// again while it still shows `guid`. `NotifyUnitNameUpdate` (`0x491a00`) runs it for a unit the
+     /// object manager holds (`0x491a1a`-`0x491a27`) ahead of its `UNIT_NAME_UPDATE`, from the name
+@@ -1292,6 +1306,7 @@ pub(crate) fn placed_values(
+         // `[ebx+0x10]`), the id and the state byte (`+0x7`): a quest gained shows its accept line
+         // (`0x5dde66`); then the run ends in the quest-list rebuild `0x4e8be0` (`0x5dde98`), which
+         // signals `UPDATE_LFG_TYPES` (`0x4e8c70`). One run per slot that moved.
++        let mut octo: Vec<(u16, u32)> = Vec::new();
+         for slot in 0..u16::from(PLAYER_QUEST_LOG_SLOTS) {
+             // OctoWoW's slots 21-25 sit in a second block (`player_quest_log_field`).
+             let slot_watch = match quest_slot_offset(slot) {
+@@ -1311,10 +1326,18 @@ pub(crate) fn placed_values(
+                 let was_fail = was_state as u8 & quest_slot_state::FAIL != 0;
+                 if id != 0 && (was_id == 0 || (was_id == id && !fail && was_fail)) {
+                     pass.push(place, FieldNotice::QuestAccepted { quest_id: id });
++                    octo.push((octo_tag::QUEST_ACCEPTED, id));
++                }
++                if was_id != 0 && id != was_id {
++                    octo.push((octo_tag::QUEST_REMOVED, was_id));
+                 }
+             }
+             let id = id::UPDATE_LFG_TYPES;
+             pass.push(place, FieldNotice::Global { id });
++            // Octo (ClassicAPI): its gates' events, after the slot's own run.
++            for (tag, quest) in octo.drain(..) {
++                pass.push(place, FieldNotice::Octo { guid, tag, args: [quest, 0, 0] });
++            }
+         }
+         // Registered at world entry (`0x4de430`), after the bridge's watch on the same range and
+         // the slot watchers.
+diff --git a/crates/benilla-app/src/item_watch.rs b/crates/benilla-app/src/item_watch.rs
+index f6ce0d824..590758132 100644
+--- a/crates/benilla-app/src/item_watch.rs
++++ b/crates/benilla-app/src/item_watch.rs
+@@ -682,6 +682,15 @@ where
+                     if was != now {
+                         run.unlocks.extend(unlock_of(now));
+                     }
++                    // Octo (ClassicAPI): `PLAYER_EQUIPMENT_CHANGED`, after the original, on every
++                    // run of the observer at an equipment seat.
++                    if seat < 19 {
++                        run.signals.push(FieldNotice::Octo {
++                            guid,
++                            tag: crate::field_watch::octo_tag::EQUIPMENT_CHANGED,
++                            args: [u32::from(seat) + 1, u32::from(now != 0), 0],
++                        });
++                    }
+                     if (39..=68).contains(&seat) {
+                         run.bags.push(BagEvent::BankSlots);
+                     }
+diff --git a/crates/benilla-app/src/ui_quest/net.rs b/crates/benilla-app/src/ui_quest/net.rs
+index 5c561c9b8..6090733d0 100644
+--- a/crates/benilla-app/src/ui_quest/net.rs
++++ b/crates/benilla-app/src/ui_quest/net.rs
+@@ -107,8 +107,15 @@ fn on_complete(
+             notices: &mut notices,
+             lines: &mut lines,
+         };
++        let turned_in = [c.quest_id, c.xp, c.money];
+         quest_complete(c, &mut quest, &mut |line| raise.line(line));
+         lane.push_lines(&mut quest);
++        // Octo (ClassicAPI): `QUEST_TURNED_IN` trails the turn-in's lines.
++        notices.write(crate::field_watch::FieldNotice::Octo {
++            guid: 0,
++            tag: crate::field_watch::octo_tag::QUEST_TURNED_IN,
++            args: turned_in,
++        });
+         if !chained {
+             crate::ui_session::queue(&mut commands, close_without_report);
+         }
+diff --git a/crates/benilla-app/src/ui_unit/field_events.rs b/crates/benilla-app/src/ui_unit/field_events.rs
+index c5d5a1f35..2ac53cbee 100644
+--- a/crates/benilla-app/src/ui_unit/field_events.rs
++++ b/crates/benilla-app/src/ui_unit/field_events.rs
+@@ -486,7 +486,9 @@ fn fire_lane(vm: &mut NoticeVm, lane: &mut NoticeLane, firing: &mut NoticeFiring
+                 } else {
+                     let (yielded, moved) = crate::lanes::firing(st, || {
+                         let yielded = firing.fire(script, n, tr);
+-                        if let Some(hook) = OCTO_NOTICE_FIRED.read().ok().and_then(|h| *h) {
++                        // An octo notice's hook ran inside [`fire`].
++                        let hook = OCTO_NOTICE_FIRED.read().ok().and_then(|h| *h);
++                        if let Some(hook) = hook.filter(|_| !matches!(n, FieldNotice::Octo { .. })) {
+                             hook(script, n);
+                         }
+                         yielded
+@@ -790,8 +792,14 @@ pub(crate) fn fire(
+         | FieldNotice::Plate { .. }
+         | FieldNotice::TokenFlags { .. }
+         | FieldNotice::CorpsePlate
+-        | FieldNotice::RecruitmentCascade
+-        | FieldNotice::Octo { .. } => {}
++        | FieldNotice::RecruitmentCascade => {}
++        // A mod's own signal, its hook's to fire, wherever the notice is raised (the notice
++        // lane, an item watcher's run).
++        FieldNotice::Octo { .. } => {
++            if let Some(hook) = OCTO_NOTICE_FIRED.read().ok().and_then(|h| *h) {
++                hook(script, notice);
++            }
++        }
+         // Put on the trainer lane by the packet's handler ([`crate::ui_trainer::TrainerPasses`]).
+         FieldNotice::TrainerPass
+         | FieldNotice::AutoMoveStop
+diff --git a/crates/benilla-ui/src/script/char_stats.rs b/crates/benilla-ui/src/script/char_stats.rs
+index a76d40212..5a85dc58e 100644
+--- a/crates/benilla-ui/src/script/char_stats.rs
++++ b/crates/benilla-ui/src/script/char_stats.rs
+@@ -353,6 +353,8 @@ pub(super) fn recompute_inventory_alerts_in_verb(lua: &Lua) {
+     store_inventory_alerts(lua, &inputs);
+     super::tick::verb(lua, |model| {
+         model.raise("UPDATE_INVENTORY_ALERTS", Vec::new());
++        // Octo (ClassicAPI, `src/player/Equipment.cpp`): after every run of the recompute.
++        model.raise("UPDATE_INVENTORY_DURABILITY", Vec::new());
+     });
+ }
+ 
+@@ -389,6 +391,8 @@ impl super::UiScript {
+         };
+         store_inventory_alerts(&lua, &inputs);
+         self.fire_event("UPDATE_INVENTORY_ALERTS", vec![]);
++        // Octo (ClassicAPI, `src/player/Equipment.cpp`): after every run of the recompute.
++        self.fire_event("UPDATE_INVENTORY_DURABILITY", vec![]);
+     }
+ 
+     /// Seat the six bank-bag slots' copy a getter with no host reads ([`super::worn`]).
+-- 
+2.56.1
+

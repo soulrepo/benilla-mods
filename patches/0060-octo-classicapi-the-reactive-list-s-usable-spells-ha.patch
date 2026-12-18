@@ -1,0 +1,50 @@
+From 89f5c756538000a854405ca89f555932890f9fe7 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 10:17:00 +0100
+Subject: [PATCH] octo/classicapi: the reactive list's usable spells handed to
+ a hook after each refresh
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_action/reactive.rs | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/crates/benilla-app/src/ui_action/reactive.rs b/crates/benilla-app/src/ui_action/reactive.rs
+index 42acd576c..f15ecdebe 100644
+--- a/crates/benilla-app/src/ui_action/reactive.rs
++++ b/crates/benilla-app/src/ui_action/reactive.rs
+@@ -9,6 +9,10 @@ use benilla_formats::{SpellCatalog, SpellDisplay};
+ /// (`0x4b2702`-`0x4b270b`).
+ const ATTR_EX4_REACTIVE: u32 = 0x200;
+ 
++/// Octo (ClassicAPI's activation overlay): handed the spells the list calls usable after each
++/// refresh's loop, ahead of the refresh's `SPELL_UPDATE_USABLE`.
++pub(crate) static OCTO_REACTIVE_REFRESHED: std::sync::RwLock<Option<fn(&[u32])>> = std::sync::RwLock::new(None);
++
+ /// One entry: the spell it checks and the usable answer it last stored (`0x4b3231`).
+ struct Entry {
+     spell_id: u32,
+@@ -29,6 +33,9 @@ impl ReactiveList {
+     /// Empty the list: `0x4b23a0` at the active player's arrival.
+     pub(crate) fn reset(&mut self) {
+         self.entries.clear();
++        if let Some(hook) = OCTO_REACTIVE_REFRESHED.read().ok().and_then(|h| *h) {
++            hook(&[]);
++        }
+     }
+ 
+     /// The registrar's reactive leg for a spell it registers (`0x4b2705`-`0x4b2844`): a name the
+@@ -75,6 +82,10 @@ impl ReactiveList {
+             }
+             e.usable = now;
+         }
++        if let Some(hook) = OCTO_REACTIVE_REFRESHED.read().ok().and_then(|h| *h) {
++            let usable: Vec<u32> = self.entries.iter().filter(|e| e.usable).map(|e| e.spell_id).collect();
++            hook(&usable);
++        }
+         activated
+     }
+ }
+-- 
+2.56.1
+

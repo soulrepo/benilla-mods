@@ -1,0 +1,54 @@
+From 5202d7a0fc05275295edfcc3af28c9069ebaba83 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 10:29:01 +0100
+Subject: [PATCH] octo/classicapi: logged cast failures collected for the
+ combat log's SPELL_CAST_FAILED
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_action/cast_lines.rs | 9 +++++++++
+ crates/benilla-app/src/ui_action/mod.rs        | 1 +
+ 2 files changed, 10 insertions(+)
+
+diff --git a/crates/benilla-app/src/ui_action/cast_lines.rs b/crates/benilla-app/src/ui_action/cast_lines.rs
+index bd3289e89..67e84cf4b 100644
+--- a/crates/benilla-app/src/ui_action/cast_lines.rs
++++ b/crates/benilla-app/src/ui_action/cast_lines.rs
+@@ -51,6 +51,10 @@ pub(crate) struct ResolvedFail {
+     pub(crate) log: Option<PendingCombat>,
+ }
+ 
++/// Octo (ClassicAPI's `SPELL_CAST_FAILED`): each logged failure's spell and text, collected while
++/// a mod has set it to `Some`, for the mod to drain.
++pub(crate) static OCTO_CAST_FAIL_LOG: std::sync::Mutex<Option<Vec<(u32, String)>>> = std::sync::Mutex::new(None);
++
+ /// What a refused cast's line reads.
+ #[derive(SystemParam)]
+ pub(crate) struct CastFailLines<'w, 's> {
+@@ -186,6 +190,11 @@ impl CastFailLines<'_, '_> {
+         // `0x62c360` writes nothing for an id out of range or with no record, for `Attributes &
+         // 0x180` (`0x62c4bd`) or for an empty name (`0x62c4d7`).
+         let display = crate::ui_chat::combat::logged_spell(self.spells.as_deref(), fail.spell_id)?;
++        if let Ok(mut q) = OCTO_CAST_FAIL_LOG.lock() {
++            if let Some(q) = q.as_mut() {
++                q.push((fail.spell_id, line.logged().to_string()));
++            }
++        }
+         // `0x62aff0`: `Attributes` bit 4 marks an ability, which "performs", not "casts".
+         const ATTR_IS_ABILITY: u32 = 0x10;
+         let family = if display.attributes & ATTR_IS_ABILITY != 0 {
+diff --git a/crates/benilla-app/src/ui_action/mod.rs b/crates/benilla-app/src/ui_action/mod.rs
+index 70416a442..0b69a3b5b 100644
+--- a/crates/benilla-app/src/ui_action/mod.rs
++++ b/crates/benilla-app/src/ui_action/mod.rs
+@@ -16,6 +16,7 @@ use benilla_assets::{AssetSet, LockRecover, WorldAssets};
+ mod cast_fail;
+ mod cast_lines;
+ pub(crate) use cast_lines::CastFailLines;
++pub(crate) use cast_lines::OCTO_CAST_FAIL_LOG;
+ mod drain;
+ // A `UseAction` press, applied in call order by `crate::script_calls`.
+ pub(crate) use drain::{
+-- 
+2.56.1
+

@@ -1,0 +1,69 @@
+From 0a089e7ebeebc2efa88d5d37a2d99133c84eb285 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 10:37:37 +0100
+Subject: [PATCH] octo/classicapi: my refused casts collected for
+ UNIT_SPELLCAST_FAILED, tooltip re-anchor for SetAnchorType
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_cast.rs           |  9 +++++++++
+ crates/benilla-ui/src/script/tooltip/mod.rs | 16 ++++++++++++++++
+ 2 files changed, 25 insertions(+)
+
+diff --git a/crates/benilla-app/src/ui_cast.rs b/crates/benilla-app/src/ui_cast.rs
+index 7d4f99bdc..4703e4d39 100644
+--- a/crates/benilla-app/src/ui_cast.rs
++++ b/crates/benilla-app/src/ui_cast.rs
+@@ -358,6 +358,10 @@ pub(crate) fn fire(script: &mut UiScript, ready: Vec<Ready>) {
+     }
+ }
+ 
++/// Octo (ClassicAPI's `UNIT_SPELLCAST_FAILED`): each refusal of my cast, local or the server's,
++/// as (spell, reason), collected while a mod has set it to `Some`, for the mod to drain.
++pub(crate) static OCTO_PLAYER_CAST_FAILS: std::sync::Mutex<Option<Vec<(u32, u8)>>> = std::sync::Mutex::new(None);
++
+ /// What readies our cast's reports: the refused cast's line ([`CastFailLines`]) and the sink its
+ /// sound and log line go to.
+ #[derive(SystemParam)]
+@@ -380,6 +384,11 @@ impl CastReporter<'_, '_> {
+                 CastReport::Refused(fail) => {
+                     if fail.caster == crate::ui_action::Caster::Player && !fail.redisplay {
+                         out.push(Ready::TradeSkillCastFailed(fail.spell_id));
++                        if let Ok(mut q) = OCTO_PLAYER_CAST_FAILS.lock() {
++                            if let Some(q) = q.as_mut() {
++                                q.push((fail.spell_id, fail.reason));
++                            }
++                        }
+                     }
+                     if let Some(resolved) = self.lines.resolve(script, fail) {
+                         out.extend(self.line(script, resolved.shown));
+diff --git a/crates/benilla-ui/src/script/tooltip/mod.rs b/crates/benilla-ui/src/script/tooltip/mod.rs
+index 41528931d..471e7fcce 100644
+--- a/crates/benilla-ui/src/script/tooltip/mod.rs
++++ b/crates/benilla-ui/src/script/tooltip/mod.rs
+@@ -369,6 +369,22 @@ pub(in crate::script) fn set_owner_core(
+     }
+ }
+ 
++/// benilla-octo (ClassicAPI, tooltip/Layout.cpp `SetAnchorType`): the second half of the SetOwner
++/// core on a tooltip that has an owner, with no clear: the mode and offsets stored and the anchor
++/// applied with the clear flag. A tooltip with no owner keeps its mode.
++pub(in crate::script) fn reanchor(lua: &Lua, h: FrameHandle, anchor: TooltipAnchor, x: f32, y: f32) {
++    let mut model = lua.app_data_mut::<Model>().expect("model app_data");
++    let Ok(t) = tip_mut(&mut model, h) else {
++        return;
++    };
++    let Some(owner) = t.owner else {
++        return;
++    };
++    t.anchor = anchor;
++    t.owner_offset = (x, y);
++    apply_anchor(&mut model, h, owner, anchor, x, y, true);
++}
++
+ /// The anchor apply (`0x52fe90`): `ANCHOR_PRESERVE` returns first (`0x52fead`); every other mode
+ /// clears all points (`0x767ed0` at `0x52fec2`) but `ANCHOR_NONE` without `clear`: the sizer
+ /// passes 0 (`0x530a45`), the SetOwner core 1 (`0x53002d`); modes 0..5 then set one point
+-- 
+2.56.1
+
