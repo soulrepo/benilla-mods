@@ -72,10 +72,16 @@ test("the swing range check answers for my target", {
 -- engine refuses logs SPELL_CAST_FAILED with the failure's text.
 local function clog_since(c, sub)
     for _, e in ipairs(events_since(c.t, "COMBAT_LOG_EVENT_UNFILTERED")) do
-        local a = { CombatLogGetCurrentEventInfo() }
         if e.args[2] == sub then return e end
     end
 end
+-- The recorder keeps nine arguments; SPELL_CAST_FAILED's spell and text are 12th and 15th.
+local failed = {}
+local fail_frame = CreateFrame("Frame")
+fail_frame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+fail_frame:SetScript("OnEvent", function()
+    if arg2 == "SPELL_CAST_FAILED" then table.insert(failed, { time = GetTime(), src = arg4, spell = arg12, text = arg15 }) end
+end)
 
 test("recasting Arcane Intellect on me logs SPELL_AURA_REFRESH", {
     refresh(),
@@ -98,4 +104,16 @@ test("a refused cast logs SPELL_CAST_FAILED with its text", {
     mark(),
     function() CastSpellByName("Fire Blast") end,
     until_(function(c) return clog_since(c, "SPELL_CAST_FAILED") ~= nil end, 3, "SPELL_CAST_FAILED came"),
+    function(c)
+        local f
+        for _, e in ipairs(failed) do if e.time >= c.t then f = e end end
+        need("the failure line", f ~= nil)
+        check_eq("from me", f.src, UnitGUID("player"))
+        check_eq("Fire Blast's id", f.spell, select(10, GetSpellInfo("Fire Blast")))
+        check("its text", type(f.text) == "string" and f.text ~= "", f.text)
+        local err = events_since(c.t, "UI_ERROR_MESSAGE")[1]
+        -- 1.12 sends (message); the later clients (errorType, message).
+        local shown = err and (type(err.args[1]) == "number" and err.args[2] or err.args[1])
+        if shown then check_eq("the text the error frame showed", f.text, shown) end
+    end,
 })

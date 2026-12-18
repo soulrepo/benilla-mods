@@ -18,12 +18,12 @@ end
 test("an item given is new, and equipping it fires the equipment events", {
     function() listen("BAG_NEW_ITEMS_UPDATED", "BAG_UPDATE_DELAYED", "BAG_UPDATE", "PLAYER_EQUIPMENT_CHANGED",
         "WEAPON_SLOT_CHANGED", "UPDATE_INVENTORY_DURABILITY", "UNIT_INVENTORY_CHANGED", "UI_ERROR_MESSAGE") end,
-    -- Clear the main hand and the bags of any old dagger.
+    -- Clear the main hand and the bags of any staff an earlier run left.
     function() PickupInventoryItem(16); if CursorHasItem() then PutItemInBackpack() end end,
     wait(1.0),
     function()
         C_NewItems.ClearAll()
-        if GetItemCount(2092) > 0 then gm(".additem 2092 -" .. GetItemCount(2092)) end
+        if GetItemCount(DAGGER) > 0 then gm(".additem " .. DAGGER .. " -" .. GetItemCount(DAGGER)) end
     end,
     wait(0.5),
     mark(),
