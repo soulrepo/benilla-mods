@@ -1,0 +1,68 @@
+From 929825a07cefeb0f84bdc605ab7ec39ffe975de2 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 12:20:39 +0000
+Subject: [PATCH] octo/superwow: whisper bubbles over incoming whispers only
+
+The whisper bubble switch (SuperWoW's ChatBubblesWhisper, nampower's
+NP_ChatBubblesWhisper) also bubbled WHISPER_INFORM, the echo of a
+whisper you send, whose one guid is the recipient's: your own line
+showed over their head. nampower mirrors the bubble guid for
+CHAT_CMD_WHISPER (0x06) only, so on the original client a sent
+whisper never finds a unit and bubbles nowhere.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/chat_bubble.rs | 23 +++++++++++++++++++++--
+ 1 file changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/crates/benilla-app/src/chat_bubble.rs b/crates/benilla-app/src/chat_bubble.rs
+index 803734a44..55b9e4604 100644
+--- a/crates/benilla-app/src/chat_bubble.rs
++++ b/crates/benilla-app/src/chat_bubble.rs
+@@ -96,15 +96,23 @@ fn max_dist_sq() -> f32 {
+ 
+ /// The CVar gating this kind's bubble (`0x608b0d`); `None` for a kind that does not bubble.
+ fn bubble_cvar(kind: ChatEventKind, cfg: &BubbleConfig) -> Option<bool> {
+-    use ChatEventKind as K;
+     let octo = OCTO_BUBBLES.iter().fold(0, |b, a| b | a.load(std::sync::atomic::Ordering::Relaxed));
++    bubble_gate(kind, cfg, octo)
++}
++
++/// [`bubble_cvar`] over the mods' OR'd switch bits. The whisper switch bubbles an incoming
++/// whisper only: the mods' bubble hook takes the inform kind too, but nampower mirrors the
++/// bubble guid for `CHAT_CMD_WHISPER` (0x06) alone, so the client never finds a unit for a
++/// `WHISPER_INFORM` (0x07) line, whose one guid is the recipient's; a sent whisper bubbles nowhere.
++fn bubble_gate(kind: ChatEventKind, cfg: &BubbleConfig, octo: u32) -> Option<bool> {
++    use ChatEventKind as K;
+     match kind {
+         K::Party => Some(cfg.party),
+         K::Say | K::Yell => Some(cfg.all),
+         K::MonsterSay | K::MonsterYell => Some(cfg.all && octo & OCTO_BUBBLE_NO_CREATURES == 0),
+         K::Raid | K::RaidLeader | K::RaidWarning if octo & OCTO_BUBBLE_RAID != 0 => Some(true),
+         K::Battleground | K::BattlegroundLeader if octo & OCTO_BUBBLE_BATTLEGROUND != 0 => Some(true),
+-        K::Whisper | K::WhisperInform if octo & OCTO_BUBBLE_WHISPER != 0 => Some(true),
++        K::Whisper if octo & OCTO_BUBBLE_WHISPER != 0 => Some(true),
+         _ => None,
+     }
+ }
+@@ -930,6 +938,17 @@ mod tests {
+         );
+     }
+ 
++    /// The mods' whisper switch bubbles the whisper you receive, over its sender, and never the
++    /// inform echo of one you send, whose guid is the recipient's.
++    #[test]
++    fn only_an_incoming_whisper_bubbles() {
++        use ChatEventKind as K;
++        let cfg = BubbleConfig::default();
++        assert_eq!(bubble_gate(K::Whisper, &cfg, OCTO_BUBBLE_WHISPER), Some(true));
++        assert_eq!(bubble_gate(K::WhisperInform, &cfg, OCTO_BUBBLE_WHISPER), None);
++        assert_eq!(bubble_gate(K::Whisper, &cfg, 0), None);
++    }
++
+     /// A line spoken by `guid` into `b`, as the spawn gate leaves it.
+     fn speak(b: &mut Bubbles, guid: u64) {
+         let line = b.next_line;
+-- 
+2.34.1
+
