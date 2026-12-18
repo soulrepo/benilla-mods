@@ -84,8 +84,17 @@ test("entering combat fires PLAYER_IN_COMBAT_CHANGED(true), leaving it (false)",
     function(c)
         need("in combat: true", c.on ~= nil, events_since(c.t, "PLAYER_REGEN_DISABLED"))
         c.t2 = GetTime()
-        gm(".die")
+        -- Fire Blast may have killed the mob already; .die on no live target would kill me.
+        if UnitExists("target") and not UnitIsDead("target") and not UnitIsUnit("target", "player") then
+            gm(".die")
+        end
     end,
     expect("off", "PLAYER_IN_COMBAT_CHANGED", function(a) return a[1] == false end, 8, "t2"),
-    function(c) check("out of combat: false", c.off ~= nil) end,
+    function(c)
+        check("out of combat: false", c.off ~= nil)
+        info("after the fight: dead", UnitIsDeadOrGhost("player"), "health", UnitHealth("player"))
+    end,
+    -- Whatever the fight left, the next file starts alive and full.
+    gm_at("player", ".revive", ".modify hp " .. UnitHealthMax("player")),
+    wait(1),
 })
