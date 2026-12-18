@@ -493,6 +493,30 @@ do
     end
 end
 
+-- FontString:GetStringHeight() (fontstring/Metrics.cpp): the laid-out height of the text.
+do
+    local host = CreateFrame("Frame")
+    host:Hide()
+    local fm = getmetatable(host:CreateFontString()).__index
+    fm.GetStringHeight = fm.GetStringHeight or function(self)
+        if type(self) ~= "table" then error("Usage: fontstring:GetStringHeight()", 2) end
+        return __classicapi_string_height(self)
+    end
+end
+
+-- GameTooltip:SetAnchorType(type [, x [, y]]) (tooltip/Layout.cpp): re-anchors an owned tooltip.
+do
+    local tt = CreateFrame("GameTooltip")
+    tt:Hide()
+    local m = getmetatable(tt).__index
+    m.SetAnchorType = m.SetAnchorType or function(self, anchor, x, y)
+        if type(anchor) ~= "string" then
+            error("Usage: GameTooltip:SetAnchorType(anchorType [, Xoffset] [, Yoffset])", 2)
+        end
+        __classicapi_tooltip_anchor(self, anchor, tonumber(x), tonumber(y))
+    end
+end
+
 -- GameTooltip:GetOwner(): the frame SetOwner named.
 do
     local tt = CreateFrame("GameTooltip")

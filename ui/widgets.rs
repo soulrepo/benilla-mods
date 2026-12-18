@@ -116,6 +116,51 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     // With ClassicAPI on, every bar's fill moves its texture (statusbar/Fill.cpp).
     model_mut(lua).octo_bar_fill.get_or_insert_with(Default::default);
     let g = lua.globals();
+    // __classicapi_string_height(fs) (fontstring/Metrics.cpp GetStringHeight): the text's laid-out
+    // height, wrapped in its width, lines of the font's height with the spacing between; 0 for no
+    // text or before the host measures it. The same measure GetStringWidth reads.
+    g.set(
+        "__classicapi_string_height",
+        lua.create_function(|lua, this: Table| {
+            let rh = region_handle_of(lua, &this)?;
+            crate::script::measure::ensure_measured(lua, rh);
+            let model = lua.app_data_ref::<Model>().expect("model");
+            let Some(d) = model.region_data.get(&rh) else { return Ok(0.0) };
+            if d.text.as_deref().is_none_or(str::is_empty) {
+                return Ok(0.0);
+            }
+            let scale = (model.arena.region(rh))
+                .and_then(|r| model.arena.frame(r.owner))
+                .map_or(1.0, |f| f.effective_scale);
+            let units = model.layout_units();
+            let h = d.measured.filter(|m| m.key == d.measure_key(scale, units)).map_or(0.0, |m| m.h);
+            Ok(units.load(units.store(h)))
+        })?,
+    )?;
+    // __classicapi_tooltip_anchor(tip, name, x, y) (tooltip/Layout.cpp SetAnchorType): re-anchor
+    // a tooltip that has an owner, an unknown name meaning ANCHOR_LEFT as SetOwner reads it.
+    g.set(
+        "__classicapi_tooltip_anchor",
+        lua.create_function(|lua, (tip, name, x, y): (Table, String, Option<f64>, Option<f64>)| {
+            use crate::widget::TooltipAnchor as A;
+            let h = frame_handle_of(lua, &tip)?;
+            let anchor = match name.to_ascii_uppercase().as_str() {
+                "ANCHOR_RIGHT" => A::Right,
+                "ANCHOR_BOTTOMLEFT" => A::BottomLeft,
+                "ANCHOR_BOTTOMRIGHT" => A::BottomRight,
+                "ANCHOR_TOPLEFT" => A::TopLeft,
+                "ANCHOR_TOPRIGHT" => A::TopRight,
+                "ANCHOR_CURSOR" => A::Cursor,
+                "ANCHOR_NONE" => A::None,
+                "ANCHOR_PRESERVE" => A::Preserve,
+                "ANCHOR_TOP" => A::Top,
+                "ANCHOR_BOTTOM" => A::Bottom,
+                _ => A::Left,
+            };
+            crate::script::tooltip::reanchor(lua, h, anchor, x.unwrap_or(0.0) as f32, y.unwrap_or(0.0) as f32);
+            Ok(())
+        })?,
+    )?;
     // __classicapi_bar_mode(bar, "reverse"|"rotates"|"style", value)
     g.set(
         "__classicapi_bar_mode",

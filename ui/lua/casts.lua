@@ -120,6 +120,25 @@ listener:SetScript("OnEvent", function()
         if c and (spell == 0 or c.spell == spell) then
             stop(guid, c.channel and nil or "UNIT_SPELLCAST_INTERRUPTED")
         end
+    elseif kind == "REFUSED" then
+        -- My refused cast (spell/CastEvents.cpp SpellFailed_h): Auto Shot's ramp is left out;
+        -- CHARMED, DONT_REPORT and SPELL_IN_PROGRESS are FAILED_QUIET; INTERRUPTED and
+        -- INTERRUPTED_COMBAT are INTERRUPTED, every other reason FAILED. The cast in progress
+        -- reports on its castGUID, then stops; an attempt that never began takes a new one.
+        local reason = ms or 0
+        if spell == 75 then return end
+        if reason == 0x14 or reason == 0x17 or reason == 0x61 then
+            serial = serial + 1
+            fire("UNIT_SPELLCAST_FAILED_QUIET", guid, { castID = serial }, spell)
+            return
+        end
+        local how = (reason == 0x23 or reason == 0x24) and "UNIT_SPELLCAST_INTERRUPTED" or "UNIT_SPELLCAST_FAILED"
+        if c and c.spell == spell then
+            if c.channel then stop(guid) else stop(guid, how) end
+            return
+        end
+        serial = serial + 1
+        fire(how, guid, { castID = serial }, spell)
     elseif kind == "CHANNEL_START" then
         if c then stop(guid) end
         begin(guid, spell, ms or 0, true)

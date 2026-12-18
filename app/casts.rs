@@ -21,10 +21,33 @@ pub(super) fn build(app: &mut App) {
     app.net_handler(K::SpellStart, packet)
         .net_handler(K::SpellGo, packet)
         .net_handler(K::SpellFailedOther, packet)
-        .net_handler(K::CastResult, packet)
         .net_handler(K::ChannelStart, packet)
         .net_handler(K::ChannelUpdate, packet)
         .net_handler(K::SpellDelayed, packet);
+    if let Ok(mut q) = crate::ui_cast::OCTO_PLAYER_CAST_FAILS.lock() {
+        q.get_or_insert_with(Vec::new);
+    }
+    app.add_systems(Update, refused);
+}
+
+/// My refused casts, local or the server's, as `REFUSED(me, spell, reason)`: the Lua half picks
+/// FAILED, FAILED_QUIET or INTERRUPTED by the reason (spell/CastEvents.cpp `SpellFailed_h`).
+fn refused(me: Res<crate::net::SelfGuid>, mut vm: crate::script_calls::VmWith<()>) {
+    let fails = match crate::ui_cast::OCTO_PLAYER_CAST_FAILS.lock() {
+        Ok(mut q) => match q.as_mut() {
+            Some(q) if !q.is_empty() => std::mem::take(q),
+            _ => return,
+        },
+        Err(_) => return,
+    };
+    let me = me.0.unwrap_or(0);
+    vm.run(|script| {
+        if let Some(script) = script {
+            for (spell, reason) in fails {
+                script.fire_event("CLASSICAPI_CAST_RAW", vec![s("REFUSED"), g(me), i(spell), i(reason)]);
+            }
+        }
+    });
 }
 
 /// A channeled spell's duration in ms (its `SpellDuration` row's maximum), 0 for any other.
@@ -59,7 +82,6 @@ fn packet(
             ]
         }
         E::SpellFailedOther { caster, spell_id } => vec![s("FAILED"), g(caster), i(spell_id)],
-        E::CastResult { spell_id, success: false, .. } => vec![s("FAILED"), g(me), i(spell_id)],
         E::ChannelStart { spell_id, duration_ms } => {
             vec![s("CHANNEL_START"), g(me), i(spell_id), i(duration_ms)]
         }

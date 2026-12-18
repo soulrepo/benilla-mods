@@ -507,3 +507,52 @@ do
         return table.concat(out, ", ")
     end
 end
+
+-- PLAYER_IN_COMBAT_CHANGED(inCombat) (unit/InCombatChanged.cpp): beside PLAYER_REGEN_DISABLED
+-- and _ENABLED.
+do
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("PLAYER_REGEN_DISABLED")
+    f:RegisterEvent("PLAYER_REGEN_ENABLED")
+    f:SetScript("OnEvent", function()
+        __classicapi_fire("PLAYER_IN_COMBAT_CHANGED", event == "PLAYER_REGEN_DISABLED")
+    end)
+end
+
+-- UPDATE_SHAPESHIFT_FORM (unit/ShapeshiftForm.cpp): once the bonus bar is updated, when my form
+-- byte differs from the one last reported.
+do
+    local last
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("UPDATE_BONUS_ACTIONBAR")
+    f:RegisterEvent("UPDATE_SHAPESHIFT_FORMS")
+    f:RegisterEvent("PLAYER_ENTERING_WORLD")
+    f:SetScript("OnEvent", function()
+        local form = GetShapeshiftFormID()
+        if event == "PLAYER_ENTERING_WORLD" and last == nil then last = form return end
+        if form ~= last then
+            last = form
+            __classicapi_fire("UPDATE_SHAPESHIFT_FORM")
+        end
+    end)
+end
+
+-- MODIFIER_STATE_CHANGED(key, down) (input/Modifier.cpp): the held side keys compared each frame,
+-- one event per key that changed, LSHIFT to RALT, down 1 or 0.
+do
+    local NAMES = { "LSHIFT", "RSHIFT", "LCTRL", "RCTRL", "LALT", "RALT" }
+    local reported = 0
+    local f = CreateFrame("Frame")
+    f:SetScript("OnUpdate", function()
+        local held = __classicapi_keys() or 0
+        if held == reported then return end
+        local changed = bit.bxor(held, reported)
+        reported = held
+        for b = 0, 5 do
+            local m = bit.lshift(1, b)
+            if bit.band(changed, m) ~= 0 then
+                __classicapi_fire("MODIFIER_STATE_CHANGED", NAMES[b + 1], bit.band(held, m) ~= 0 and 1 or 0)
+            end
+        end
+    end)
+end
