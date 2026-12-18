@@ -94,7 +94,7 @@ test("recasting Arcane Intellect on me logs SPELL_AURA_REFRESH", {
 
 test("a refused cast logs SPELL_CAST_FAILED with its text", {
     refresh(),
-    function() ClearTarget() end,
+    function() ClearTarget() listen("UI_ERROR_MESSAGE", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_SENT") return 0.3 end,
     mark(),
     function() CastSpellByName("Fire Blast") end,
     until_(function(c) return clog_since(c, "SPELL_CAST_FAILED") ~= nil end, 3, "SPELL_CAST_FAILED came"),
