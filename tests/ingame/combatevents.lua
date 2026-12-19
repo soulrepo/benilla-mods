@@ -111,9 +111,14 @@ test("a refused cast logs SPELL_CAST_FAILED with its text", {
         check_eq("from me", f.src, UnitGUID("player"))
         check_eq("Fire Blast's id", f.spell, select(10, GetSpellInfo("Fire Blast")))
         check("its text", type(f.text) == "string" and f.text ~= "", f.text)
+        -- The failure reporter (0x6e21fc) logs its own text, the reason's SPELL_FAILED_ string,
+        -- and the shown error only when that is empty (combatlog/Casts.cpp, Offsets.h
+        -- FUN_COMBAT_LOG_SPELL_FAIL): no target logs "No target" while the error frame shows
+        -- "You have no target." (ERR_GENERIC_NO_TARGET).
+        check_eq("the reason's own text", f.text, SPELL_FAILED_BAD_IMPLICIT_TARGETS or "No target")
         local err = events_since(c.t, "UI_ERROR_MESSAGE")[1]
         -- 1.12 sends (message); the later clients (errorType, message).
         local shown = err and (type(err.args[1]) == "number" and err.args[2] or err.args[1])
-        if shown then check_eq("the text the error frame showed", f.text, shown) end
+        check_eq("the error frame showed the other text", shown, ERR_GENERIC_NO_TARGET or "You have no target.")
     end,
 })

@@ -52,7 +52,10 @@ test("a stopped cast: INTERRUPTED then STOP, and no SUCCEEDED", {
     function(c) check_eq("no SUCCEEDED", table.getn(events_since(c.t, "UNIT_SPELLCAST_SUCCEEDED", mine())), 0) end,
 })
 
-test("a channel: CHANNEL_START, UnitChannelInfo, CHANNEL_STOP when stopped", {
+-- 1.12's SpellStopCasting (0x6e6e80) never cancels a channel, and ClassicAPI adds nothing there:
+-- the channel runs on. A move does (CMSG_CANCEL_CHANNELLING); vmangos answers with
+-- SMSG_SPELL_FAILED_OTHER and clears UNIT_CHANNEL_SPELL, no MSG_CHANNEL_UPDATE(0).
+test("a channel: CHANNEL_START, UnitChannelInfo, SpellStopCasting leaves it, a jump stops it", {
     refresh(), mark(),
     function() CastSpellByName("Evocation") end,
     expect("start", "UNIT_SPELLCAST_CHANNEL_START", mine(12051), 2),
@@ -66,15 +69,24 @@ test("a channel: CHANNEL_START, UnitChannelInfo, CHANNEL_STOP when stopped", {
         check_eq("no plain START for a channel", table.getn(events_since(c.t, "UNIT_SPELLCAST_START", mine())), 0)
         return 1
     end,
+    mark("t1"),
+    function() SpellStopCasting() return 1 end,
+    function(c)
+        check_eq("SpellStopCasting: no CHANNEL_STOP",
+            table.getn(events_since(c.t1, "UNIT_SPELLCAST_CHANNEL_STOP", mine())), 0)
+        check_eq("SpellStopCasting: still channelling", UnitChannelInfo("player"), "Evocation")
+    end,
     mark("t2"),
-    function() SpellStopCasting() end,
+    function() Jump() end,
     expect("stop", "UNIT_SPELLCAST_CHANNEL_STOP", mine(12051), 2, "t2"),
     function(c)
         check("CHANNEL_STOP on the channel's castGUID", c.stop and c.stop.args[2] == c.start.args[2],
             c.stop and c.stop.args)
         check_eq("UnitChannelInfo is cleared", UnitChannelInfo("player"), nil)
         check_eq("a channel stop is no plain STOP", table.getn(events_since(c.t2, "UNIT_SPELLCAST_STOP", mine())), 0)
+        check_eq("nor INTERRUPTED", table.getn(events_since(c.t2, "UNIT_SPELLCAST_INTERRUPTED", mine())), 0)
     end,
+    until_(function() return not PlayerIsMoving() end, 3, "landed after the jump"),
 })
 
 -- Conjure Water: a 3 s cast at nobody, so a wolf's blows push it back. Stopped once it is pushed,
