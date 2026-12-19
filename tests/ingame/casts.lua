@@ -53,9 +53,10 @@ test("a stopped cast: INTERRUPTED then STOP, and no SUCCEEDED", {
 })
 
 -- 1.12's SpellStopCasting (0x6e6e80) never cancels a channel, and ClassicAPI adds nothing there:
--- the channel runs on. A move does (CMSG_CANCEL_CHANNELLING); vmangos answers with
--- SMSG_SPELL_FAILED_OTHER and clears UNIT_CHANNEL_SPELL, no MSG_CHANNEL_UPDATE(0).
-test("a channel: CHANNEL_START, UnitChannelInfo, SpellStopCasting leaves it, a jump stops it", {
+-- the channel runs on. Another cast does: vmangos breaks the channel for it (SetCurrentCastedSpell),
+-- sending SMSG_SPELL_FAILED_OTHER and clearing UNIT_CHANNEL_SPELL, no MSG_CHANNEL_UPDATE(0).
+-- (A scripted Jump() doesn't: the client's channel cancel takes only a real move press.)
+test("a channel: CHANNEL_START, UnitChannelInfo, SpellStopCasting leaves it, another cast stops it", {
     refresh(), mark(),
     function() CastSpellByName("Evocation") end,
     expect("start", "UNIT_SPELLCAST_CHANNEL_START", mine(12051), 2),
@@ -77,7 +78,7 @@ test("a channel: CHANNEL_START, UnitChannelInfo, SpellStopCasting leaves it, a j
         check_eq("SpellStopCasting: still channelling", UnitChannelInfo("player"), "Evocation")
     end,
     mark("t2"),
-    function() Jump() end,
+    function() CastSpellByName("Arcane Explosion") end, -- past the global cooldown by now
     expect("stop", "UNIT_SPELLCAST_CHANNEL_STOP", mine(12051), 2, "t2"),
     function(c)
         check("CHANNEL_STOP on the channel's castGUID", c.stop and c.stop.args[2] == c.start.args[2],
@@ -86,7 +87,6 @@ test("a channel: CHANNEL_START, UnitChannelInfo, SpellStopCasting leaves it, a j
         check_eq("a channel stop is no plain STOP", table.getn(events_since(c.t2, "UNIT_SPELLCAST_STOP", mine())), 0)
         check_eq("nor INTERRUPTED", table.getn(events_since(c.t2, "UNIT_SPELLCAST_INTERRUPTED", mine())), 0)
     end,
-    until_(function() return not PlayerIsMoving() end, 3, "landed after the jump"),
 })
 
 -- Conjure Water: a 3 s cast at nobody, so a wolf's blows push it back. Stopped once it is pushed,
