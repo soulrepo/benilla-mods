@@ -62,8 +62,23 @@ end })
 
 local MANA_POTION = 2455 -- Minor Mana Potion
 listen("SPELL_ENERGIZE_BY_SELF", "SPELL_ENERGIZE_ON_SELF")
+-- A potion at full mana fails ALREADY_AT_FULL_POWER, and ".modify mana N" sets the maximum too, so
+-- spend some with an instant before each potion.
+local function spend_mana()
+    return function()
+        CastSpellByName("Arcane Explosion")
+        return 1.6 -- the cast and the global cooldown
+    end
+end
+local function below_max()
+    return function()
+        need("mana below max before the potion", UnitMana("player") < UnitManaMax("player"),
+            { UnitMana("player"), UnitManaMax("player") })
+    end
+end
 test("UseItemIdOrName uses a potion by id and by name; SPELL_ENERGIZE_BY_SELF and _ON_SELF", {
-    gm_at("player", ".additem " .. MANA_POTION .. " 2", ".modify mana 100"),
+    refresh(), gm_at("player", ".additem " .. MANA_POTION .. " 2"),
+    spend_mana(), below_max(),
     mark(),
     function() check_eq("an item I don't carry", UseItemIdOrName(999999), 0) end,
     function() check_eq("by id", UseItemIdOrName(MANA_POTION), 1) end,
@@ -75,7 +90,7 @@ test("UseItemIdOrName uses a potion by id and by name; SPELL_ENERGIZE_BY_SELF an
             c.by and c.by.args)
         check("ENERGIZE_ON_SELF the same", c.on and c.by and c.on.args[3] == c.by.args[3], c.on and c.on.args)
     end,
-    gm_at("player", ".cooldown clear", ".modify mana 100"),
+    refresh(), spend_mana(), below_max(),
     mark(),
     function() check_eq("by name", UseItemIdOrName("Minor Mana Potion"), 1) end,
     expect("by2", "SPELL_ENERGIZE_BY_SELF", nil, 3),
