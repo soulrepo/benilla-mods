@@ -70,14 +70,21 @@ end
 
 local listener
 
-local function begin(guid, spell, ms, channel, target)
-    serial = serial + 1
+-- The player's channel SUCCEEDED, held from its spell-go until CHANNEL_START (spell/CastEvents.cpp
+-- OnPlayerSucceeded / PollPlayer): upstream fires SENT, CHANNEL_START, SUCCEEDED on one castGUID,
+-- and a held SUCCEEDED no CHANNEL_START claims within 500 ms fires on its own.
+local held -- { spell, castID, atMs }
+
+-- castID: the castGUID number to start with (the held one), else a new one. Only a cast's start
+-- sends SENT; an instant channel's went out at its spell-go.
+local function begin(guid, spell, ms, channel, target, castID)
+    if not castID then serial = serial + 1 end
     local t = now_ms()
-    local c = { spell = spell, startMs = t, endMs = t + ms, channel = channel, castID = serial,
+    local c = { spell = spell, startMs = t, endMs = t + ms, channel = channel, castID = castID or serial,
         target = (target and target ~= "0x0000000000000000") and target or nil }
     casts[guid] = c
     listener:Show()
-    if not channel then sent(guid, c, target) end
+    if not castID and not channel then sent(guid, c, target) end
     rez_end(guid)
     if c.target and __classicapi_spell_resurrects(spell) then
         rez[guid] = c.target
@@ -98,6 +105,19 @@ listener:SetScript("OnEvent", function()
         if c then stop(guid) end
         begin(guid, spell, ms or 0, false, target)
     elseif kind == "GO" then
+        if guid == player_guid and (ms or 0) > 0 and not (c and not c.channel and c.spell == spell) then
+            -- My instant channel's spell-go: SENT now; SUCCEEDED once CHANNEL_START has fired
+            -- on the same castGUID, or at once if that came first.
+            if c and c.channel and c.spell == spell then
+                fire("UNIT_SPELLCAST_SUCCEEDED", guid, c, spell)
+            else
+                serial = serial + 1
+                held = { spell = spell, castID = serial, atMs = now_ms() }
+                sent(guid, held, target)
+                listener:Show()
+            end
+            return
+        end
         if c and not c.channel and c.spell == spell then
             casts[guid] = nil
             fire("UNIT_SPELLCAST_SUCCEEDED", guid, c, spell)
@@ -108,10 +128,18 @@ listener:SetScript("OnEvent", function()
             local cast = { spell = spell, castID = serial }
             sent(guid, cast, target)
             fire("UNIT_SPELLCAST_SUCCEEDED", guid, cast, spell)
+        elseif (ms or 0) > 0 then
+            -- Another unit's instant channel starts at its spell-go: CHANNEL_START, then
+            -- SUCCEEDED on the channel's castGUID (spell/CastEvents.cpp PollRemote).
+            if c then stop(guid) end
+            serial = serial + 1
+            begin(guid, spell, ms, true, target, serial)
+            fire("UNIT_SPELLCAST_SUCCEEDED", guid, casts[guid], spell)
+            return
         else
             fire("UNIT_SPELLCAST_SUCCEEDED", guid, nil, spell)
         end
-        -- another unit's channel starts at its spell-go; ours comes as CHANNEL_START
+        -- another unit's cast-time channel goes on from its cast; ours comes as CHANNEL_START
         if (ms or 0) > 0 and guid ~= player_guid then
             if casts[guid] then stop(guid) end
             begin(guid, spell, ms, true, target)
@@ -141,7 +169,10 @@ listener:SetScript("OnEvent", function()
         fire(how, guid, { castID = serial }, spell)
     elseif kind == "CHANNEL_START" then
         if c then stop(guid) end
-        begin(guid, spell, ms or 0, true)
+        local h = held and held.spell == spell and held or nil
+        held = nil
+        begin(guid, spell, ms or 0, true, nil, h and h.castID)
+        if h then fire("UNIT_SPELLCAST_SUCCEEDED", guid, casts[guid], spell) end
     elseif kind == "CHANNEL_UPDATE" then
         if c and c.channel then
             if (ms or 0) <= 0 then
@@ -163,7 +194,13 @@ end)
 -- A cast whose end passed without a spell-go (a missed packet, a channel run out) is let go.
 listener:SetScript("OnUpdate", function()
     local t = now_ms()
-    local any = false
+    local any = held ~= nil
+    if held and t - held.atMs >= 500 then
+        local h = held
+        held = nil
+        any = false
+        fire("UNIT_SPELLCAST_SUCCEEDED", player_guid, h, h.spell)
+    end
     for guid, c in pairs(casts) do
         if t > c.endMs + (c.channel and 250 or 1500) then
             stop(guid)
