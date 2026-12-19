@@ -115,10 +115,8 @@ test("a cast pushed back by a blow: DELAYED, and UnitCastingInfo's end moves", {
         -- Keep a Conjure Water running until a blow lands in one.
         local d = events_since(c.t, "UNIT_SPELLCAST_DELAYED", mine())[1]
         if d then c.delayed = d return true end
-        -- The cast's end as its START set it, before any pushback.
-        local _, _, _, _, e, _, g = UnitCastingInfo("player")
-        if g then
-            if c.g ~= g then c.g, c.first_end = g, e end
+        if UnitCastingInfo("player") then
+            -- a Conjure Water is running
         elseif not c.retry_at or GetTime() > c.retry_at then
             CastSpellByName("Conjure Water")
             c.retry_at = GetTime() + 1
@@ -129,8 +127,9 @@ test("a cast pushed back by a blow: DELAYED, and UnitCastingInfo's end moves", {
         need("DELAYED came", c.delayed ~= nil)
         local _, _, _, s, e, _, castGUID, _, _, _, delay = UnitCastingInfo("player")
         check_eq("DELAYED on the running cast's castGUID", c.delayed.args[2], castGUID)
-        check_eq("the cast whose end was noted", castGUID, c.g)
-        check("the end moved later", e and c.first_end and e > c.first_end, { e, c.first_end })
+        -- Past the end the cast's START set (Conjure Water: 3 s). Not the end noted in the loop: a
+        -- cast can start and take its blow between two looks, so the noted one may be the last.
+        check("the end moved later", s and e and e - s > 3000, { s, e })
         check("the 11th value counts the pushback", (delay or 0) > 0, delay)
         SpellStopCasting()
     end,

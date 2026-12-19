@@ -56,8 +56,11 @@ test("the dressing room undresses one slot and reports it", {
         DressUpModel:SetUnit("player")
         c.n = 0
         DressUpModel:HookScript("OnDressModel", function() c.n = c.n + 1 end)
+        -- A try-on needs the item in the cache, which an emptied item cache doesn't hold.
+        C_Item.RequestLoadItemDataByID(35)
         return 0.5
     end,
+    until_(function() return C_Item.IsItemDataCachedByID(35) end, 8, "item 35 is cached"),
     function(c)
         need("UndressSlot", type(DressUpModel.UndressSlot) == "function")
         local ti = DressUpModel:GetItemTransmogInfo(16)
