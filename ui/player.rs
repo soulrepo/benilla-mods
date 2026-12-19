@@ -9,7 +9,6 @@ use std::sync::Mutex;
 use mlua::{Lua, MultiValue, Value};
 
 pub static MOVE_FLAGS: AtomicU32 = AtomicU32::new(0);
-pub static FORM: AtomicU8 = AtomicU8::new(0);
 pub static OUTDOORS: AtomicBool = AtomicBool::new(true);
 pub static STEALTHED: AtomicBool = AtomicBool::new(false);
 pub static MOUNTED: AtomicBool = AtomicBool::new(false);
@@ -71,13 +70,16 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(crate::script::item_stats::item_usable_by_id(lua, &model, id))
         })?,
     )?;
-    // __classicapi_player_state() -> moveFlags, form, outdoors, stealthed, mounted
+    // __classicapi_player_state() -> moveFlags, form, outdoors, stealthed, mounted. The form is
+    // `UNIT_FIELD_BYTES_1` byte 2 read at the call, as unit/ShapeshiftForm.cpp's ReadCurrentForm
+    // reads the descriptor: UPDATE_SHAPESHIFT_FORM's check runs inside UPDATE_BONUS_ACTIONBAR, before
+    // a per-frame copy would have caught up with the new byte.
     g.set(
         "__classicapi_player_state",
-        lua.create_function(|_, ()| {
+        lua.create_function(|lua, ()| {
             Ok((
                 MOVE_FLAGS.load(Relaxed),
-                FORM.load(Relaxed),
+                crate::script::stat_read::read_self(lua, |own| own.shapeshift_form()),
                 OUTDOORS.load(Relaxed),
                 STEALTHED.load(Relaxed),
                 MOUNTED.load(Relaxed),
