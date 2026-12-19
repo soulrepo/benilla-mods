@@ -6,7 +6,7 @@ local FB1 = 116
 local function mine(spell) return function(a) return a[1] == "player" and (not spell or a[3] == spell) end end
 listen("UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_INTERRUPTED",
     "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_DELAYED", "UNIT_SPELLCAST_CHANNEL_START",
-    "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_CHANNEL_UPDATE")
+    "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_CHANNEL_UPDATE", "UNIT_SPELLCAST_SENT")
 
 test("a finished cast: START, UnitCastingInfo, SUCCEEDED, then STOP on the same castGUID", {
     refresh(), target_mob(), hold_mob(true), mark(),
@@ -68,7 +68,23 @@ test("a channel: CHANNEL_START, UnitChannelInfo, SpellStopCasting leaves it, ano
         check("it lasts 8 s", s and e and math.abs((e - s) - 8000) < 100, { s, e })
         check_eq("no cast at the same time", UnitCastingInfo("player"), nil)
         check_eq("no plain START for a channel", table.getn(events_since(c.t, "UNIT_SPELLCAST_START", mine())), 0)
-        return 1
+        return 0.6 -- past the frame CHANNEL_START came in
+    end,
+    function(c)
+        -- Upstream's order (spell/CastEvents.cpp): SENT, CHANNEL_START, SUCCEEDED, on one castGUID.
+        local succ = events_since(c.t, "UNIT_SPELLCAST_SUCCEEDED", mine(12051))
+        local sent = events_since(c.t, "UNIT_SPELLCAST_SENT", function(a) return a[1] == "player" and a[4] == 12051 end)
+        check_eq("one SUCCEEDED", table.getn(succ), 1)
+        check("SUCCEEDED at or after CHANNEL_START", succ[1] and succ[1].time >= c.start.time, succ[1] and succ[1].time)
+        check_eq("SUCCEEDED on CHANNEL_START's castGUID", succ[1] and succ[1].args[2], c.start.args[2])
+        local ok_order = true
+        for _, e in ipairs(events_since(c.t, nil, function(a) return a[1] == "player" and a[3] == 12051 end)) do
+            if e.name == "UNIT_SPELLCAST_CHANNEL_START" then break end
+            if e.name == "UNIT_SPELLCAST_SUCCEEDED" then ok_order = false end
+        end
+        check("no SUCCEEDED before CHANNEL_START", ok_order)
+        check_eq("SENT on the same castGUID", sent[1] and sent[1].args[3], c.start.args[2])
+        return 0.4
     end,
     mark("t1"),
     function() SpellStopCasting() return 1 end,
