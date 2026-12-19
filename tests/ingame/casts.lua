@@ -110,7 +110,8 @@ test("a cast pushed back by a blow: DELAYED, and UnitCastingInfo's end moves", {
 })
 
 -- UPDATE_SHAPESHIFT_FORM (unit/ShapeshiftForm.cpp): a mage has no forms, so the GM puts Cat Form's
--- aura on it; the form byte changes all the same.
+-- aura on it; the form byte changes all the same. Only check(), never need(), past the first
+-- .aura: the closing .unaura must always run, or Cat Form stays on the rig for the next file.
 test("a form change fires UPDATE_SHAPESHIFT_FORM once each way", {
     function() listen("UPDATE_SHAPESHIFT_FORM") end,
     gm_at("player", ".unaura 768"), wait(0.5),
@@ -119,7 +120,7 @@ test("a form change fires UPDATE_SHAPESHIFT_FORM once each way", {
     expect("on", "UPDATE_SHAPESHIFT_FORM", nil, 3),
     wait(0.5),
     function(c)
-        need("it fired on the change", c.on ~= nil, GetShapeshiftFormID())
+        check("it fired on the change", c.on ~= nil, GetShapeshiftFormID())
         check_eq("once", table.getn(events_since(c.t, "UPDATE_SHAPESHIFT_FORM")), 1)
         check_eq("GetShapeshiftFormID is cat (1)", GetShapeshiftFormID(), 1)
     end,

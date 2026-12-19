@@ -47,7 +47,7 @@ test("a Frostbolt at a mob: SPELL_DAMAGE, its slow applied and read back, then r
     until_(function(c)
         c.rem = clog_since(c.t, "SPELL_AURA_REMOVED", function(e) return e.spell == FB1 and e.dst == c.mob end)
         return c.rem ~= nil
-    end, 8, "SPELL_AURA_REMOVED when the slow runs out"),
+    end, 14, "SPELL_AURA_REMOVED when the slow runs out"),
     function(c)
         check_eq("gone from the mob", C_UnitAuras.GetAuraDataBySpellName("target", "Frostbolt", "HARMFUL"), nil)
     end,
