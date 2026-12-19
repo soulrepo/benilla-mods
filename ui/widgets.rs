@@ -506,6 +506,14 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
 mod tests {
     use super::*;
 
+    /// Every op of a flat list, in order.
+    fn read_ops(flat: &[f32]) -> Vec<AnimOp> {
+        let mut stack = [AnimOp::Move(0.0, 0.0); 8];
+        let mut spill = Vec::new();
+        let len = read_ops_into(flat, &mut stack, &mut spill);
+        if spill.is_empty() { stack[..len].to_vec() } else { spill }
+    }
+
     #[test]
     fn ops_read_back_in_order() {
         let ops = read_ops(&[1.0, 2.0, 3.0, 2.0, 7.0, 0.0, 0.0, 1.5, 1.5, 3.0, 4.0, 1.0, 0.0, 0.5]);
