@@ -2,8 +2,9 @@
 -- order both ways, nearestEnemy's pick, and the distance bands (ui/lua/unitxp.lua, after
 -- targeting.cpp). From where I stand, 12 yd south of the spot facing north:
 --   near  2 yd ahead (summoned 10 yd south of the spot)
---   mid  14 yd ahead (2 yd north of the spot), outside the 8 yd melee band
---   far  22 yd ahead (10 yd north of the spot)
+--   mid  17 yd ahead (5 yd north of the spot), outside the 8 yd melee band, which measures the gap
+--        between the bodies, not the centres: at +2 yd a wolf that landed short sat in it
+--   far  24 yd ahead (12 yd north of the spot)
 -- No need() once a wolf is summoned: an abort would leave the wolves alive for world.lua, so the
 -- checks only check(), and the last steps kill whichever wolves were made.
 
@@ -49,7 +50,7 @@ end
 
 test("three wolves: cycle order both ways, nearest, and the melee band", {
     refresh(),
-    summon_at("near", -10), summon_at("mid", 2), summon_at("far", 10),
+    summon_at("near", -10), summon_at("mid", 5), summon_at("far", 12),
     function(c)
         c.three = check("three different wolves", c.near and c.mid and c.far and c.near ~= c.mid
             and c.mid ~= c.far and c.near ~= c.far, { c.near, c.mid, c.far })
