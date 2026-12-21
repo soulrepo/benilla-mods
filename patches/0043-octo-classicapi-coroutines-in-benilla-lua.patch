@@ -1,4 +1,4 @@
-From 1207ea45f5128ec9bdd005ac5155a7acc0ffbf55 Mon Sep 17 00:00:00 2001
+From 15e2b7330ac38a86627b2ecee3f13d0e9863dd87 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 09:48:59 +0100
 Subject: [PATCH] octo/classicapi: coroutines in benilla-lua
@@ -21,8 +21,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  crates/benilla-lua/src/table.rs         |   1 +
  crates/benilla-lua/src/value.rs         |  17 +-
  crates/benilla-lua/src/vm.rs            | 228 ++++++++++++++++++-
- crates/benilla-mlua/src/lib.rs          |  22 +-
- 10 files changed, 657 insertions(+), 30 deletions(-)
+ crates/benilla-mlua/src/lib.rs          |  11 +-
+ 10 files changed, 653 insertions(+), 23 deletions(-)
  create mode 100644 crates/benilla-lua/src/lib_coroutine.rs
 
 diff --git a/crates/benilla-lua/src/heap.rs b/crates/benilla-lua/src/heap.rs
@@ -1000,10 +1000,10 @@ index 9adfa0aa1..486899288 100644
  /// `base` (`0x6f60ab`..`0x6f60c7`): above its arguments, or above `arg`, which `adjust_varargs`
  /// leaves past the parameters.
 diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
-index ad7846364..21a66fb74 100644
+index d7910cbb8..545eea50a 100644
 --- a/crates/benilla-mlua/src/lib.rs
 +++ b/crates/benilla-mlua/src/lib.rs
-@@ -616,6 +616,7 @@ impl Lua {
+@@ -617,6 +617,7 @@ impl Lua {
              V::Func(_) => Value::Function(Function(self.make_ref(v))),
              V::User(u) => Value::LightUserData(LightUserData(u.0 as usize as *mut c_void)),
              V::Light(p) => Value::LightUserData(LightUserData(p as *mut c_void)),
@@ -1011,25 +1011,7 @@ index ad7846364..21a66fb74 100644
          }
      }
  
-@@ -1497,13 +1498,10 @@ impl Lua {
-         let f = self.unref(&func.0);
-         let h = handler.map(|h| self.unref(&h.0));
-         if globals.len() <= 8 && args.len() <= 8 {
--            let mut gbuf = [
--                (
--                    benilla_lua::value::StrRef { id: 0, hash: 0 },
--                    benilla_lua::Value::Nil,
--                );
--                8
--            ];
-+            let mut gbuf = [(
-+                benilla_lua::value::StrRef { id: 0, hash: 0 },
-+                benilla_lua::Value::Nil,
-+            ); 8];
-             for (slot, (name, v)) in gbuf.iter_mut().zip(globals) {
-                 let val = self.unwrap(v);
-                 let key = self.vm().heap.intern(name.as_bytes());
-@@ -1616,7 +1614,10 @@ impl Lua {
+@@ -1735,7 +1736,10 @@ impl Lua {
          let id_i = i32::try_from(id).ok();
          let per_v = match id_i {
              Some(k) => vm.heap.table(scripts_t).get_int(k),
@@ -1041,7 +1023,7 @@ index ad7846364..21a66fb74 100644
          };
          let Some(per_t) = per_v.as_table() else {
              return Ok(UpdateCall::NoHandler);
-@@ -1628,7 +1629,10 @@ impl Lua {
+@@ -1747,7 +1751,10 @@ impl Lua {
          let wrapper = match wrappers_t {
              Some(wt) => match id_i {
                  Some(k) => vm.heap.table(wt).get_int(k),
