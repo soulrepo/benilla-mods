@@ -1,4 +1,4 @@
-From 4954526f420f3cbf6a6d539c8a0fe1cfb360ece1 Mon Sep 17 00:00:00 2001
+From b32dfe387144bc4012617ba02db12f730cb94dd5 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 12:24:23 +0100
 Subject: [PATCH] octo/superwow: SetMouseoverUnit's override of the mouseover
@@ -6,28 +6,29 @@ Subject: [PATCH] octo/superwow: SetMouseoverUnit's override of the mouseover
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- crates/benilla-ui/src/script/unit/mod.rs     | 2 +-
+ crates/benilla-ui/src/script/unit/mod.rs     | 3 ++-
  crates/benilla-ui/src/script/unit/resolve.rs | 8 +++++++-
- 2 files changed, 8 insertions(+), 2 deletions(-)
+ 2 files changed, 9 insertions(+), 2 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/unit/mod.rs b/crates/benilla-ui/src/script/unit/mod.rs
-index 6762507eb..5bec950ea 100644
+index 555215037..1d5e0d33e 100644
 --- a/crates/benilla-ui/src/script/unit/mod.rs
 +++ b/crates/benilla-ui/src/script/unit/mod.rs
-@@ -993,7 +993,7 @@ pub use record::{PlayerNameQuery, UnitRecord, UnitRecordQuery};
- pub(crate) use relations::with_relations;
+@@ -995,7 +995,8 @@ pub(crate) use relations::with_relations;
  pub use relations::{RelationAnswer, RelationQuery, UnitRelations};
  pub use resolve::{
--    RAID_MARKS,
+     bound_tokens_in, group_token, parse_unit_token, resolve_unit_in, tokens_static_in, UnitBase,
+-    UnitGuids, UnitTokenGlobals, UnitTokenList, UnitTokenObjects, UnitTokenParse, RAID_MARKS,
++    UnitGuids, UnitTokenGlobals, UnitTokenList, UnitTokenObjects, UnitTokenParse,
 +    MOUSEOVER_OVERRIDE, RAID_MARKS,
-     bound_tokens_in, parse_unit_token, resolve_unit_in, tokens_in, UnitBase, UnitGuids,
-     UnitTokenGlobals, UnitTokenObjects, UnitTokenParse,
  };
+ pub(crate) use resolve::{token_flags_in, token_guid, with_live_objects, LiveGlobals};
+ pub(crate) use selection_read::live_selection;
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index f99a6bc14..9c875a378 100644
+index 1915fdbe6..6aaa0ba2c 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
-@@ -173,7 +173,9 @@ pub fn resolve_unit_in(
+@@ -225,7 +225,9 @@ pub fn resolve_unit_in(
          UnitBase::RaidPet(row) => pet(globals.raid(row), &|| globals.raid_pet_record(row)),
          UnitBase::Raid(row) => globals.raid(row),
          UnitBase::Mouseover => {
@@ -38,7 +39,7 @@ index f99a6bc14..9c875a378 100644
              objects.target_of(guid)?;
              guid
          }
-@@ -688,6 +690,10 @@ pub enum UnitBase {
+@@ -817,6 +819,10 @@ pub enum UnitBase {
  /// app's group board writes it (the superwow mod's app half); `markN` reads it.
  pub static RAID_MARKS: std::sync::RwLock<[u64; 8]> = std::sync::RwLock::new([0; 8]);
  
