@@ -1,4 +1,4 @@
-From 603b697f7e1b56ceb05db3006cc6c02262074ee9 Mon Sep 17 00:00:00 2001
+From 41e0efb2cc362ade3df0c1e601cc113322599003 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 11:04:25 +0100
 Subject: [PATCH] octo/nampower: the SpellHistory nodes and a SendUnitSignal
@@ -10,11 +10,11 @@ GUID events ride the unit signal; both are read-only hooks.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  crates/benilla-app/src/spell/cooldowns.rs     | 34 +++++++++++++++++++
- .../benilla-app/src/ui_unit/field_events.rs   | 14 ++++++--
- 2 files changed, 46 insertions(+), 2 deletions(-)
+ .../benilla-app/src/ui_unit/field_events.rs   | 27 ++++++++++++---
+ 2 files changed, 56 insertions(+), 5 deletions(-)
 
 diff --git a/crates/benilla-app/src/spell/cooldowns.rs b/crates/benilla-app/src/spell/cooldowns.rs
-index 395fd3aea..209e4e988 100644
+index aa3f41c12..d0f71ccb3 100644
 --- a/crates/benilla-app/src/spell/cooldowns.rs
 +++ b/crates/benilla-app/src/spell/cooldowns.rs
 @@ -196,7 +196,41 @@ struct PendingItem {
@@ -60,21 +60,37 @@ index 395fd3aea..209e4e988 100644
      pub(crate) fn pet() -> Self {
          Self {
 diff --git a/crates/benilla-app/src/ui_unit/field_events.rs b/crates/benilla-app/src/ui_unit/field_events.rs
-index 00307741e..7cabb4307 100644
+index c45d3c489..d9f2f14ed 100644
 --- a/crates/benilla-app/src/ui_unit/field_events.rs
 +++ b/crates/benilla-app/src/ui_unit/field_events.rs
-@@ -829,11 +829,21 @@ fn signal_unit(script: &mut UiScript, guid: u64, id: u16) {
+@@ -906,17 +906,34 @@ fn signal_unit(script: &mut UiScript, guid: u64, id: u16) {
      let Some(event) = unit_event(id) else {
          return;
      };
--    for token in script.unit_tokens_of(guid) {
--        script.fire_event(event, vec![ScriptValue::Str(token)]);
-+    let tokens = script.unit_tokens_of(guid);
-+    for token in &tokens {
-+        script.fire_event(event, vec![ScriptValue::Str(token.clone())]);
-+    }
+-    if !script.has_event_listeners(event) {
 +    let hook = OCTO_UNIT_SIGNAL.read().ok().and_then(|h| *h);
++    let has_listeners = script.has_event_listeners(event);
++    if !has_listeners && hook.is_none() {
+         return;
+     }
+-    for &token in script.unit_tokens_of_static(guid).as_slice() {
+-        script.fire_event_str(event, token);
++    let static_tokens = script.unit_tokens_of_static(guid);
++    let extra_tokens = script.octo_extra_unit_tokens(guid);
++    if has_listeners {
++        for &token in static_tokens.as_slice() {
++            script.fire_event_str(event, token);
++        }
++        for token in &extra_tokens {
++            script.fire_event_str(event, token);
++        }
+     }
+-    for token in script.octo_extra_unit_tokens(guid) {
+-        script.fire_event_str(event, &token);
 +    if let Some(hook) = hook {
++        let mut tokens = Vec::with_capacity(static_tokens.as_slice().len() + extra_tokens.len());
++        tokens.extend(static_tokens.as_slice().iter().map(|&s| s.to_string()));
++        tokens.extend(extra_tokens);
 +        hook(script, guid, id, event, &tokens);
      }
  }
