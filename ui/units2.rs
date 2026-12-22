@@ -41,6 +41,57 @@ fn plate_for(lua: &Lua, guid: Option<u64>) -> mlua::Result<Option<Table>> {
     frame.map(|f| plate_frame(lua, f)).transpose()
 }
 
+const FRIENDLY: u32 = 0x10;
+const NEUTRAL: u32 = 0x20;
+const HOSTILE: u32 = 0x40;
+
+/// The `COMBATLOG_OBJECT_*` word of the unit `token` names, its reaction only where the player can
+/// attack it, and its raid mark (0 none); `None` where `UnitExists` answers nil.
+fn log_flags(lua: &Lua, token: &str) -> Option<(u32, u8)> {
+    use crate::script::unit::{presence_of, raid_target_of, read_object, unit_guid_of};
+    use crate::script::{live, roster_read, RelationAnswer, RelationQuery};
+    let model = lua.app_data_ref::<Model>().expect("model app_data");
+    let (guid, seen) = presence_of(lua, &model, token).filter(|(_, p)| p.exists)?;
+    let named = |t: &str| guid != 0 && unit_guid_of(lua, &model, t) == guid;
+    let mut flags = if named("player") || named("pet") {
+        0x1
+    } else {
+        let (party, raid) = match roster_read::live_membership(lua, guid) {
+            Some(m) => (m.party, m.raid),
+            None => (
+                guid != 0 && model.unit_guids.party.contains(&guid),
+                guid != 0 && model.party.raid.iter().any(|m| m.guid == guid),
+            ),
+        };
+        if party {
+            0x2
+        } else if raid {
+            0x4
+        } else {
+            0x8
+        }
+    };
+    let me = unit_guid_of(lua, &model, "player");
+    if me != 0
+        && guid != 0
+        && live::ask(lua, &RelationQuery::CanAttack(me, guid)) == Some(RelationAnswer::Flag(Some(true)))
+    {
+        flags |= HOSTILE;
+    }
+    let controlled =
+        seen.is_player || read_object(lua, token, |_, o| o.player_controlled()).unwrap_or(false);
+    flags |= if controlled { 0x100 } else { 0x200 };
+    flags |= match (seen.is_player, controlled) {
+        (true, _) => 0x400,
+        (false, true) => 0x1000,
+        (false, false) => 0x800,
+    };
+    if named("target") {
+        flags |= 0x10000;
+    }
+    Some((flags, raid_target_of(lua, &model, token)))
+}
+
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     // __classicapi_unit_event(frame, event, units...): RegisterUnitEvent's filter (no units
     // clears it); __classicapi_unit_event_clear(frame[, event]): Unregister*'s.
@@ -120,6 +171,28 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
     let g = lua.globals();
+    // __classicapi_unit_flags(guid) -> flags, name, raidFlags: a combat log unit's
+    // COMBATLOG_OBJECT_* word, its name and its raid target's bit; NONE for a unit nobody knows.
+    let is_friend: mlua::Function = g.get("UnitIsFriend")?;
+    let unit_name: mlua::Function = g.get("UnitName")?;
+    g.set(
+        "__classicapi_unit_flags",
+        lua.create_function(move |lua, token: String| {
+            let Some((flags, mark)) = log_flags(lua, &token) else {
+                return Ok((f64::from(0x8000_0000u32), Value::Nil, Value::Nil));
+            };
+            let reaction = match flags & (HOSTILE | FRIENDLY) {
+                0 => match is_friend.call::<Value>(("player", token.as_str()))? {
+                    Value::Nil | Value::Boolean(false) => NEUTRAL,
+                    _ => FRIENDLY,
+                },
+                _ => 0,
+            };
+            let name: Value = unit_name.call(token.as_str())?;
+            let raid = if mark > 0 { 1i64 << (mark - 1) } else { 0 };
+            Ok((f64::from(flags | reaction), name, Value::Integer(raid)))
+        })?,
+    )?;
     g.set(
         "UnitSubName",
         lua.create_function(|lua, token: String| {

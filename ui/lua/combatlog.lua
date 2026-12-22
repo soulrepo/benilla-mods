@@ -16,47 +16,10 @@ local current                     -- the entry being dispatched
 local filters = {}                -- { events = set|nil, src = mask, dst = mask }
 local cursor = 0                  -- index into the filtered view
 
-local B = bit.bor
+local unit_flags = __classicapi_unit_flags
 local function flags_of(guid)
     if not guid or guid == "0x0000000000000000" then return 0, nil end
-    if not UnitExists(guid) then
-        return COMBATLOG_OBJECT_NONE or 0x80000000, nil
-    end
-    local f = 0
-    local isPlayer = UnitIsPlayer(guid)
-    if UnitIsUnit(guid, "player") or (UnitExists("pet") and UnitIsUnit(guid, "pet")) then
-        f = B(f, COMBATLOG_OBJECT_AFFILIATION_MINE)
-    elseif UnitInParty and UnitInParty(guid) then
-        f = B(f, COMBATLOG_OBJECT_AFFILIATION_PARTY)
-    elseif UnitInRaid and UnitInRaid(guid) then
-        f = B(f, COMBATLOG_OBJECT_AFFILIATION_RAID)
-    else
-        f = B(f, COMBATLOG_OBJECT_AFFILIATION_OUTSIDER)
-    end
-    if UnitCanAttack("player", guid) then
-        f = B(f, COMBATLOG_OBJECT_REACTION_HOSTILE)
-    elseif UnitIsFriend("player", guid) then
-        f = B(f, COMBATLOG_OBJECT_REACTION_FRIENDLY)
-    else
-        f = B(f, COMBATLOG_OBJECT_REACTION_NEUTRAL)
-    end
-    if isPlayer or UnitPlayerControlled(guid) then
-        f = B(f, COMBATLOG_OBJECT_CONTROL_PLAYER)
-    else
-        f = B(f, COMBATLOG_OBJECT_CONTROL_NPC)
-    end
-    if isPlayer then
-        f = B(f, COMBATLOG_OBJECT_TYPE_PLAYER)
-    elseif UnitPlayerControlled(guid) then
-        f = B(f, COMBATLOG_OBJECT_TYPE_PET)
-    else
-        f = B(f, COMBATLOG_OBJECT_TYPE_NPC)
-    end
-    if UnitExists("target") and UnitIsUnit(guid, "target") then f = B(f, COMBATLOG_OBJECT_TARGET) end
-    local raidFlags = 0
-    local mark = GetRaidTargetIndex(guid)
-    if mark then raidFlags = 2 ^ (mark - 1) end
-    return f, UnitName(guid), raidFlags
+    return unit_flags(guid)
 end
 
 local function passes(e)
