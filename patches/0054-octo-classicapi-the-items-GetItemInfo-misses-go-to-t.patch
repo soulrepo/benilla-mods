@@ -1,4 +1,4 @@
-From 8ad45cfc14bf1f0d8c920a75f78d77b163735257 Mon Sep 17 00:00:00 2001
+From c61b46a7d419abcfbb50d24ab8e26c5e1d154442 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 21:20:29 +0100
 Subject: [PATCH] octo/classicapi: the items GetItemInfo misses go to the mod's
@@ -14,7 +14,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  5 files changed, 37 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-app/src/target/scan.rs b/crates/benilla-app/src/target/scan.rs
-index 9041a91cd..fbe2f2189 100644
+index 3c33c2ed4..8f09a2934 100644
 --- a/crates/benilla-app/src/target/scan.rs
 +++ b/crates/benilla-app/src/target/scan.rs
 @@ -67,6 +67,12 @@ pub(crate) enum ScanSide {
@@ -98,7 +98,7 @@ index 99350bd25..c0e54c8fc 100644
          ("TargetNearestFriend", NearestMode::Friend),
          ("TargetNearestPartyMember", NearestMode::PartyMember),
 diff --git a/crates/benilla-ui/src/script/item_stats.rs b/crates/benilla-ui/src/script/item_stats.rs
-index df38bf16e..f3916b975 100644
+index 0f21204ec..e44fcdf14 100644
 --- a/crates/benilla-ui/src/script/item_stats.rs
 +++ b/crates/benilla-ui/src/script/item_stats.rs
 @@ -12,6 +12,10 @@ use mlua::{Lua, MultiValue, Value};
@@ -112,7 +112,7 @@ index df38bf16e..f3916b975 100644
  /// An item template's tooltip view: the `SMSG_ITEM_QUERY_SINGLE_RESPONSE` fields the tooltip reads,
  /// plus app-resolved display strings.
  #[derive(Clone, Debug, Default, PartialEq)]
-@@ -798,6 +802,9 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+@@ -810,6 +814,9 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
                  model.item_templates.get(&item_id).map(|v| read(v))
              });
              let Some((base, quality, info, inventory_type, icon)) = answer.flatten() else {
@@ -123,17 +123,17 @@ index df38bf16e..f3916b975 100644
              };
              let name = suffixed_name(lua, &base, random_property);
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index 07d4a4817..183deba2e 100644
+index 5be3aa73f..8d39248cb 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
-@@ -392,6 +392,7 @@ pub(crate) use font_block::{face_loads, font_size_loads, own_font_lua, SAME_FONT
+@@ -393,6 +393,7 @@ pub(crate) use font_block::{face_loads, font_size_loads, own_font_lua, SAME_FONT
  pub use inspect::{InspectCall, UnitReach, UnitReachQuery, VisibleSlotQuery};
  pub use instance::InstanceCall;
  pub use item_stats::{
 +    OCTO_ITEM_MISSES,
-     item_usable, reputation_line, ItemRecipe, ItemSetQuery, ItemSetView, ItemSpellLine,
-     ItemTemplateView, ItemViewQuery, LiveItemSet, LiveItemView, PlayerReqState, TaughtSpell,
- };
+     item_usable, reputation_line, ItemRecipe, ItemSetMemberNamed, ItemSetQuery, ItemSetView,
+     ItemSpellLine, ItemTemplateView, ItemViewQuery, LiveItemSet, LiveItemView, PlayerReqState,
+     TaughtSpell,
 -- 
 2.56.1
 

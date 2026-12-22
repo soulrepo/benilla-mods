@@ -391,7 +391,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
                 if model.node_pending(id) {
                     return Ok(None);
                 }
-                crate::script::UiScript::resolve_layout(model);
+                crate::script::UiScript::resolve_for_read(model, id);
                 let args = vm.args(nargs);
                 let num = |i: usize| args.get(i).and_then(|&v| v.as_num().or_else(|| vm.tonumber(v))).unwrap_or(0.0);
                 let hit = is_mouse_over_settled(model, id, num(1), num(2), num(3), num(4));
