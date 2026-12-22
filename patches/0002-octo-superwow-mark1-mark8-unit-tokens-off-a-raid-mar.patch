@@ -1,4 +1,4 @@
-From 69b7219dbc5951d578d437590c205620cea748ce Mon Sep 17 00:00:00 2001
+From 900325aacd0fb3a3fd86b1c0d1752982924ce582 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:52:37 +0100
 Subject: [PATCH] octo/superwow: mark1-mark8 unit tokens, off a raid-mark board
@@ -7,12 +7,12 @@ Subject: [PATCH] octo/superwow: mark1-mark8 unit tokens, off a raid-mark board
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  crates/benilla-ui/src/script/model.rs        |  2 +-
- crates/benilla-ui/src/script/unit/mod.rs     |  1 +
+ crates/benilla-ui/src/script/unit/mod.rs     |  2 +-
  crates/benilla-ui/src/script/unit/resolve.rs | 38 ++++++++++++++++++++
- 3 files changed, 40 insertions(+), 1 deletion(-)
+ 3 files changed, 40 insertions(+), 2 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index bc92ddc0d..2a2304547 100644
+index 108066aac..cbd2abe09 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
 @@ -1476,7 +1476,7 @@ impl Model {
@@ -25,22 +25,23 @@ index bc92ddc0d..2a2304547 100644
                  let guid = self.unit_guids.resolve_unit(base, hops)?;
                  self.units_by_guid.get(&guid)
 diff --git a/crates/benilla-ui/src/script/unit/mod.rs b/crates/benilla-ui/src/script/unit/mod.rs
-index 185fe87e9..6762507eb 100644
+index 415aaa1b1..555215037 100644
 --- a/crates/benilla-ui/src/script/unit/mod.rs
 +++ b/crates/benilla-ui/src/script/unit/mod.rs
-@@ -993,6 +993,7 @@ pub use record::{PlayerNameQuery, UnitRecord, UnitRecordQuery};
- pub(crate) use relations::with_relations;
+@@ -995,7 +995,7 @@ pub(crate) use relations::with_relations;
  pub use relations::{RelationAnswer, RelationQuery, UnitRelations};
  pub use resolve::{
-+    RAID_MARKS,
-     bound_tokens_in, parse_unit_token, resolve_unit_in, tokens_in, UnitBase, UnitGuids,
-     UnitTokenGlobals, UnitTokenObjects, UnitTokenParse,
+     bound_tokens_in, group_token, parse_unit_token, resolve_unit_in, tokens_static_in, UnitBase,
+-    UnitGuids, UnitTokenGlobals, UnitTokenList, UnitTokenObjects, UnitTokenParse,
++    UnitGuids, UnitTokenGlobals, UnitTokenList, UnitTokenObjects, UnitTokenParse, RAID_MARKS,
  };
+ pub(crate) use resolve::{token_flags_in, token_guid, with_live_objects, LiveGlobals};
+ pub(crate) use selection_read::live_selection;
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index ecb4c2527..f99a6bc14 100644
+index e2c06f96e..1915fdbe6 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
-@@ -177,6 +177,17 @@ pub fn resolve_unit_in(
+@@ -229,6 +229,17 @@ pub fn resolve_unit_in(
              objects.target_of(guid)?;
              guid
          }
@@ -58,7 +59,7 @@ index ecb4c2527..f99a6bc14 100644
          // benilla-octo (SuperWoW): a guid token names that unit while it is held.
          UnitBase::Guid(guid) => {
              if guid != objects.active_player() {
-@@ -418,6 +429,7 @@ fn reads_objects(base: UnitBase, hops: usize) -> bool {
+@@ -544,6 +555,7 @@ fn reads_objects(base: UnitBase, hops: usize) -> bool {
                  | UnitBase::RaidPet(_)
                  | UnitBase::Mouseover
                  | UnitBase::Guid(_)
@@ -66,7 +67,7 @@ index ecb4c2527..f99a6bc14 100644
          )
  }
  
-@@ -667,8 +679,15 @@ pub enum UnitBase {
+@@ -796,8 +808,15 @@ pub enum UnitBase {
      /// benilla-octo (SuperWoW): a unit named by its guid, `0x` and hex digits, as SuperWoW lets
      /// any unit function take one.
      Guid(u64),
@@ -82,7 +83,7 @@ index ecb4c2527..f99a6bc14 100644
  /// What `0x515970` makes of a token's text, before it reads any state.
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
  pub enum UnitTokenParse {
-@@ -710,6 +729,9 @@ pub(crate) fn token_recognised(token: &str) -> bool {
+@@ -839,6 +858,9 @@ pub(crate) fn token_recognised(token: &str) -> bool {
      token.eq_ignore_ascii_case("npc")
          || base_of(token.as_bytes()).is_some()
          || guid_token(token).is_some()
@@ -92,7 +93,7 @@ index ecb4c2527..f99a6bc14 100644
  }
  
  /// The inline base-10 parse after `party`, `partypet`, `raid` and `raidpet`, then `dec` to a
-@@ -735,6 +757,22 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
+@@ -867,6 +889,22 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
      if bytes.is_empty() {
          return UnitTokenParse::Nobody;
      }
