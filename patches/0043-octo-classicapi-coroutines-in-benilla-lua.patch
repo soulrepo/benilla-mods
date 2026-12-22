@@ -1,4 +1,4 @@
-From 15e2b7330ac38a86627b2ecee3f13d0e9863dd87 Mon Sep 17 00:00:00 2001
+From 364fab3835b94b93b6ae6a21a1926b618c6ac56e Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 09:48:59 +0100
 Subject: [PATCH] octo/classicapi: coroutines in benilla-lua
@@ -12,21 +12,21 @@ state still has no coroutine table.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- crates/benilla-lua/src/heap.rs          | 109 ++++++++-
+ crates/benilla-lua/src/heap.rs          | 191 +++++++++++++++-
  crates/benilla-lua/src/lex.rs           |   6 +-
  crates/benilla-lua/src/lib.rs           |   2 +
  crates/benilla-lua/src/lib_base.rs      |   1 +
  crates/benilla-lua/src/lib_coroutine.rs | 281 ++++++++++++++++++++++++
  crates/benilla-lua/src/parse.rs         |  20 +-
  crates/benilla-lua/src/table.rs         |   1 +
- crates/benilla-lua/src/value.rs         |  17 +-
+ crates/benilla-lua/src/value.rs         |  19 +-
  crates/benilla-lua/src/vm.rs            | 228 ++++++++++++++++++-
  crates/benilla-mlua/src/lib.rs          |  11 +-
- 10 files changed, 653 insertions(+), 23 deletions(-)
+ 10 files changed, 738 insertions(+), 22 deletions(-)
  create mode 100644 crates/benilla-lua/src/lib_coroutine.rs
 
 diff --git a/crates/benilla-lua/src/heap.rs b/crates/benilla-lua/src/heap.rs
-index 60335e60a..f142ab4e2 100644
+index adf7ec9b4..5c41445b6 100644
 --- a/crates/benilla-lua/src/heap.rs
 +++ b/crates/benilla-lua/src/heap.rs
 @@ -6,7 +6,9 @@ use std::rc::Rc;
@@ -111,7 +111,7 @@ index 60335e60a..f142ab4e2 100644
              bytes: strt_bytes(STRT_FIRST),
              threshold: 64 * 1024,
              trigger: 64 * 1024,
-@@ -960,6 +1005,37 @@ impl Heap {
+@@ -992,6 +1037,37 @@ impl Heap {
          UserRef(self.users.alloc(u))
      }
  
@@ -149,34 +149,210 @@ index 60335e60a..f142ab4e2 100644
      pub fn user(&self, u: UserRef) -> &UserObj {
          self.users.get(u.0)
      }
-@@ -1071,7 +1147,9 @@ impl Heap {
-                         V::Str(s) => {
-                             strs.mark(s.id);
+@@ -1049,6 +1125,7 @@ impl Heap {
+         let mut gray_tables: Vec<u32> = Vec::with_capacity(256);
+         let mut gray_funcs: Vec<u32> = Vec::with_capacity(128);
+         let mut gray_upvals: Vec<u32> = Vec::with_capacity(extra_upvals.len().max(64));
++        let mut gray_threads: Vec<u32> = Vec::new();
+         let mut weak_tables: Vec<u32> = Vec::new();
+         // Empty entries with a collectable key, `(table, node)`: the key dies with its object.
+         let mut empty_keys: Vec<(u32, u32)> = Vec::new();
+@@ -1063,14 +1140,17 @@ impl Heap {
+         let mut tally = Tally::default();
+ 
+         #[inline(always)]
++        #[allow(clippy::too_many_arguments)]
+         fn push_val(
+             v: Value,
+             strs: &mut Arena<StrObj>,
+             tables: &mut Tables,
+             funcs: &mut Arena<FuncObj>,
+             users: &mut Arena<UserObj>,
++            threads: &mut Arena<ThreadObj>,
+             gray_tables: &mut Vec<u32>,
+             gray_funcs: &mut Vec<u32>,
++            gray_threads: &mut Vec<u32>,
+         ) {
+             if !v.is_collectable() {
+                 return;
+@@ -1100,6 +1180,11 @@ impl Heap {
                          }
--                        V::Table(_) | V::Func(_) | V::User(_) if !weak => gray.push(v),
-+                        V::Table(_) | V::Func(_) | V::User(_) | V::Thread(_) if !weak => {
-+                            gray.push(v)
-+                        }
-                         _ => {}
-                     };
-                     for &v in &tab.array {
-@@ -1123,6 +1201,15 @@ impl Heap {
-                         gray.push(Value::Table(m));
                      }
                  }
 +                V::Thread(t) => {
-+                    if !self.threads.mark(t.0) {
-+                        continue;
++                    if threads.mark(t.0) {
++                        gray_threads.push(t.0);
 +                    }
-+                    let s = &self.threads.get(t.0).saved;
-+                    gray.extend_from_slice(&s.stack);
-+                    gray.extend(s.frames.iter().map(|f| Value::Func(f.func)));
-+                    gray_upvals.extend(s.upvals.iter().map(|&(u, _)| u));
 +                }
                  _ => {}
              }
          }
-@@ -1135,6 +1222,7 @@ impl Heap {
+@@ -1112,8 +1197,10 @@ impl Heap {
+                 &mut self.tables,
+                 &mut self.funcs,
+                 &mut self.users,
++                &mut self.threads,
+                 &mut gray_tables,
+                 &mut gray_funcs,
++                &mut gray_threads,
+             );
+         }
+         for &u in extra_upvals {
+@@ -1150,12 +1237,71 @@ impl Heap {
+                         &mut self.tables,
+                         &mut self.funcs,
+                         &mut self.users,
++                        &mut self.threads,
+                         &mut gray_tables,
+                         &mut gray_funcs,
++                        &mut gray_threads,
+                     );
+                 }
+                 continue;
+             }
++            if let Some(th_id) = gray_threads.pop() {
++                let (thread_items, thread_state) = (&self.threads.items, &mut self.threads.state);
++                let s = &thread_items[th_id as usize].saved;
++                for &v in &s.stack {
++                    if !v.is_collectable() {
++                        continue;
++                    }
++                    match v.unpack() {
++                        V::Str(st) => {
++                            self.strs.mark(st.id);
++                        }
++                        V::Table(t) => {
++                            if self.tables.mark(t.0) {
++                                gray_tables.push(t.0);
++                            }
++                        }
++                        V::Func(f) => {
++                            if self.funcs.mark(f.0) {
++                                gray_funcs.push(f.0);
++                            }
++                        }
++                        V::User(u) => {
++                            if self.users.mark(u.0) {
++                                if let Some(m) = self.users.get(u.0).meta {
++                                    if self.tables.mark(m.0) {
++                                        gray_tables.push(m.0);
++                                    }
++                                }
++                            }
++                        }
++                        V::Thread(t) => {
++                            if thread_state.get_mut(t.0 as usize).is_some_and(|st| {
++                                if *st == LIVE {
++                                    *st = MARKED;
++                                    true
++                                } else {
++                                    false
++                                }
++                            }) {
++                                gray_threads.push(t.0);
++                            }
++                        }
++                        _ => {}
++                    }
++                }
++                for f in &s.frames {
++                    if self.funcs.mark(f.func.0) {
++                        gray_funcs.push(f.func.0);
++                    }
++                }
++                for &(u, _) in &s.upvals {
++                    if self.upvals.mark(u) {
++                        gray_upvals.push(u);
++                    }
++                }
++                continue;
++            }
+             if let Some(f_id) = gray_funcs.pop() {
+                 let (func_items, func_state) = (&self.funcs.items, &mut self.funcs.state);
+                 match &func_items[f_id as usize] {
+@@ -1224,6 +1370,11 @@ impl Heap {
+                                         }
+                                     }
+                                 }
++                                V::Thread(t) => {
++                                    if self.threads.mark(t.0) {
++                                        gray_threads.push(t.0);
++                                    }
++                                }
+                                 _ => {}
+                             }
+                         }
+@@ -1260,11 +1411,13 @@ impl Heap {
+             let strs = &mut self.strs;
+             let funcs = &mut self.funcs;
+             let users = &mut self.users;
++            let threads = &mut self.threads;
+             let table_state = &mut self.tables.arena.state;
+             let tab = &mut self.tables.arena.items[t_id as usize];
+             tab.weak = weak;
+ 
+             #[inline(always)]
++            #[allow(clippy::too_many_arguments)]
+             fn reach_in_table(
+                 v: Value,
+                 weak: bool,
+@@ -1272,8 +1425,10 @@ impl Heap {
+                 table_state: &mut [u8],
+                 funcs: &mut Arena<FuncObj>,
+                 users: &mut Arena<UserObj>,
++                threads: &mut Arena<ThreadObj>,
+                 gray_tables: &mut Vec<u32>,
+                 gray_funcs: &mut Vec<u32>,
++                gray_threads: &mut Vec<u32>,
+             ) {
+                 if !v.is_collectable() {
+                     return;
+@@ -1307,6 +1462,11 @@ impl Heap {
+                             }
+                         }
+                     }
++                    V::Thread(t) if !weak => {
++                        if threads.mark(t.0) {
++                            gray_threads.push(t.0);
++                        }
++                    }
+                     _ => {}
+                 }
+             }
+@@ -1320,8 +1480,10 @@ impl Heap {
+                         table_state,
+                         funcs,
+                         users,
++                        threads,
+                         &mut gray_tables,
+                         &mut gray_funcs,
++                        &mut gray_threads,
+                     );
+                 }
+             }
+@@ -1350,8 +1512,10 @@ impl Heap {
+                         table_state,
+                         funcs,
+                         users,
++                        threads,
+                         &mut gray_tables,
+                         &mut gray_funcs,
++                        &mut gray_threads,
+                     );
+                     reach_in_table(
+                         n.val,
+@@ -1360,8 +1524,10 @@ impl Heap {
+                         table_state,
+                         funcs,
+                         users,
++                        threads,
+                         &mut gray_tables,
+                         &mut gray_funcs,
++                        &mut gray_threads,
+                     );
+                 }
+             }
+@@ -1375,6 +1541,7 @@ impl Heap {
                  V::Table(r) => self.tables.arena.state.get(r.0 as usize) == Some(&MARKED),
                  V::Func(r) => self.funcs.state.get(r.0 as usize) == Some(&MARKED),
                  V::User(r) => self.users.state.get(r.0 as usize) == Some(&MARKED),
@@ -184,7 +360,7 @@ index 60335e60a..f142ab4e2 100644
                  _ => true,
              };
              if !marked {
-@@ -1145,16 +1233,18 @@ impl Heap {
+@@ -1385,16 +1552,18 @@ impl Heap {
          // (`0x6f7970`), every node of a weak-keyed table, and `cleartablevalues`, every live
          // node of a weak-valued one, each by `removekey`.
          for t in weak_tables {
@@ -204,28 +380,28 @@ index 60335e60a..f142ab4e2 100644
                  _ => true,
              };
              let tab = &mut self.tables.arena.items[t as usize];
-@@ -1209,6 +1299,12 @@ impl Heap {
-             drop,
-         );
-         live += sweep(&mut self.users, |_| fixed_size(USER_BYTES), |_| false, drop);
+@@ -1454,6 +1623,20 @@ impl Heap {
+         let live_users = sweep_fixed(&mut self.users);
+         live += live_users * USER_BYTES;
+         tally.add_pool(0, live_users as u32);
 +        live += sweep(
 +            &mut self.threads,
-+            |_| THREAD_BLOCKS.iter().map(|&n| fixed_size(n)).sum(),
++            |_| {
++                THREAD_BLOCKS
++                    .iter()
++                    .map(|&n| {
++                        tally.count_size(n);
++                        n
++                    })
++                    .sum()
++            },
 +            |_| false,
 +            drop,
 +        );
-         let strs_before = self.strs.live();
-         live += sweep(
-             &mut self.strs,
-@@ -1341,6 +1437,7 @@ impl Heap {
-             V::Table(t) => self.tables.is_live(t.0),
-             V::Func(f) => self.funcs.is_live(f.0),
-             V::User(u) => self.users.is_live(u.0),
-+            V::Thread(t) => self.threads.is_live(t.0),
-             _ => true,
-         }
-     }
-@@ -1366,6 +1463,10 @@ const UPVAL_BYTES: usize = 0x20;
+ 
+         // String sweep: collect dead `(id, hash)` before overwriting `items[id]` so low-churn GCs
+         // can remove dead entries from `self.strt` in-place via backward-shift deletion instead of
+@@ -1659,6 +1842,10 @@ const UPVAL_BYTES: usize = 0x20;
  /// A userdata in the collector's count: `luaS_newudata`'s header, `size + 0x10` (`0x6f9e45`),
  /// with no block of its own here.
  const USER_BYTES: usize = 0x10;
@@ -236,15 +412,6 @@ index 60335e60a..f142ab4e2 100644
  
  /// 5.0's string table in the collector's count: a pointer a bucket (`luaS_resize`, `0x6f9c62`).
  fn strt_bytes(buckets: usize) -> usize {
-@@ -1395,7 +1496,7 @@ fn dead_function(vm: &mut crate::vm::Vm, _: usize) -> Result<usize, crate::vm::L
- fn is_collectable(v: Value) -> bool {
-     matches!(
-         v.unpack(),
--        V::Str(_) | V::Table(_) | V::Func(_) | V::User(_)
-+        V::Str(_) | V::Table(_) | V::Func(_) | V::User(_) | V::Thread(_)
-     )
- }
- 
 diff --git a/crates/benilla-lua/src/lex.rs b/crates/benilla-lua/src/lex.rs
 index db7ce8be5..dc597dd7a 100644
 --- a/crates/benilla-lua/src/lex.rs
@@ -632,7 +799,7 @@ index 15f9af57a..fa9e197c1 100644
          }
      }
 diff --git a/crates/benilla-lua/src/value.rs b/crates/benilla-lua/src/value.rs
-index ef480e3f7..bd3affdb4 100644
+index d07b0a5f9..6277f8215 100644
 --- a/crates/benilla-lua/src/value.rs
 +++ b/crates/benilla-lua/src/value.rs
 @@ -19,6 +19,8 @@ const T_TABLE: u64 = 3;
@@ -644,7 +811,7 @@ index ef480e3f7..bd3affdb4 100644
  
  const fn tagged(tag: u64, payload: u64) -> u64 {
      TAGGED | (tag << TAG_SHIFT) | payload
-@@ -47,6 +49,10 @@ pub struct FuncRef(pub u32);
+@@ -50,6 +52,10 @@ pub struct FuncRef(pub u32);
  #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
  pub struct UserRef(pub u32);
  
@@ -655,7 +822,7 @@ index ef480e3f7..bd3affdb4 100644
  /// A Lua value in 8 bytes. Build one with the constructors named after the types
  /// (`Value::Num(1.0)`, `Value::Nil`); read one with [`Value::unpack`] or the `as_*` accessors.
  /// `==` compares bits, which is raw equality for everything but numbers (`0 == -0`, NaN):
-@@ -69,6 +75,8 @@ pub enum V {
+@@ -72,6 +78,8 @@ pub enum V {
      User(UserRef),
      /// 5.0's light userdata: a bare host pointer, compared by value.
      Light(usize),
@@ -664,19 +831,21 @@ index ef480e3f7..bd3affdb4 100644
  }
  
  impl Default for Value {
-@@ -143,6 +151,11 @@ impl Value {
-         Value(tagged(T_LIGHT, p as u64 & PAYLOAD))
-     }
- 
+@@ -150,7 +158,12 @@ impl Value {
+     /// booleans, and light userdata. Contiguous tags `T_STR..=T_USER` make this a range check.
+     #[inline(always)]
+     pub(crate) const fn is_collectable(self) -> bool {
+-        self.0 >= COLLECTABLE_LO && self.0 < COLLECTABLE_HI
++        self.0 >= COLLECTABLE_LO && (self.0 < COLLECTABLE_HI || self.0 >= tagged(T_THREAD, 0))
++    }
++
 +    #[inline(always)]
 +    pub fn Thread(t: ThreadRef) -> Value {
 +        Value(tagged(T_THREAD, t.0 as u64))
-+    }
-+
+     }
+ 
      #[inline(always)]
-     fn tag(self) -> u64 {
-         (self.0 >> TAG_SHIFT) & 7
-@@ -169,7 +182,8 @@ impl Value {
+@@ -179,7 +192,8 @@ impl Value {
              T_TABLE => V::Table(TableRef(p as u32)),
              T_FUNC => V::Func(FuncRef(p as u32)),
              T_USER => V::User(UserRef(p as u32)),
@@ -686,7 +855,7 @@ index ef480e3f7..bd3affdb4 100644
          }
      }
  
-@@ -252,6 +266,7 @@ impl Value {
+@@ -262,6 +276,7 @@ impl Value {
              T_STR => "string",
              T_TABLE => "table",
              T_FUNC => "function",
@@ -695,7 +864,7 @@ index ef480e3f7..bd3affdb4 100644
          }
      }
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index 9adfa0aa1..486899288 100644
+index 3c40f97aa..0eff3a2a9 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
 @@ -3,11 +3,11 @@
@@ -742,7 +911,7 @@ index 9adfa0aa1..486899288 100644
  }
  
  /// The host's way in: run the closure with the `&mut Vm` as the VM in effect.
-@@ -510,6 +522,7 @@ impl Vm {
+@@ -515,6 +527,7 @@ impl Vm {
              reentry: None,
              rand: crate::lib_math::CrtRand::from_clock(),
              identity: Default::default(),
@@ -750,7 +919,7 @@ index 9adfa0aa1..486899288 100644
          };
          vm.heap.charge(vm.state_bytes());
          // `stack_init` (`0x6f6bb8`, `0x6f6be4`); the two records are the system's (`mallocstate`
-@@ -830,8 +843,7 @@ impl Vm {
+@@ -835,8 +848,7 @@ impl Vm {
              }
          });
          let mut restored = Ok(());
@@ -760,7 +929,7 @@ index 9adfa0aa1..486899288 100644
          if raw_restore {
              for (i, &(k, _)) in globals.iter().enumerate() {
                  let old = self.stack[base + n + i];
-@@ -1660,6 +1672,7 @@ impl Vm {
+@@ -1665,6 +1677,7 @@ impl Vm {
              self.in_handler,
              self.in_hook,
          );
@@ -768,7 +937,7 @@ index 9adfa0aa1..486899288 100644
          let id = self.identity();
          match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self))) {
              Ok(v) => v,
-@@ -1674,6 +1687,8 @@ impl Vm {
+@@ -1679,6 +1692,8 @@ impl Vm {
                  self.handlers.truncate(handlers);
                  self.in_handler = in_handler;
                  self.in_hook = in_hook;
@@ -777,15 +946,15 @@ index 9adfa0aa1..486899288 100644
                  self.restore_stack_limit();
                  std::panic::resume_unwind(payload)
              }
-@@ -2476,6 +2491,7 @@ impl Vm {
+@@ -2481,6 +2496,7 @@ impl Vm {
              roots.push(Value::Func(f.func));
          }
          roots.extend(self.handlers.iter().flatten().copied());
 +        roots.extend(self.co.running.iter().map(|&(t, _)| Value::Thread(t)));
-         roots.extend(self.roots.0.live());
+         self.roots.0.push_live(&mut roots);
          // The generic `for` fast path compares against it by identity: a freed `next` whose id
          // a new function took would step a table without calling that function.
-@@ -2490,7 +2506,7 @@ impl Vm {
+@@ -2495,7 +2511,7 @@ impl Vm {
          roots.extend(self.names.all().map(Value::Str));
          // A frame running code a hot reload replaced reads that code's constants and upvalues;
          // with no frame left, nothing runs it.
@@ -794,7 +963,7 @@ index 9adfa0aa1..486899288 100644
              self.retired.clear();
          }
          let fixed = [self.stack_block, self.ci_block];
-@@ -3821,6 +3837,204 @@ fn symbexec(p: &Proto, lastpc: usize, reg: usize) -> Option<usize> {
+@@ -3826,6 +3842,204 @@ fn symbexec(p: &Proto, lastpc: usize, reg: usize) -> Option<usize> {
      last
  }
  
