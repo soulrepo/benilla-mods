@@ -115,7 +115,8 @@ pub enum AuraReq {
     /// The `index`-th (1-based) aura of one range passing `m`: `FindNthSlot`, else the cache
     /// fallback, else (out of range) the group array.
     Nth { harmful: bool, m: Match, index: u32 },
-    /// The opaque slot ids of one range passing `m`, in walk order (`CollectSlots`).
+    /// The opaque slot ids of one range passing `m`, each with its spell, in walk order
+    /// (`CollectSlots`).
     Slots { harmful: bool, m: Match },
     /// The aura an opaque slot id names (`PushBySlot`).
     BySlot(i64),
@@ -427,6 +428,16 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     ns.set(
         "GetAuraDataByIndex",
         lua.create_function(|lua, args: MultiValue| by_index(lua, args, None, false))?,
+    )?;
+    // __classicapi_harmful_spells(unit) -> id, ...: the spells of GetAuraDataByIndex(unit, 1..,
+    // "HARMFUL"), in its order.
+    lua.globals().set(
+        "__classicapi_harmful_spells",
+        lua.create_function(|lua, unit: String| {
+            let req = AuraReq::Slots { harmful: true, m: Match::default() };
+            let live = ask(lua, guid_for(lua, &unit)?, req);
+            Ok(live.auras.iter().map(|a| Value::Integer(i64::from(a.spell_id))).collect::<MultiValue>())
+        })?,
     )?;
     ns.set(
         "GetBuffDataByIndex",

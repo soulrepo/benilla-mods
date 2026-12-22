@@ -780,7 +780,7 @@ impl Reader<'_, '_, '_, '_, '_> {
                 out.auras = self
                     .collect(*harmful, m)
                     .into_iter()
-                    .map(|r| AuraOut { slot_id: r.slot_id, ..Default::default() })
+                    .map(|r| AuraOut { slot_id: r.slot_id, spell_id: r.spell, ..Default::default() })
                     .collect();
             }
             AuraReq::BySlot(id) => {

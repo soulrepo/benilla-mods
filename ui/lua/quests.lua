@@ -103,6 +103,11 @@ do
     local list = {}
     local function same(a, b) return a.slot == b.slot and a.effect == b.effect and a.spell == b.spell end
     local function reached(t, at) return at and t >= at end
+    -- The ends are read across two clocks, so one end comes out a hair apart from frame to frame.
+    local function same_end(a, b)
+        if not a or not b then return a == b end
+        return math.abs(a - b) < 0.01
+    end
     -- Spell ID -> its control effects, { index, type, mechanic, ... }: Spell.dbc's, so asked once.
     local effects_of = {}
     local function control_effects(id)
@@ -113,7 +118,7 @@ do
         end
         return fx
     end
-    local aura = {}   -- the debuff being read, refilled for each
+    local aura = {}   -- the control-loss debuff being read, refilled for each
     local function collect()
         local out, now = {}, GetTime()
         for s = 0, 6 do
@@ -123,12 +128,10 @@ do
                     school = 2 ^ s, endT = e, dur = e - (starts[s] or now) })
             end
         end
-        local n = 1
-        while true do
-            local a = C_UnitAuras.GetAuraDataByIndex("player", n, "HARMFUL", aura)
-            if not a then break end
-            local fx = a.spellId and control_effects(a.spellId)
-            if fx and fx[1] then
+        for n, spell in ipairs({ __classicapi_harmful_spells("player") }) do
+            local fx = control_effects(spell)
+            local a = fx[1] and C_UnitAuras.GetAuraDataByIndex("player", n, "HARMFUL", aura)
+            if a then
                 local endT = (a.expirationTime and a.expirationTime > 0) and a.expirationTime or nil
                 local dur = (endT and a.duration) or nil
                 for i = 1, table.getn(fx), 3 do
@@ -137,7 +140,6 @@ do
                         instance = a.auraInstanceID })
                 end
             end
-            n = n + 1
         end
         return out
     end
@@ -182,7 +184,7 @@ do
             else
                 local old = list[at]
                 if not (e.endT == nil and old.endT and reached(t, old.endT))
-                    and not (old.endT == e.endT and old.dur == e.dur and old.instance == e.instance) then
+                    and not (same_end(old.endT, e.endT) and old.dur == e.dur and old.instance == e.instance) then
                     table.remove(list, at)
                     local idx = insert(e)
                     changed = true

@@ -55,6 +55,38 @@ test("a stun on me fires LOSS_OF_CONTROL_ADDED and lists it", {
     end,
 })
 
+test("a running timed stun fires LOSS_OF_CONTROL_UPDATE once, not every frame", {
+    function() listen("LOSS_OF_CONTROL_ADDED", "LOSS_OF_CONTROL_UPDATE") end,
+    mark(),
+    gm_at("player", ".aura 10308"),
+    expect("add", "LOSS_OF_CONTROL_ADDED", nil, 5),
+    wait(1.5),
+    function(c)
+        need("ADDED came", c.add ~= nil)
+        local d = C_LossOfControl.GetActiveLossOfControlData(c.add.args[2])
+        need("it is timed", d and d.duration and d.duration > 0, d)
+        check("at most two updates", table.getn(events_since(c.t, "LOSS_OF_CONTROL_UPDATE")) <= 2,
+            table.getn(events_since(c.t, "LOSS_OF_CONTROL_UPDATE")))
+    end,
+    gm_at("player", ".unaura 10308"),
+})
+
+test("a unit's combat log flags match its unit getters", {
+    target_mob(),
+    function()
+        local f, name, raid = __classicapi_unit_flags(UnitGUID("player"))
+        check_eq("me: mine, friendly, a player", f, 0x511)
+        check_eq("my name", name, UnitName("player"))
+        check_eq("no mark", raid, 0)
+        f, name = __classicapi_unit_flags(UnitGUID("target"))
+        check("my target, an outsider NPC", bit.band(f, 0x10A08) == 0x10A08, f)
+        check_eq("hostile as UnitCanAttack says", bit.band(f, 0x40) ~= 0, UnitCanAttack("player", "target") == 1)
+        check_eq("its name", name, UnitName("target"))
+        f, name = __classicapi_unit_flags("0xF130000000000099")
+        check("a unit nobody knows", f == 0x80000000 and name == nil, f)
+    end,
+})
+
 test("the swing range check answers for my target", {
     function() ClearTarget() end,
     wait(0.3),
