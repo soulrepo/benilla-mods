@@ -451,7 +451,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 return Ok(None);
             };
             let model = lua.app_data_ref::<Model>().expect("model app_data");
-            Ok(crate::script::unit::guid_of(lua, &model, &token)?.map(|g| format!("0x{g:016X}")))
+            Ok(crate::script::unit::guid_of(lua, &model, &token)?.map(auras::guid_string))
         })?,
     )?;
 

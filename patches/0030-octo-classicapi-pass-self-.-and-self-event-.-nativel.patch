@@ -1,4 +1,4 @@
-From fa6bcaae6c4112b7478d9e9a2469ef3319f42fed Mon Sep 17 00:00:00 2001
+From 7ba52a19b232e4f94e5f4552939509b3ccd88c35 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 14:03:57 +0100
 Subject: [PATCH] octo/classicapi: pass (self, ...) and (self, event, ...)
@@ -11,10 +11,10 @@ Subject: [PATCH] octo/classicapi: pass (self, ...) and (self, event, ...)
  3 files changed, 116 insertions(+), 27 deletions(-)
 
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index 987ae0ab4..9adfa0aa1 100644
+index 76030492f..f6d6ed0fc 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
-@@ -755,6 +755,16 @@ impl Vm {
+@@ -762,6 +762,16 @@ impl Vm {
          f: Value,
          globals: &[(StrRef, Value)],
          handler: Option<Value>,
@@ -31,7 +31,7 @@ index 987ae0ab4..9adfa0aa1 100644
      ) -> Result<(), Value> {
          let base = self.top;
          let n = globals.len();
-@@ -811,7 +821,10 @@ impl Vm {
+@@ -818,7 +828,10 @@ impl Vm {
          let called = set.and_then(|()| {
              let func_idx = self.top;
              self.push(f);
@@ -44,10 +44,10 @@ index 987ae0ab4..9adfa0aa1 100644
                  Err(e) => Err(e.value),
              }
 diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
-index 7bab8bd67..d7910cbb8 100644
+index dcbdbe8d1..edff344b3 100644
 --- a/crates/benilla-mlua/src/lib.rs
 +++ b/crates/benilla-mlua/src/lib.rs
-@@ -1573,32 +1573,47 @@ impl Lua {
+@@ -1576,32 +1576,47 @@ impl Lua {
          func: &Function,
          globals: &[(&str, Value)],
          handler: Option<&Function>,
@@ -100,7 +100,7 @@ index 7bab8bd67..d7910cbb8 100644
                  .map_err(|e| self.error_from(e))
          }
      }
-@@ -1739,15 +1754,18 @@ impl Lua {
+@@ -1738,15 +1753,18 @@ impl Lua {
          if !matches!(wrapper.unpack(), V::Table(_)) {
              return Ok(UpdateCall::NoWrapper);
          }
@@ -115,19 +115,19 @@ index 7bab8bd67..d7910cbb8 100644
      }
  
      /// Zero-allocation fast path for firing a frame's `OnEvent` handler with pre-converted Lua
--    /// `args` (`arg1..argN`, up to 12 args): resolves `scripts[id]["OnEvent"]`, `wrappers[id]`,
+-    /// `args` (`arg1..argN`, up to [`EVENT_ARGS`]): resolves `scripts[id]["OnEvent"]`, `wrappers[id]`,
 -    /// and `error_fn` directly on the VM with no `RefH` roots, string interning, or `Vec` allocs.
-+    /// `args` (`arg1..argN`, up to 12 args) and native `(self, event, ...)` arguments for
++    /// `args` (`arg1..argN`, up to [`EVENT_ARGS`]) and native `(self, event, ...)` arguments for
 +    /// ClassicAPI: resolves `scripts[id]["OnEvent"]`, `wrappers[id]`, and `error_fn` directly on
 +    /// the VM with no `RefH` roots, string interning, or `Vec` allocs.
      pub fn call_frame_event(
          &self,
          scripts_key: &str,
-@@ -1766,8 +1784,11 @@ impl Lua {
+@@ -1765,8 +1783,11 @@ impl Lua {
              );
-             13
+             1 + EVENT_ARGS
          ];
-+        let mut raw_args = [benilla_lua::Value::Nil; 14];
++        let mut raw_args = [benilla_lua::Value::Nil; 2 + EVENT_ARGS];
          for (i, v) in args.iter().enumerate() {
 -            sets[i + 1] = (arg_k[i], self.unwrap(v));
 +            let rv = self.unwrap(v);
@@ -136,7 +136,7 @@ index 7bab8bd67..d7910cbb8 100644
          }
          let vm = self.vm();
          let Some(scripts_t) = scripts_t else {
-@@ -1795,10 +1816,19 @@ impl Lua {
+@@ -1794,10 +1815,19 @@ impl Lua {
          if !matches!(wrapper.unpack(), V::Table(_)) {
              return Ok(UpdateCall::NoWrapper);
          }
@@ -160,15 +160,15 @@ index 7bab8bd67..d7910cbb8 100644
  
      /// A Lua error value as an `Error`: its text, as mlua reports a runtime error. A callback's
 diff --git a/crates/benilla-ui/src/script/event.rs b/crates/benilla-ui/src/script/event.rs
-index e39d204e8..823e6932f 100644
+index 5de7fa9c2..40bb0dcbe 100644
 --- a/crates/benilla-ui/src/script/event.rs
 +++ b/crates/benilla-ui/src/script/event.rs
 @@ -27,7 +27,11 @@ pub(super) fn fire_event_handler_values(
      id: u32,
      args: &[Value],
  ) -> mlua::Result<()> {
--    if args.len() <= 12 && !super::host::holding(lua) && !super::handler_prof::armed() {
-+    if args.len() <= 12
+-    if args.len() <= mlua::EVENT_ARGS && !super::host::holding(lua) && !super::handler_prof::armed() {
++    if args.len() <= mlua::EVENT_ARGS
 +        && !super::host::holding(lua)
 +        && !super::handler_prof::armed()
 +        && !super::event_prof::armed()

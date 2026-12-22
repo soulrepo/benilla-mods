@@ -37,7 +37,7 @@ pub(super) fn build(app: &mut App) {
 }
 
 fn g(v: u64) -> V {
-    V::Str(format!("0x{v:016X}"))
+    V::Str(benilla_ui::script::octo_mods::classicapi::auras::guid_string(v))
 }
 fn i(v: impl Into<i64>) -> V {
     V::Int(v.into())

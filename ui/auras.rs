@@ -243,8 +243,13 @@ pub fn token_from_guid(lua: &Lua, guid: u64) -> Option<String> {
     None
 }
 
-fn guid_string(guid: u64) -> String {
-    format!("0x{:08X}{:08X}", (guid >> 32) as u32, guid as u32)
+/// `0x` and the guid's 16 upper-case hex digits.
+pub fn guid_string(guid: u64) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(18);
+    out.push_str("0x");
+    out.extend((0..16).map(|i| char::from(HEX[(guid >> (60 - i * 4)) as usize & 0xF])));
+    out
 }
 
 /// `BuildTable`: the AuraData table, new or written into `fill` (clearing the optional fields
