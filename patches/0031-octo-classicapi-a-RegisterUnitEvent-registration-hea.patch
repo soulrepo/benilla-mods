@@ -1,4 +1,4 @@
-From 65288382bfc6a3e7d53806c2041bfa7094cdfdf7 Mon Sep 17 00:00:00 2001
+From 61c31c7351caaaf35284642a512eb1e256e35266 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 16:30:37 +0100
 Subject: [PATCH] octo/classicapi: a RegisterUnitEvent registration hears only
@@ -6,26 +6,29 @@ Subject: [PATCH] octo/classicapi: a RegisterUnitEvent registration hears only
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- crates/benilla-ui/src/script/tick.rs | 26 ++++++++++++++++++++++++++
- 1 file changed, 26 insertions(+)
+ crates/benilla-ui/src/script/tick.rs | 29 ++++++++++++++++++++++++++++
+ 1 file changed, 29 insertions(+)
 
 diff --git a/crates/benilla-ui/src/script/tick.rs b/crates/benilla-ui/src/script/tick.rs
-index ae15f5431..9ed237d21 100644
+index 6d1e51ac1..90f343c17 100644
 --- a/crates/benilla-ui/src/script/tick.rs
 +++ b/crates/benilla-ui/src/script/tick.rs
-@@ -329,6 +329,11 @@ pub(crate) fn fire_event_into(lua: &Lua, event: &str, args: Vec<ScriptValue>) {
+@@ -382,6 +382,14 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
      if let Ok(name) = lua.create_string(event) {
          let _ = globals.set("event", name);
      }
 +    // Capture `arg1` for ClassicAPI's `RegisterUnitEvent` filter before moving `args` into Lua.
-+    let first_unit: Option<String> = match args.first() {
-+        Some(ScriptValue::Str(u)) => Some(u.clone()),
-+        _ => None,
++    let first_unit: Option<std::borrow::Cow<'_, str>> = match &args {
++        EventArgs::OneStr(u) => Some(std::borrow::Cow::Borrowed(*u)),
++        EventArgs::Many(v) => match v.first() {
++            Some(ScriptValue::Str(u)) => Some(std::borrow::Cow::Owned(u.clone())),
++            _ => None,
++        },
 +    };
      // Convert event arguments to Lua values ONCE per event instead of per listener (cuts
      // tens of thousands of redundant Lua string allocations and GC pressure in 40-man raids).
-     let lua_args: Vec<mlua::Value> = match args
-@@ -367,6 +372,21 @@ pub(crate) fn fire_event_into(lua: &Lua, event: &str, args: Vec<ScriptValue>) {
+     let lua_args: LuaEventArgs = match args {
+@@ -432,6 +440,21 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
          };
          let id = model.frame_id(h);
          drop(model);
@@ -44,10 +47,10 @@ index ae15f5431..9ed237d21 100644
 +            hint_pos = next_pos;
 +            continue;
 +        }
-         if let Err(e) = event::fire_event_handler_values(lua, id, &lua_args) {
+         if let Err(e) = event::fire_event_handler_values(lua, id, lua_args.as_slice()) {
              model_mut().record_lua_error(&e);
          }
-@@ -742,3 +762,9 @@ mod tests {
+@@ -807,3 +830,9 @@ mod tests {
          assert_eq!(heard::take(&s), ["CURSOR_UPDATE"]);
      }
  }
