@@ -16,21 +16,30 @@ local function record(message)
     __errorlog_write(message, stack, n)
 end
 
-local function wrap(handler)
-    if type(handler) ~= "function" then return handler end
-    return function(message)
-        pcall(record, message)
-        return handler(message)
-    end
+-- The client's slot holds `catch`, which logs and passes the error to `held`, the handler that was
+-- set. geterrorhandler answers `held`, so a handler saved and set again is not logged twice.
+local stock_set, stock_get = seterrorhandler, geterrorhandler
+local held
+
+local function catch(message)
+    pcall(record, message)
+    return held(message)
 end
 
-local stock_set = seterrorhandler
-if stock_set then
-    function seterrorhandler(handler)
-        return stock_set(wrap(handler))
+local function hold()
+    held = stock_get()
+    if type(held) == "function" then stock_set(catch) end
+end
+
+if stock_set and stock_get then
+    function seterrorhandler(...)
+        stock_set(...)
+        hold()
     end
-    if geterrorhandler then
-        local current = geterrorhandler()
-        if current then stock_set(wrap(current)) end
+    function geterrorhandler()
+        local handler = stock_get()
+        if handler == catch then return held end
+        return handler
     end
+    hold()
 end

@@ -63,3 +63,26 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
 pub(crate) fn install_glue(lua: &Lua) -> mlua::Result<()> {
     install_common(lua)
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::script::UiScript;
+
+    /// The handler an addon saves and sets again is its own, and each error reaches it once.
+    #[test]
+    fn a_handler_set_is_the_handler_got() {
+        let s = UiScript::new().unwrap();
+        s.run(
+            "hits = 0 mine = function() hits = hits + 1 end \
+             seterrorhandler(mine) \
+             for i = 1, 5 do local old = geterrorhandler() seterrorhandler(function() end) seterrorhandler(old) end \
+             same = geterrorhandler() == mine \
+             local b = CreateFrame('Button') \
+             b:SetScript('OnClick', function() error('boom') end) \
+             b:Click()",
+        )
+        .unwrap();
+        assert!(s.eval::<bool>("return same").unwrap());
+        assert_eq!(s.eval::<i32>("return hits").unwrap(), 1);
+    }
+}
