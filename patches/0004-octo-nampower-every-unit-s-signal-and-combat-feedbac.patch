@@ -1,4 +1,4 @@
-From 9eb9eb942a4d9957bc5c782778d9ff8fd6b9628a Mon Sep 17 00:00:00 2001
+From 679aaba4018d40c0659684fcd640f503203ad7d9 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 16:14:12 +0100
 Subject: [PATCH] octo/nampower: every unit's signal and combat feedback reach
@@ -9,12 +9,12 @@ UNIT_COMBAT_GUID carries the hit flags ShowCombatFeedback was handed.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- crates/benilla-app/src/combat_log/feedback.rs  |  4 ++++
- crates/benilla-app/src/script_calls.rs         |  1 +
- crates/benilla-app/src/ui_chat/tests.rs        |  2 ++
- crates/benilla-app/src/ui_unit.rs              | 15 ++++++++++++++-
- crates/benilla-app/src/ui_unit/field_events.rs |  7 ++++++-
- 5 files changed, 27 insertions(+), 2 deletions(-)
+ crates/benilla-app/src/combat_log/feedback.rs |  4 ++
+ crates/benilla-app/src/script_calls.rs        |  1 +
+ crates/benilla-app/src/ui_chat/tests.rs       |  2 +
+ crates/benilla-app/src/ui_unit.rs             | 69 ++++++++++++-------
+ .../benilla-app/src/ui_unit/field_events.rs   |  7 +-
+ 5 files changed, 58 insertions(+), 25 deletions(-)
 
 diff --git a/crates/benilla-app/src/combat_log/feedback.rs b/crates/benilla-app/src/combat_log/feedback.rs
 index 54a3a2d3f..3068af035 100644
@@ -53,10 +53,10 @@ index 54a3a2d3f..3068af035 100644
      }
  }
 diff --git a/crates/benilla-app/src/script_calls.rs b/crates/benilla-app/src/script_calls.rs
-index ef529afd1..56a843164 100644
+index bebfa279c..fa845fcdd 100644
 --- a/crates/benilla-app/src/script_calls.rs
 +++ b/crates/benilla-app/src/script_calls.rs
-@@ -5284,6 +5284,7 @@ mod tests {
+@@ -5433,6 +5433,7 @@ mod tests {
              flags: "",
              amount: 0,
              school: 0,
@@ -85,7 +85,7 @@ index b04884076..b174cd39a 100644
      feed.world
          .resource_mut::<super::ChatLog>()
 diff --git a/crates/benilla-app/src/ui_unit.rs b/crates/benilla-app/src/ui_unit.rs
-index b07878c05..c77cfc2f1 100644
+index aa6f9df4f..36a8ef8ec 100644
 --- a/crates/benilla-app/src/ui_unit.rs
 +++ b/crates/benilla-app/src/ui_unit.rs
 @@ -54,6 +54,9 @@ pub(crate) struct UnitCombatFeedback {
@@ -98,20 +98,76 @@ index b07878c05..c77cfc2f1 100644
  }
  
  /// Adds the unit events' lanes and the unit seats no packet makes; the `Unit*` bindings live in
-@@ -290,7 +293,11 @@ pub(crate) fn combat_text_args(
+@@ -290,32 +293,44 @@ pub(crate) fn combat_text_args(
  /// row, `"npc"`, `"mouseover"`, so stock `PetFrame.lua:50-53` hears its pet's hits. The chat drain
  /// calls it at the event's place in its queue.
  pub(crate) fn fire_unit_combat(script: &mut UiScript, ev: &UnitCombatFeedback) {
--    for token in script.unit_tokens_of(ev.guid) {
-+    let tokens = script.unit_tokens_of(ev.guid);
-+    if let Some(hook) = OCTO_UNIT_COMBAT.read().ok().and_then(|h| *h) {
+-    if !script.has_event_listeners("UNIT_COMBAT") {
++    let hook = OCTO_UNIT_COMBAT.read().ok().and_then(|h| *h);
++    let has_listeners = script.has_event_listeners("UNIT_COMBAT");
++    if !has_listeners && hook.is_none() {
+         return;
+     }
+-    for &token in script.unit_tokens_of_static(ev.guid).as_slice() {
+-        script.fire_event(
+-            "UNIT_COMBAT",
+-            vec![
+-                ScriptValue::Str(token.to_string()),
+-                ScriptValue::Str(ev.action.to_string()),
+-                ScriptValue::Str(ev.flags.to_string()),
+-                ScriptValue::Int(i64::from(ev.amount)),
+-                ScriptValue::Int(i64::from(ev.school)),
+-            ],
+-        );
+-    }
+-    for token in script.octo_extra_unit_tokens(ev.guid) {
+-        script.fire_event(
+-            "UNIT_COMBAT",
+-            vec![
+-                ScriptValue::Str(token),
+-                ScriptValue::Str(ev.action.to_string()),
+-                ScriptValue::Str(ev.flags.to_string()),
+-                ScriptValue::Int(i64::from(ev.amount)),
+-                ScriptValue::Int(i64::from(ev.school)),
+-            ],
+-        );
++    let static_tokens = script.unit_tokens_of_static(ev.guid);
++    let extra_tokens = script.octo_extra_unit_tokens(ev.guid);
++    if let Some(hook) = hook {
++        let mut tokens = Vec::with_capacity(static_tokens.as_slice().len() + extra_tokens.len());
++        tokens.extend(static_tokens.as_slice().iter().map(|&s| s.to_string()));
++        tokens.extend(extra_tokens.iter().cloned());
 +        hook(script, ev, &tokens);
 +    }
-+    for token in tokens {
-         script.fire_event(
-             "UNIT_COMBAT",
-             vec![
-@@ -1454,6 +1461,7 @@ mod tests {
++    if has_listeners {
++        for &token in static_tokens.as_slice() {
++            script.fire_event(
++                "UNIT_COMBAT",
++                vec![
++                    ScriptValue::Str(token.to_string()),
++                    ScriptValue::Str(ev.action.to_string()),
++                    ScriptValue::Str(ev.flags.to_string()),
++                    ScriptValue::Int(i64::from(ev.amount)),
++                    ScriptValue::Int(i64::from(ev.school)),
++                ],
++            );
++        }
++        for token in extra_tokens {
++            script.fire_event(
++                "UNIT_COMBAT",
++                vec![
++                    ScriptValue::Str(token),
++                    ScriptValue::Str(ev.action.to_string()),
++                    ScriptValue::Str(ev.flags.to_string()),
++                    ScriptValue::Int(i64::from(ev.amount)),
++                    ScriptValue::Int(i64::from(ev.school)),
++                ],
++            );
++        }
+     }
+ }
+ 
+@@ -1469,6 +1484,7 @@ mod tests {
                  flags: "CRITICAL",
                  amount: 40,
                  school: 0,
@@ -119,7 +175,7 @@ index b07878c05..c77cfc2f1 100644
              }]
          );
      }
-@@ -3196,3 +3204,8 @@ mod tests {
+@@ -3211,3 +3227,8 @@ mod tests {
          assert_eq!(left(&mut app), 2, "the next world's departure fires again");
      }
  }
@@ -129,10 +185,10 @@ index b07878c05..c77cfc2f1 100644
 +pub(crate) type OctoUnitCombat = fn(&mut UiScript, &UnitCombatFeedback, &[String]);
 +pub(crate) static OCTO_UNIT_COMBAT: std::sync::RwLock<Option<OctoUnitCombat>> = std::sync::RwLock::new(None);
 diff --git a/crates/benilla-app/src/ui_unit/field_events.rs b/crates/benilla-app/src/ui_unit/field_events.rs
-index 7cabb4307..9398d8b23 100644
+index d9f2f14ed..98648093c 100644
 --- a/crates/benilla-app/src/ui_unit/field_events.rs
 +++ b/crates/benilla-app/src/ui_unit/field_events.rs
-@@ -615,10 +615,15 @@ pub(crate) fn fire(
+@@ -685,10 +685,15 @@ pub(crate) fn fire(
      notice: FieldNotice,
  ) {
      match notice {
