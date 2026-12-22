@@ -103,6 +103,17 @@ do
     local list = {}
     local function same(a, b) return a.slot == b.slot and a.effect == b.effect and a.spell == b.spell end
     local function reached(t, at) return at and t >= at end
+    -- Spell ID -> its control effects, { index, type, mechanic, ... }: Spell.dbc's, so asked once.
+    local effects_of = {}
+    local function control_effects(id)
+        local fx = effects_of[id]
+        if not fx then
+            fx = { __classicapi_control_effects(id) }
+            if __classicapi_spell_family(id) then effects_of[id] = fx end
+        end
+        return fx
+    end
+    local aura = {}   -- the debuff being read, refilled for each
     local function collect()
         local out, now = {}, GetTime()
         for s = 0, 6 do
@@ -114,10 +125,10 @@ do
         end
         local n = 1
         while true do
-            local a = C_UnitAuras.GetAuraDataByIndex("player", n, "HARMFUL")
+            local a = C_UnitAuras.GetAuraDataByIndex("player", n, "HARMFUL", aura)
             if not a then break end
-            if a.spellId then
-                local fx = { __classicapi_control_effects(a.spellId) }
+            local fx = a.spellId and control_effects(a.spellId)
+            if fx and fx[1] then
                 local endT = (a.expirationTime and a.expirationTime > 0) and a.expirationTime or nil
                 local dur = (endT and a.duration) or nil
                 for i = 1, table.getn(fx), 3 do
@@ -152,6 +163,7 @@ do
     tick:SetScript("OnUpdate", function()
         if not UnitExists("player") then return end
         local now_list, t = collect(), GetTime()
+        if not now_list[1] and not list[1] then return end
         local changed = false
         local i = 1
         while i <= table.getn(list) do
