@@ -50,7 +50,7 @@ fn unit_signal(script: &mut benilla_ui::script::UiScript, guid: u64, id: u16, ev
     if guid == 0 {
         return;
     }
-    let guid_str = format!("0x{guid:016X}");
+    let guid_str = guid_hex(guid);
     let flags = UNIT_GUID_EVENTS.load(std::sync::atomic::Ordering::Relaxed);
     if flags & 1 != 0 {
         let filtered = flags & 2 != 0 && (id < 182 || matches!(id, 183 | 184 | 186 | 345));
@@ -131,8 +131,17 @@ fn player_state(
     }
 }
 
+/// `0x` and the guid's 16 upper-case hex digits.
+fn guid_hex(guid: u64) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(18);
+    out.push_str("0x");
+    out.extend((0..16).map(|i| char::from(HEX[(guid >> (60 - i * 4)) as usize & 0xF])));
+    out
+}
+
 fn guid_str(g: u64) -> benilla_ui::script::ScriptValue {
-    benilla_ui::script::ScriptValue::Str(format!("0x{g:016X}"))
+    benilla_ui::script::ScriptValue::Str(guid_hex(g))
 }
 
 fn int(v: impl Into<i64>) -> benilla_ui::script::ScriptValue {
