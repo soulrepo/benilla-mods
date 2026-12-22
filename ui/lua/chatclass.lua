@@ -99,6 +99,9 @@ watcher:SetScript("OnEvent", function()
     elseif event == "GUILD_ROSTER_UPDATE" then
         for i = 1, GetNumGuildMembers and GetNumGuildMembers(true) or 0 do
             local name, _, _, _, class = GetGuildRosterInfo(i)
+            -- A row with no name is the guild's record not landed yet: each row read then signals
+            -- GUILD_ROSTER_UPDATE once more when it lands, so stop at the first.
+            if not name then break end
             -- the roster gives the localized class; map it back through the unit classes seen
             if name and class and fileOf[class] then classes[name] = fileOf[class] end
         end

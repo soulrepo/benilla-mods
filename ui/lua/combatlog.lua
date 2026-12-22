@@ -5,7 +5,7 @@
 
 -- combatLogRetentionTime (combatlog/History.cpp): a new entry lets go of the oldest once that one
 -- is that many seconds old.
-RegisterCVar("combatLogRetentionTime", "300")
+__classicapi_register_cvar("combatLogRetentionTime", "300")
 local function retention()
     local v = tonumber(GetCVar("combatLogRetentionTime")) or 300
     if v < 0 then v = 0 end

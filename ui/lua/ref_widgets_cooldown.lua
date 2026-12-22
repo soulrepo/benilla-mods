@@ -389,7 +389,7 @@ return function(W)
         setup = function(frame)
             if not registered then
                 registered = true
-                RegisterCVar("countdownForCooldowns", "0")
+                __classicapi_register_cvar("countdownForCooldowns", "0")
             end
             -- A new cooldown is one whose sweep is already over: shown, it lasts out its flash.
             local s = {

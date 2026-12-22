@@ -439,8 +439,8 @@ local function flag_cvar(bag)
     if bag >= 1 and bag <= 4 then return "bagSlotFlags" .. bag end
     if bag >= 5 and bag <= 10 then return "bankBagSlotFlags" .. (bag - 4) end
 end
-for i = 1, 4 do RegisterCVar("bagSlotFlags" .. i, "0") end
-for i = 1, 6 do RegisterCVar("bankBagSlotFlags" .. i, "0") end
+for i = 1, 4 do __classicapi_register_cvar("bagSlotFlags" .. i, "0") end
+for i = 1, 6 do __classicapi_register_cvar("bankBagSlotFlags" .. i, "0") end
 local function read_flags(cvar)
     return math.mod(math.floor(tonumber(GetCVar(cvar)) or 0), ALL_FLAGS + 1)
 end

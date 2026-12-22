@@ -315,6 +315,9 @@ do
         elseif event == "GUILD_ROSTER_UPDATE" then
             for i = 1, GetNumGuildMembers(true) or 0 do
                 local name, _, _, _, locClass = GetGuildRosterInfo(i)
+                -- A row with no name is the guild's record not landed yet: each row read then signals
+                -- GUILD_ROSTER_UPDATE once more when it lands, so stop at the first.
+                if not name then break end
                 put(name, locClass)
             end
         elseif event == "WHO_LIST_UPDATE" then

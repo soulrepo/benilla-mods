@@ -90,8 +90,8 @@ function hook_setters(tooltip, script)
         local orig = tooltip[setter]
         if type(orig) == "function" and not done[key] then
             done[key] = true
-            tooltip[setter] = function(tt, ...)
-                local r1, r2, r3 = orig(tt, unpack(arg))
+            -- the setter's own return values, however many it gives
+            local function after(tt, ...)
                 local per = raw[tt]
                 local h = per and per[script]
                 if type(h) == "function" then
@@ -101,8 +101,9 @@ function hook_setters(tooltip, script)
                     this = saved
                     if not ok and geterrorhandler then geterrorhandler()(err) end
                 end
-                return r1, r2, r3
+                return ...
             end
+            tooltip[setter] = function(tt, ...) return after(tt, orig(tt, ...)) end
         end
     end
 end
@@ -487,6 +488,13 @@ do
             local _, _, n = string.find(link, "%[(.-)%]")
             return n
         end
+        -- Recorded after the setter, which clears the tooltip through ClearLines; the setter's own
+        -- return values pass through, however many it gives.
+        local function record_item(self, link, ...)
+            self.__classicapi_item = link
+            self.__classicapi_unit, self.__classicapi_guid = nil, nil
+            return ...
+        end
         for setter_name, linker_fn in pairs(LINKS) do
             -- 5.0's loop variables are one pair for the whole loop: copy them for the closure
             local linker = linker_fn
@@ -494,22 +502,20 @@ do
             if type(orig) == "function" then
                 methods[setter_name] = function(self, a, b, c, d)
                     local ok2, link = pcall(linker, a, b, c, d)
-                    -- recorded after the setter, which clears the tooltip through ClearLines
-                    local r1, r2, r3 = orig(self, a, b, c, d)
-                    self.__classicapi_item = ok2 and link or nil
-                    self.__classicapi_unit, self.__classicapi_guid = nil, nil
-                    return r1, r2, r3
+                    return record_item(self, ok2 and link or nil, orig(self, a, b, c, d))
                 end
             end
         end
         local orig_unit = methods.SetUnit
         if type(orig_unit) == "function" then
-            methods.SetUnit = function(self, unit, a, b)
-                local r1, r2, r3 = orig_unit(self, unit, a, b)
+            local function record_unit(self, unit, ...)
                 self.__classicapi_unit = unit
                 self.__classicapi_guid = UnitGUID and UnitGUID(unit) or nil
                 self.__classicapi_item = nil
-                return r1, r2, r3
+                return ...
+            end
+            methods.SetUnit = function(self, unit, a, b)
+                return record_unit(self, unit, orig_unit(self, unit, a, b))
             end
         end
         local orig_clear = methods.ClearLines
