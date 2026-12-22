@@ -424,16 +424,15 @@ fn key_event(lua: &Lua, down: bool, name: &str) {
     let meta = i64::from(call("IsShiftKeyDown")) | (i64::from(call("IsControlKeyDown")) << 1) | (i64::from(call("IsAltKeyDown")) << 2);
     let time = (crate::script::clock::now(lua) * 1000.0) as i64;
     let event = if down { "KEY_DOWN" } else { "KEY_UP" };
-    crate::script::tick::fire_event_into(
-        lua,
-        event,
-        vec![
-            crate::script::ScriptValue::Int(code),
-            crate::script::ScriptValue::Int(meta),
-            crate::script::ScriptValue::Int(0),
-            crate::script::ScriptValue::Int(time),
-        ],
-    );
+    let args = vec![
+        crate::script::ScriptValue::Int(code),
+        crate::script::ScriptValue::Int(meta),
+        crate::script::ScriptValue::Int(0),
+        crate::script::ScriptValue::Int(time),
+    ];
+    // The DLL raises this inside the key's own dispatch, as this hook runs: a right place to raise.
+    use crate::script::origin::{within, Origin};
+    within(Origin::Script, || crate::script::tick::fire_event_into(lua, event, args));
 }
 
 pub(crate) fn install_keys() {
