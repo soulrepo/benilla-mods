@@ -12,6 +12,8 @@ pub struct SpellRow {
     pub name: String,
     pub rank: String,
     pub icon: Option<String>,
+    /// `activeIconID`'s icon, `None` without one.
+    pub active_icon: Option<String>,
     /// The base cast time in ms (no haste or level scaling); `None` without a cast-time row.
     pub cast_ms: Option<i32>,
     pub range: Option<(f32, f32)>,
@@ -244,9 +246,7 @@ pub(super) fn name_to_spell(lua: &Lua, name: &[u8]) -> (u32, bool) {
     let Some(model) = lua.app_data_ref::<crate::script::Model>() else {
         return (0, false);
     };
-    let player = crate::script::spellbook::player_book(lua, &model);
-    let pet = crate::script::pet::book_now(lua, &model);
-    match crate::script::spellbook::resolve_spell_in_books(&player, &pet, &String::from_utf8_lossy(name)) {
+    match crate::script::spellbook::resolve_now(lua, &model, name) {
         Some(n) => (n.spell_id, n.pet),
         None => (0, false),
     }
@@ -287,7 +287,7 @@ pub(super) fn book_slot_id(lua: &Lua, slot: i64, pet: bool) -> u32 {
     if pet {
         crate::script::pet::book_now(lua, &model).slots.get(i).map_or(0, |s| s.spell_id)
     } else {
-        crate::script::spellbook::player_book(lua, &model).slots.get(i).map_or(0, |s| s.spell_id)
+        crate::script::spellbook::player_ids(lua, &model).get(i).copied().unwrap_or(0)
     }
 }
 
@@ -325,7 +325,61 @@ fn spell_link(id: u32) -> Option<String> {
     Some(format!("|cff71d5ff|Hspell:{id}:0|h[{}]|h|r", r.name))
 }
 
+/// `EnumerateTracking` (`spell/Tracking.cpp`): the player's book slots (1-based) and spells whose
+/// record applies a Track Creatures (44), Resources (45) or Stealthed (151) aura, in book order.
+fn trackers(lua: &Lua) -> Vec<(usize, u32)> {
+    let Some(model) = lua.app_data_ref::<crate::script::Model>() else { return Vec::new() };
+    crate::script::spellbook::player_ids(lua, &model)
+        .into_iter()
+        .enumerate()
+        .filter(|&(_, id)| row(id).is_some_and(|r| r.auras.iter().any(|a| matches!(a.0, 44 | 45 | 151))))
+        .map(|(i, id)| (i + 1, id))
+        .collect()
+}
+
+/// The entry at 1-based `index` of [`trackers`].
+fn tracker_at(lua: &Lua, index: f64) -> Option<(usize, u32)> {
+    let i = usize::try_from(index as i64).ok()?.checked_sub(1)?;
+    trackers(lua).get(i).copied()
+}
+
+fn install_tracking(lua: &Lua) -> mlua::Result<()> {
+    let g = lua.globals();
+    g.set("GetNumTrackingTypes", lua.create_function(|lua, ()| Ok(trackers(lua).len()))?)?;
+    // (name, texture, active, "spell", spellID): the active tracker shows its active icon when it
+    // has one.
+    g.set(
+        "GetTrackingInfo",
+        lua.create_function(|lua, index: Value| {
+            let Some(n) = crate::script::binding_abi::is_number(lua, index) else {
+                return Err(mlua::Error::RuntimeError("Usage: GetTrackingInfo(index)".into()));
+            };
+            let Some((id, r)) = tracker_at(lua, n).and_then(|(_, id)| Some((id, row(id)?))) else {
+                return Ok(MultiValue::new());
+            };
+            let active = lua
+                .app_data_ref::<crate::script::Model>()
+                .is_some_and(|m| m.tracking.as_ref().is_some_and(|t| t.spell_id == id));
+            let icon = r.active_icon.as_ref().filter(|_| active).or(r.icon.as_ref());
+            let text = |s: &str| lua.create_string(s).map(Value::String);
+            Ok(MultiValue::from_vec(vec![
+                text(&r.name)?,
+                icon.map_or(Ok(Value::Nil), |i| text(i))?,
+                if active { Value::Number(1.0) } else { Value::Nil },
+                text("spell")?,
+                Value::Number(f64::from(id)),
+            ]))
+        })?,
+    )?;
+    // __classicapi_tracking_slot(index) -> the tracker's book slot, for SetTracking.
+    g.set(
+        "__classicapi_tracking_slot",
+        lua.create_function(|lua, index: f64| Ok(tracker_at(lua, index).map(|(slot, _)| slot)))?,
+    )
+}
+
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+    install_tracking(lua)?;
     lua.globals().set("__classicapi_spell_stops", lua.create_function(|_, id: u32| Ok(spell_stops(id)))?)?;
     lua.globals().set(
         "__classicapi_cast_strip",
@@ -583,8 +637,8 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             let found = |i: usize, book: &str| -> mlua::Result<MultiValue> {
                 Ok(MultiValue::from_vec(vec![Value::Number((i + 1) as f64), Value::String(lua.create_string(book)?)]))
             };
-            let player = crate::script::spellbook::player_book(lua, &model);
-            if let Some(i) = player.slots.iter().position(|s| i64::from(s.spell_id) == id) {
+            let player = crate::script::spellbook::player_ids(lua, &model);
+            if let Some(i) = player.iter().position(|&s| i64::from(s) == id) {
                 return found(i, "spell");
             }
             let pet = crate::script::pet::book_now(lua, &model);

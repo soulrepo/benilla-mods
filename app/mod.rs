@@ -98,6 +98,7 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
                 attributes: d.attributes,
                 school_mask: 1 << d.school.min(6),
                 power: (d.power_type, d.mana_cost, d.mana_cost_pct),
+                active_icon: d.active_icon.clone(),
                 mount: d.effect_apply_aura.contains(&78),
                 effects: d.effects,
                 targets_a: d.effect_implicit_target_a,

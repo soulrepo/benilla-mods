@@ -314,3 +314,52 @@ test("the combat log keeps entries for combatLogRetentionTime seconds", {
         CombatLogSetRetentionTime(300)
     end,
 })
+
+test("the tracking list is the book's tracking spells", {
+    gm_at("player", ".learn 2383"),
+    gm_at("player", ".learn 2580"),
+    wait(1),
+    function()
+        -- The walk the list stands for: the book's spells with a tracking aura, in book order.
+        local want, i = {}, 1
+        while GetSpellName(i, "spell") do
+            local id = select(10, GetSpellInfo(i, "spell"))
+            local a = { select(8, __nampower_spell(id)) }
+            for k = 1, 3 do
+                if a[k] == 44 or a[k] == 45 or a[k] == 151 then
+                    table.insert(want, { id = id, name = GetSpellName(i, "spell"), texture = GetSpellTexture(i, "spell") })
+                    break
+                end
+            end
+            i = i + 1
+        end
+        need("Find Herbs and Find Minerals are known", table.getn(want) >= 2, table.getn(want))
+        check_eq("GetNumTrackingTypes", GetNumTrackingTypes(), table.getn(want))
+        for n = 1, table.getn(want) do
+            local name, texture, active, category, id = GetTrackingInfo(n)
+            check_eq("name " .. n, name, want[n].name)
+            check_eq("texture " .. n, string.lower(texture or ""), string.lower(want[n].texture or ""))
+            check_eq("not active " .. n, active, nil)
+            check_eq("category " .. n, category, "spell")
+            check_eq("spellID " .. n, id, want[n].id)
+        end
+        check_eq("past the list", count(GetTrackingInfo(table.getn(want) + 1)), 0)
+        check_eq("index 0", count(GetTrackingInfo(0)), 0)
+        check("no number raises", not pcall(GetTrackingInfo, "x"))
+        SetTracking(1)
+    end,
+    wait(3),
+    function()
+        local _, texture, active, _, id = GetTrackingInfo(1)
+        check_eq("SetTracking(1) turned it on", active, 1)
+        check("the active icon is a path", type(texture) == "string", texture)
+        SetTracking()
+    end,
+    wait(2),
+    function()
+        check_eq("SetTracking() turned it off", select(3, GetTrackingInfo(1)), nil)
+        check_eq("GetTrackingTexture", GetTrackingTexture(), nil)
+    end,
+    gm_at("player", ".unlearn 2383"),
+    gm_at("player", ".unlearn 2580"),
+})

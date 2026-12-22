@@ -10,41 +10,12 @@ end
 function GetCritChance() return (__classicapi_crit()) end
 function GetRangedCritChance() local _, r = __classicapi_crit() return r end
 
--- Tracking: the spells in the book that apply a tracking aura (44, 45, 151), in book order.
-local TRACK = { [44] = true, [45] = true, [151] = true }
-local function trackers()
-    local out, i = {}, 1
-    while true do
-        local name, rank = GetSpellName(i, "spell")
-        if not name then break end
-        local id = select(10, GetSpellInfo(i, "spell"))
-        if id and __nampower_spell then
-            local a = { select(8, __nampower_spell(id)) }
-            if TRACK[a[1]] or TRACK[a[2]] or TRACK[a[3]] then
-                table.insert(out, { slot = i, id = id, name = name })
-            end
-        end
-        i = i + 1
-    end
-    return out
-end
-function GetNumTrackingTypes() return table.getn(trackers()) end
-function GetTrackingInfo(index)
-    local t = trackers()[tonumber(index) or 0]
-    if not t then return nil end
-    local tex = GetSpellTexture(t.slot, "spell")
-    local active = GetTrackingTexture() and tex and string.lower(GetTrackingTexture()) == string.lower(tex)
-    return t.name, tex, active and 1 or nil, "spell", t.id
-end
-function SetTracking(index, enabled)
-    local t = trackers()[tonumber(index) or 0]
-    if not t then return end
-    local _, _, active = GetTrackingInfo(index)
-    if enabled == false then
-        if active then CancelTrackingBuff() end
-    elseif not active then
-        CastSpell(t.slot, "spell")
-    end
+-- (spell/Tracking.cpp) Casts the tracker at `index`, or with no number cancels the active one.
+function SetTracking(index)
+    index = tonumber(index)
+    if not index then return CancelTrackingBuff() end
+    local slot = __classicapi_tracking_slot(index)
+    if slot then CastSpell(slot, "spell") end
 end
 
 function GetTradeSkillItemID(index) return item_id_of(GetTradeSkillItemLink(index)) end
