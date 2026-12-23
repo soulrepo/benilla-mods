@@ -1,4 +1,4 @@
-From 36fd94e23c215c71c9d505a8f3b9ba8eb2a6db97 Mon Sep 17 00:00:00 2001
+From 637fb11165361711594026f0b5327573a7448732 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:57:33 +0100
 Subject: [PATCH] octo/classicapi: the active chat bubbles' frames and a
@@ -13,10 +13,10 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>
  2 files changed, 9 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-ui/src/script/chat_bubble.rs b/crates/benilla-ui/src/script/chat_bubble.rs
-index 260399944..9aeb75c84 100644
+index f8fd5fb3c..cfd58fb99 100644
 --- a/crates/benilla-ui/src/script/chat_bubble.rs
 +++ b/crates/benilla-ui/src/script/chat_bubble.rs
-@@ -157,6 +157,13 @@ impl UiScript {
+@@ -147,6 +147,13 @@ impl UiScript {
      }
  }
  

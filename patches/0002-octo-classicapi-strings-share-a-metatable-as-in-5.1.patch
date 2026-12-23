@@ -1,4 +1,4 @@
-From f5d7ea3f658e99692638bbf394305941595af8aa Mon Sep 17 00:00:00 2001
+From 70bee9e6d61297f3f08b8fe09e0dcd9ee5a0e776 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 10:48:15 +0100
 Subject: [PATCH] octo/classicapi: strings share a metatable, as in 5.1
@@ -75,10 +75,10 @@ index 6fa7c60b3..1493628e2 100644
      let mt = vm.arg(nargs, 1);
      let t = vm.check_table(nargs, 1)?;
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index c21060d9b..76030492f 100644
+index a67a3955a..c14878046 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
-@@ -2473,6 +2473,9 @@ impl Vm {
+@@ -2493,6 +2493,9 @@ impl Vm {
          // a new function took would step a table without calling that function.
          roots.push(self.builtin_next);
          roots.push(self.builtin_ipairs);

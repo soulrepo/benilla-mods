@@ -551,6 +551,8 @@ do
             visit(k, v)
             rawset(t, k, v)
         end })
+        -- `this`, `event` and `argN` are names visit() passes over: a handler call writes them raw.
+        __classicapi_quiet_globals()
     end
     local f = CreateFrame("Frame")
     f:RegisterEvent("PLAYER_LOGIN")

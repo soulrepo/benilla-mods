@@ -1,4 +1,4 @@
-From cdd23bdee37f890bab6d512bb3bce5037acd4637 Mon Sep 17 00:00:00 2001
+From 782b27331a3e40dcbb96eb0ca469f158b10dea8e Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 19:06:50 +0100
 Subject: [PATCH] octo/classicapi: bar fills, position animations, clipping,
@@ -667,7 +667,7 @@ index 8639ea5bb..2881e657d 100644
  /// child's subtree (`0x76b041`); otherwise the mouse rect of its first ancestor without the scroll
  /// flag (`0x76b047`–`0x76b069`), which the point must also be in. `None` is a miss whatever the
 diff --git a/crates/benilla-ui/src/script/extract.rs b/crates/benilla-ui/src/script/extract.rs
-index 3444c9132..ad47d3144 100644
+index 3a5e032bb..f5bad5929 100644
 --- a/crates/benilla-ui/src/script/extract.rs
 +++ b/crates/benilla-ui/src/script/extract.rs
 @@ -56,6 +56,7 @@ struct CachedTarget {
@@ -678,7 +678,7 @@ index 3444c9132..ad47d3144 100644
      batch_rank: Option<u64>,
  }
  
-@@ -161,6 +162,8 @@ fn eval_paint_target(
+@@ -199,6 +200,8 @@ fn eval_paint_target(
              let z = zkey.raw();
              SingleTarget::One {
                  quad: ExtractedQuad {
@@ -687,7 +687,7 @@ index 3444c9132..ad47d3144 100644
                      target,
                      z,
                      rect,
-@@ -216,7 +219,7 @@ fn eval_paint_target(
+@@ -254,7 +257,7 @@ fn eval_paint_target(
              if let Some(f) = owner_frame {
                  match &f.kind_state {
                      crate::widget::KindState::StatusBar(sb) => {
@@ -696,7 +696,7 @@ index 3444c9132..ad47d3144 100644
                              rect = owner.and_then(|o| model.frame_rect(o));
                              custom_rect = true;
                          }
-@@ -323,6 +326,8 @@ fn eval_paint_target(
+@@ -361,6 +364,8 @@ fn eval_paint_target(
                  let batch_rank = order::quad_batch(z).map(|_| 0u64);
                  SingleTarget::One {
                      quad: ExtractedQuad {
@@ -705,7 +705,7 @@ index 3444c9132..ad47d3144 100644
                          target,
                          z,
                          rect,
-@@ -341,6 +346,8 @@ fn eval_paint_target(
+@@ -379,6 +384,8 @@ fn eval_paint_target(
                  let (edit_line, edit_multi_wrap) = edit_box_flags;
                  SingleTarget::One {
                      quad: ExtractedQuad {
@@ -714,7 +714,7 @@ index 3444c9132..ad47d3144 100644
                          target,
                          z,
                          rect,
-@@ -388,6 +395,8 @@ fn eval_paint_target(
+@@ -426,6 +433,8 @@ fn eval_paint_target(
                      .and_then(|_| region_tex.map(|id| model.texels.stamp(id)));
                  SingleTarget::One {
                      quad: ExtractedQuad {
@@ -723,7 +723,7 @@ index 3444c9132..ad47d3144 100644
                          target,
                          z,
                          rect,
-@@ -435,6 +444,16 @@ fn eval_paint_target(
+@@ -473,6 +482,16 @@ fn eval_paint_target(
      }
  }
  
@@ -740,7 +740,7 @@ index 3444c9132..ad47d3144 100644
  /// Copy `src` into `dst`, reusing `dst`'s heap allocation (and skipping the copy when equal).
  #[inline]
  fn reuse_opt_string(dst: &mut Option<String>, src: Option<&str>) {
-@@ -457,11 +476,22 @@ fn reuse_opt_string(dst: &mut Option<String>, src: Option<&str>) {
+@@ -495,11 +514,22 @@ fn reuse_opt_string(dst: &mut Option<String>, src: Option<&str>) {
  pub(super) struct QuadSink<'a> {
      out: &'a mut Vec<ExtractedQuad>,
      len: usize,
@@ -764,7 +764,7 @@ index 3444c9132..ad47d3144 100644
      }
  
      #[inline]
-@@ -469,6 +499,16 @@ impl<'a> QuadSink<'a> {
+@@ -507,6 +537,16 @@ impl<'a> QuadSink<'a> {
          self.len
      }
  
@@ -781,7 +781,7 @@ index 3444c9132..ad47d3144 100644
      #[inline]
      pub(super) fn reverse_from(&mut self, first: usize) {
          self.out[first..self.len].reverse();
-@@ -479,7 +519,8 @@ impl<'a> QuadSink<'a> {
+@@ -517,7 +557,8 @@ impl<'a> QuadSink<'a> {
          self.out
      }
  
@@ -791,7 +791,7 @@ index 3444c9132..ad47d3144 100644
          if self.len < self.out.len() {
              self.out[self.len] = quad;
          } else {
-@@ -516,6 +557,8 @@ impl<'a> QuadSink<'a> {
+@@ -554,6 +595,8 @@ impl<'a> QuadSink<'a> {
              slot.alpha = alpha;
              slot.clip = clip;
              slot.scale = scale;
@@ -800,7 +800,7 @@ index 3444c9132..ad47d3144 100644
              if let QuadContent::Texture {
                  path: dst_path,
                  color: dst_color,
-@@ -556,6 +599,8 @@ impl<'a> QuadSink<'a> {
+@@ -594,6 +637,8 @@ impl<'a> QuadSink<'a> {
              };
          } else {
              self.out.push(ExtractedQuad {
@@ -809,7 +809,7 @@ index 3444c9132..ad47d3144 100644
                  target,
                  z,
                  rect,
-@@ -614,6 +659,8 @@ impl<'a> QuadSink<'a> {
+@@ -652,6 +697,8 @@ impl<'a> QuadSink<'a> {
              slot.alpha = alpha;
              slot.clip = clip;
              slot.scale = scale;
@@ -818,7 +818,7 @@ index 3444c9132..ad47d3144 100644
              if let QuadContent::Text {
                  text: dst_text,
                  color: dst_color,
-@@ -675,6 +722,8 @@ impl<'a> QuadSink<'a> {
+@@ -713,6 +760,8 @@ impl<'a> QuadSink<'a> {
              };
          } else {
              self.out.push(ExtractedQuad {
@@ -827,7 +827,7 @@ index 3444c9132..ad47d3144 100644
                  target,
                  z,
                  rect,
-@@ -900,6 +949,12 @@ impl UiScript {
+@@ -957,6 +1006,12 @@ impl UiScript {
                      {
                          continue;
                      }
@@ -840,7 +840,7 @@ index 3444c9132..ad47d3144 100644
                      match f.kind_state {
                          crate::widget::KindState::Scroll(_) => {
                              need_full = true;
-@@ -1077,6 +1132,8 @@ impl UiScript {
+@@ -1133,6 +1188,8 @@ impl UiScript {
                                      scale: 1.0,
                                      content: QuadContent::Frame,
                                      clip: None,
@@ -849,7 +849,7 @@ index 3444c9132..ad47d3144 100644
                                  };
                                  cache.dirty_indices.push(idx);
                              }
-@@ -1131,6 +1188,9 @@ impl UiScript {
+@@ -1189,6 +1246,9 @@ impl UiScript {
                                  mut quad,
                                  batch_rank,
                              } if batch_rank == meta.batch_rank && !was_tombstone => {
@@ -859,7 +859,7 @@ index 3444c9132..ad47d3144 100644
                                  // Preserve post-`sort_batches` z key.
                                  quad.z = cache.entries[meta.idx].z;
                                  if cache.entries[meta.idx] != quad {
-@@ -1142,6 +1202,9 @@ impl UiScript {
+@@ -1200,6 +1260,9 @@ impl UiScript {
                                  mut quad,
                                  batch_rank,
                              } => {
@@ -869,7 +869,7 @@ index 3444c9132..ad47d3144 100644
                                  // Update `batch_rank` and entry; if this entry sits in a
                                  // multi-entry `quad_batch`, schedule a local batch re-sort so
                                  // texture order and post-sort `z` keys match a full extract.
-@@ -1182,6 +1245,8 @@ impl UiScript {
+@@ -1228,6 +1291,8 @@ impl UiScript {
                                          scale: 1.0,
                                          content: QuadContent::Frame,
                                          clip: None,
@@ -877,8 +877,8 @@ index 3444c9132..ad47d3144 100644
 +                                        tile: [0.0; 2],
                                      };
                                      cache.dirty_indices.push(meta.idx);
-                                     if let Some(b) = batch {
-@@ -1354,9 +1419,16 @@ impl UiScript {
+                                     cache
+@@ -1550,9 +1615,16 @@ impl UiScript {
                      continue;
                  }
                  // Under a ScrollFrame with no rect the callback draws nothing (`0x787253`).
@@ -896,7 +896,7 @@ index 3444c9132..ad47d3144 100644
                  match target {
                      ZTarget::Frame(fh) => {
                          let frame = model.arena.frame(fh);
-@@ -1470,12 +1542,15 @@ impl UiScript {
+@@ -1666,12 +1738,15 @@ impl UiScript {
                                          idx: sink.len(),
                                          zkey,
                                          clip,
@@ -912,7 +912,7 @@ index 3444c9132..ad47d3144 100644
                              target,
                              z,
                              rect,
-@@ -1562,7 +1637,8 @@ impl UiScript {
+@@ -1758,7 +1833,8 @@ impl UiScript {
                                  // every point); its coordinates cut it to the fill (`0x7833c0`,
                                  // `modified_rect` below).
                                  crate::widget::KindState::StatusBar(sb) => {
@@ -922,7 +922,7 @@ index 3444c9132..ad47d3144 100644
                                          rect = owner.and_then(|o| model.frame_rect(o));
                                          custom_rect = true;
                                      }
-@@ -1720,11 +1796,14 @@ impl UiScript {
+@@ -1916,11 +1992,14 @@ impl UiScript {
                                          idx: sink.len(),
                                          zkey,
                                          clip,
@@ -937,7 +937,7 @@ index 3444c9132..ad47d3144 100644
                                  target,
                                  z,
                                  rect,
-@@ -1746,6 +1825,7 @@ impl UiScript {
+@@ -1942,6 +2021,7 @@ impl UiScript {
                                          idx: sink.len(),
                                          zkey,
                                          clip,
@@ -945,7 +945,7 @@ index 3444c9132..ad47d3144 100644
                                          batch_rank: None,
                                      },
                                  );
-@@ -1820,6 +1900,7 @@ impl UiScript {
+@@ -2016,6 +2096,7 @@ impl UiScript {
                                          idx: sink.len(),
                                          zkey,
                                          clip,
@@ -953,7 +953,7 @@ index 3444c9132..ad47d3144 100644
                                          batch_rank,
                                      },
                                  );
-@@ -1871,6 +1952,7 @@ impl UiScript {
+@@ -2067,6 +2148,7 @@ impl UiScript {
                      }
                  }
              }
@@ -976,7 +976,7 @@ index 97a85cae4..2c32c60f3 100644
          self.f32(i.extent_y);
      }
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index 0098b13c3..a4b4544d0 100644
+index f75a74bcf..8dd6e184a 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
 @@ -169,6 +169,7 @@ pub use nameplate::{
@@ -987,7 +987,7 @@ index 0098b13c3..a4b4544d0 100644
  pub mod octo_mods;
  mod modelframe;
  mod mouseover;
-@@ -516,7 +517,7 @@ pub(crate) use types::{monochrome_flag, FontMask, MeasuredText, RegionData};
+@@ -518,7 +519,7 @@ pub(crate) use types::{monochrome_flag, FontMask, MeasuredText, RegionData};
  pub use types::{
      BlendMode, EditAction, EditBoxAdvanceRequest, EditBoxTextUi, EditOutcome, EditUnit,
      ExtractedQuad, FontObject, FontShadow, Gradient, JustifyH, JustifyV, LineMeasureRequest,
@@ -997,7 +997,7 @@ index 0098b13c3..a4b4544d0 100644
  pub use unit::by_name::{
      self, HeldCandidatesQuery, LiveCandidate, LiveCandidates, NameCandidate, SeatedSelection,
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index 16061c295..79773d983 100644
+index 1df1d29ff..c8e88ff3d 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
 @@ -463,6 +463,29 @@ pub(crate) struct Model {
@@ -1047,10 +1047,10 @@ index 16061c295..79773d983 100644
              world_mouseover: None,
              minimap_blip: None,
 diff --git a/crates/benilla-ui/src/script/object/frame_state.rs b/crates/benilla-ui/src/script/object/frame_state.rs
-index fb237e594..bcce4be3d 100644
+index 63ca3bf1d..eaf602ca8 100644
 --- a/crates/benilla-ui/src/script/object/frame_state.rs
 +++ b/crates/benilla-ui/src/script/object/frame_state.rs
-@@ -651,7 +651,11 @@ pub(super) fn install(lua: &Lua, m: &Table) -> mlua::Result<()> {
+@@ -650,7 +650,11 @@ pub(super) fn install(lua: &Lua, m: &Table) -> mlua::Result<()> {
          "IsMouseEnabled",
          lua.create_app_function::<Model, _>("IsMouseEnabled", |model, vm, nargs| {
              let h = raw_frame_handle(model, vm, nargs)?;

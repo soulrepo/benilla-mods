@@ -1,4 +1,4 @@
-From c5f51e62c53fe333f7569b39d699d1ea0d618c5e Mon Sep 17 00:00:00 2001
+From 402ab2d0eda059e384ec3fa3e03384bba8e513a8 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 16:30:37 +0100
 Subject: [PATCH] octo/classicapi: a RegisterUnitEvent registration hears only
@@ -10,7 +10,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 29 insertions(+)
 
 diff --git a/crates/benilla-ui/src/script/tick.rs b/crates/benilla-ui/src/script/tick.rs
-index 6d1e51ac1..90f343c17 100644
+index 6b2e97413..5cebd64cf 100644
 --- a/crates/benilla-ui/src/script/tick.rs
 +++ b/crates/benilla-ui/src/script/tick.rs
 @@ -382,6 +382,14 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
@@ -28,7 +28,7 @@ index 6d1e51ac1..90f343c17 100644
      // Convert event arguments to Lua values ONCE per event instead of per listener (cuts
      // tens of thousands of redundant Lua string allocations and GC pressure in 40-man raids).
      let lua_args: LuaEventArgs = match args {
-@@ -432,6 +440,21 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
+@@ -433,6 +441,21 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
          };
          let id = model.frame_id(h);
          drop(model);
@@ -50,7 +50,7 @@ index 6d1e51ac1..90f343c17 100644
          if let Err(e) = event::fire_event_handler_values(lua, id, lua_args.as_slice()) {
              model_mut().record_lua_error(&e);
          }
-@@ -807,3 +830,9 @@ mod tests {
+@@ -808,3 +831,9 @@ mod tests {
          assert_eq!(heard::take(&s), ["CURSOR_UPDATE"]);
      }
  }

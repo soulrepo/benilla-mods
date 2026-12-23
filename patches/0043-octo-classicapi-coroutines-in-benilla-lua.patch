@@ -1,4 +1,4 @@
-From cf2665c43201bf42bb43917032157a0169ee0ea0 Mon Sep 17 00:00:00 2001
+From ac4f46bf2d2cb73787723572695e32f4e268da0d Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 09:48:59 +0100
 Subject: [PATCH] octo/classicapi: coroutines in benilla-lua
@@ -719,7 +719,7 @@ index d07b0a5f9..6277f8215 100644
          }
      }
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index f6d6ed0fc..7124fe467 100644
+index 18fad51fe..97ba75f98 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
 @@ -3,11 +3,11 @@
@@ -734,9 +734,9 @@ index f6d6ed0fc..7124fe467 100644
 -use crate::value::{FuncRef, StrRef, TableRef, Value, V};
 +use crate::value::{FuncRef, StrRef, TableRef, ThreadRef, Value, V};
  
- /// An error in flight: the error object, which `pcall` answers.
- #[derive(Clone, Copy, Debug)]
-@@ -64,8 +64,8 @@ const GETTABLE_TABLES_OP: u32 = 102;
+ /// Told when each collection of any VM began and ended, once the host sets it: a collection is one
+ /// pause, wherever Lua's allocation crossed its threshold.
+@@ -80,8 +80,8 @@ const GETTABLE_TABLES_OP: u32 = 102;
  const SETTABLE_TABLES: u32 = 101;
  
  #[derive(Clone, Copy)]
@@ -747,7 +747,7 @@ index f6d6ed0fc..7124fe467 100644
      /// The first register; the called function sits just below, where its results go.
      base: u32,
      /// The next instruction, saved as C Lua saves `savedpc`: a pointer, so resuming the frame
-@@ -260,6 +260,18 @@ pub struct Vm {
+@@ -276,6 +276,18 @@ pub struct Vm {
      /// `math.random`'s generator.
      pub(crate) rand: crate::lib_math::CrtRand,
      identity: crate::heap::Identity,
@@ -766,7 +766,7 @@ index f6d6ed0fc..7124fe467 100644
  }
  
  /// The host's way in: run the closure with the `&mut Vm` as the VM in effect.
-@@ -517,6 +529,7 @@ impl Vm {
+@@ -533,6 +545,7 @@ impl Vm {
              reentry: None,
              rand: crate::lib_math::CrtRand::from_clock(),
              identity: Default::default(),
@@ -774,7 +774,7 @@ index f6d6ed0fc..7124fe467 100644
          };
          vm.heap.charge(vm.state_bytes());
          // `stack_init` (`0x6f6bb8`, `0x6f6be4`); the two records are the system's (`mallocstate`
-@@ -1666,6 +1679,7 @@ impl Vm {
+@@ -1682,6 +1695,7 @@ impl Vm {
              self.in_handler,
              self.in_hook,
          );
@@ -782,7 +782,7 @@ index f6d6ed0fc..7124fe467 100644
          let id = self.identity();
          match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self))) {
              Ok(v) => v,
-@@ -1680,6 +1694,8 @@ impl Vm {
+@@ -1696,6 +1710,8 @@ impl Vm {
                  self.handlers.truncate(handlers);
                  self.in_handler = in_handler;
                  self.in_hook = in_hook;
@@ -791,7 +791,7 @@ index f6d6ed0fc..7124fe467 100644
                  self.restore_stack_limit();
                  std::panic::resume_unwind(payload)
              }
-@@ -2481,6 +2497,7 @@ impl Vm {
+@@ -2501,6 +2517,7 @@ impl Vm {
              roots.push(Value::Func(f.func));
          }
          roots.extend(self.handlers.iter().flatten().copied());
@@ -799,7 +799,7 @@ index f6d6ed0fc..7124fe467 100644
          self.roots.0.push_live(&mut roots);
          // The generic `for` fast path compares against it by identity: a freed `next` whose id
          // a new function took would step a table without calling that function.
-@@ -2495,7 +2512,7 @@ impl Vm {
+@@ -2515,7 +2532,7 @@ impl Vm {
          roots.extend(self.names.all().map(Value::Str));
          // A frame running code a hot reload replaced reads that code's constants and upvalues;
          // with no frame left, nothing runs it.
@@ -808,7 +808,7 @@ index f6d6ed0fc..7124fe467 100644
              self.retired.clear();
          }
          let fixed = [self.stack_block, self.ci_block];
-@@ -3825,6 +3842,204 @@ fn symbexec(p: &Proto, lastpc: usize, reg: usize) -> Option<usize> {
+@@ -3845,6 +3862,204 @@ fn symbexec(p: &Proto, lastpc: usize, reg: usize) -> Option<usize> {
      last
  }
  

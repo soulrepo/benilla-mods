@@ -1,4 +1,4 @@
-From ead9ed9010fbea0b07019228fb360a9a9cddae32 Mon Sep 17 00:00:00 2001
+From 4222900a4fbd3fb494f46f34c76b4c61e874f9f3 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 21:20:29 +0100
 Subject: [PATCH] octo/classicapi: the items GetItemInfo misses go to the mod's
@@ -123,10 +123,10 @@ index 0f21204ec..e44fcdf14 100644
              };
              let name = suffixed_name(lua, &base, random_property);
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index 2336adb99..120ad6315 100644
+index e9bcd65f1..29e522087 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
-@@ -393,6 +393,7 @@ pub(crate) use font_block::{face_loads, font_size_loads, own_font_lua, SAME_FONT
+@@ -395,6 +395,7 @@ pub(crate) use font_block::{face_loads, font_size_loads, own_font_lua, SAME_FONT
  pub use inspect::{InspectCall, UnitReach, UnitReachQuery, VisibleSlotQuery};
  pub use instance::InstanceCall;
  pub use item_stats::{

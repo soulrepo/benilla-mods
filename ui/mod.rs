@@ -505,6 +505,14 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
+    g.set(
+        "__classicapi_quiet_globals",
+        lua.create_function(|lua, ()| {
+            lua.quiet_handler_globals();
+            Ok(())
+        })?,
+    )?;
+
     for (name, src) in CHUNKS {
         // One file that fails to load is reported and the rest still run.
         match lua.load(*src).set_name(format!("@ClassicAPI\\{name}")).call::<Value>(()) {

@@ -1,0 +1,228 @@
+From f3338216a03076ec3feea6931c4bfcf6319e8308 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 14:24:51 +0100
+Subject: [PATCH] octo/classicapi: the colour hook on _G is passed over for a
+ handler's own globals
+
+The __newindex that gives a new *_COLOR global its mixin ran for every this, event and argN of
+every handler call, which it does nothing for but write. Its owner now says so, and a call sets them
+directly while _G keeps that metatable and that function.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ crates/benilla-lua/src/vm.rs         | 42 +++++++++++++++++++++++++---
+ crates/benilla-lua/tests/gc.rs       | 36 ++++++++++++++++++++++++
+ crates/benilla-mlua/src/lib.rs       | 10 +++++++
+ crates/benilla-ui/src/script/tick.rs | 15 +++++++---
+ 4 files changed, 95 insertions(+), 8 deletions(-)
+
+diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
+index 97ba75f98..58170979c 100644
+--- a/crates/benilla-lua/src/vm.rs
++++ b/crates/benilla-lua/src/vm.rs
+@@ -215,6 +215,9 @@ pub struct Vm {
+     /// then `arg1..argN`) so steady-state `OnUpdate`/`OnEvent` calls avoid re-hashing `_G` on
+     /// entry.
+     global_slots: [(StrRef, usize); GLOBAL_SLOTS],
++    /// The globals' metatable and its `__newindex` whose owner declared the function a plain
++    /// write for a handler's own globals ([`Vm::quiet_handler_globals`]).
++    quiet_globals: Option<(TableRef, Value)>,
+     pub globals: TableRef,
+     pub registry: TableRef,
+     pub names: Names,
+@@ -519,6 +522,7 @@ impl Vm {
+             builtin_next: Value::Nil,
+             builtin_ipairs: Value::Nil,
+             global_slots: [(StrRef { id: 0, hash: 0 }, usize::MAX); GLOBAL_SLOTS],
++            quiet_globals: None,
+             globals,
+             registry,
+             names,
+@@ -777,6 +781,31 @@ impl Vm {
+         }
+     }
+ 
++    /// The present `__newindex` of `_G` does nothing but write for a handler's own globals
++    /// (`this`, `event`, `arg1..`), as its owner declares: a handler call sets those directly for
++    /// as long as `_G` keeps that metatable, that function and no `__index`.
++    pub fn quiet_handler_globals(&mut self) {
++        self.quiet_globals = self.heap.table(self.globals).meta.map(|m| {
++            let newindex = self.heap.table(m).get_str(Value::Str(self.names.newindex));
++            (m, newindex)
++        });
++    }
++
++    /// Whether a handler's own globals read and write as on a table with no metatable.
++    #[inline]
++    pub fn handler_globals_plain(&self) -> bool {
++        let Some(m) = self.heap.table(self.globals).meta else {
++            return true;
++        };
++        let Some((quiet, newindex)) = self.quiet_globals else {
++            return false;
++        };
++        let meta = self.heap.table(m);
++        m == quiet
++            && meta.get_str(Value::Str(self.names.newindex)) == newindex
++            && meta.get_str(Value::Str(self.names.index)).is_nil()
++    }
++
+     /// Call `f`, protected and with no arguments, while each global in `globals` holds the value
+     /// paired with it, read and written through the globals table's metamethods as
+     /// `lua_getglobal` and `lua_setglobal` do; each one's earlier value is put back after the
+@@ -805,14 +834,14 @@ impl Vm {
+         let base = self.top;
+         let n = globals.len();
+         let g = Value::Table(self.globals);
+-        let no_meta = self.heap.table(self.globals).meta.is_none();
++        let no_meta = self.handler_globals_plain();
+         for &(k, _) in globals {
+             self.push(Value::Str(k));
+         }
+         let mut fast_slots = [usize::MAX; GLOBAL_SLOTS];
+         let set = if no_meta {
+-            // Fast path: `_G` has no metatable, so reading and setting string keys on it cannot
+-            // raise or invoke metamethods — swap each key in one hash probe and remember its slot
++            // Fast path: reading and setting these keys on `_G` cannot raise or run a metamethod
++            // that does more than write ([`Self::handler_globals_plain`]) — swap each key in one hash probe and remember its slot
+             // for O(1) restore, cutting `_G` hash probes from 3N to N.
+             for (i, &(k, v)) in globals.iter().enumerate() {
+                 let gtbl = self.heap.table_mut(self.globals);
+@@ -866,7 +895,7 @@ impl Vm {
+             }
+         });
+         let mut restored = Ok(());
+-        let raw_restore = self.abort.is_some() || self.heap.table(self.globals).meta.is_none();
++        let raw_restore = self.abort.is_some() || self.handler_globals_plain();
+         if raw_restore {
+             for (i, &(k, _)) in globals.iter().enumerate() {
+                 let old = self.stack[base + n + i];
+@@ -2523,6 +2552,11 @@ impl Vm {
+         // a new function took would step a table without calling that function.
+         roots.push(self.builtin_next);
+         roots.push(self.builtin_ipairs);
++        // Compared by identity too.
++        if let Some((meta, newindex)) = self.quiet_globals {
++            roots.push(Value::Table(meta));
++            roots.push(newindex);
++        }
+         if let Some(m) = self.heap.string_meta {
+             roots.push(Value::Table(m));
+         }
+diff --git a/crates/benilla-lua/tests/gc.rs b/crates/benilla-lua/tests/gc.rs
+index b096fff34..ac0e49dce 100644
+--- a/crates/benilla-lua/tests/gc.rs
++++ b/crates/benilla-lua/tests/gc.rs
+@@ -380,3 +380,39 @@ fn a_weak_keyed_tables_empty_string_key_survives_a_collection() {
+         "true"
+     );
+ }
++
++/// A `__newindex` on `_G` its owner calls quiet is passed over for a handler's own globals, for as
++/// long as `_G` keeps it: one put in its place, or an `__index`, is asked again.
++#[test]
++fn a_quiet_globals_hook_is_passed_over_until_it_changes() {
++    let mut vm = benilla_lua::new_state();
++    run(
++        &mut vm,
++        "Heard = 0
++         function hook(t, k, v) Heard = Heard + 1 rawset(t, k, v) end
++         setmetatable(getfenv(0), { __newindex = hook })
++         function handler() Got = arg1 end Got = 0 Heard = 0",
++    );
++    let arg1 = vm.str(b"arg1");
++    vm.root(arg1);
++    let f = vm.get_global("handler");
++    let mut call = |vm: &mut benilla_lua::Vm, lua: &str| {
++        run(vm, lua);
++        run(vm, "Heard = 0");
++        let sets = [(arg1.as_str().unwrap(), Value::Num(7.0))];
++        assert!(vm.call_with_globals(f, &sets, None).is_ok());
++        assert_eq!(run(vm, "return Got .. tostring(rawget(getfenv(0), 'arg1'))"), "7nil");
++        run(vm, "return Heard")
++    };
++    let heard = call(&mut vm, "");
++    assert_ne!(heard, "0", "asked before it is called quiet");
++    vm.quiet_handler_globals();
++    vm.full_gc();
++    assert_eq!(call(&mut vm, ""), "0");
++    assert_eq!(call(&mut vm, "New = 1 assert(New == 1)"), "0");
++    let other = "getmetatable(getfenv(0)).__newindex = function(t, k, v) hook(t, k, v) end";
++    assert_eq!(call(&mut vm, other), heard);
++    assert_eq!(call(&mut vm, "getmetatable(getfenv(0)).__newindex = hook"), "0");
++    assert_eq!(call(&mut vm, "getmetatable(getfenv(0)).__index = function() end"), heard);
++    assert_eq!(call(&mut vm, "setmetatable(getfenv(0), nil)"), "0");
++}
+diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
+index 561c32c1c..88250c62c 100644
+--- a/crates/benilla-mlua/src/lib.rs
++++ b/crates/benilla-mlua/src/lib.rs
+@@ -1573,6 +1573,16 @@ impl Lua {
+         R::from_lua_multi(r, self)
+     }
+ 
++    /// `Vm::quiet_handler_globals`.
++    pub fn quiet_handler_globals(&self) {
++        self.vm().quiet_handler_globals();
++    }
++
++    /// `Vm::handler_globals_plain`.
++    pub fn handler_globals_plain(&self) -> bool {
++        self.vm().handler_globals_plain()
++    }
++
+     /// Call `func`, protected and with no arguments, while each named global holds the value
+     /// paired with it, each earlier value put back after: the 1.12 script handler's convention
+     /// (`Vm::call_with_globals`) in one VM call, without a handle per global read or written.
+diff --git a/crates/benilla-ui/src/script/tick.rs b/crates/benilla-ui/src/script/tick.rs
+index 5cebd64cf..7c6eb1cc6 100644
+--- a/crates/benilla-ui/src/script/tick.rs
++++ b/crates/benilla-ui/src/script/tick.rs
+@@ -378,9 +378,16 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
+         return;
+     }
+     let globals = lua.globals();
++    let set_event = |v: mlua::Value| {
++        let _ = if lua.handler_globals_plain() {
++            globals.raw_set("event", v)
++        } else {
++            globals.set("event", v)
++        };
++    };
+     let saved = globals.get::<mlua::Value>("event").ok();
+     if let Ok(name) = lua.create_string(event) {
+-        let _ = globals.set("event", name);
++        set_event(mlua::Value::String(name));
+     }
+     // Capture `arg1` for ClassicAPI's `RegisterUnitEvent` filter before moving `args` into Lua.
+     let first_unit: Option<std::borrow::Cow<'_, str>> = match &args {
+@@ -402,7 +409,7 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
+             Err(e) => {
+                 model_mut().record_lua_error(&e);
+                 if let Some(saved) = saved {
+-                    let _ = globals.set("event", saved);
++                    set_event(saved);
+                 }
+                 return;
+             }
+@@ -412,7 +419,7 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
+             Err(e) => {
+                 model_mut().record_lua_error(&e);
+                 if let Some(saved) = saved {
+-                    let _ = globals.set("event", saved);
++                    set_event(saved);
+                 }
+                 return;
+             }
+@@ -463,7 +470,7 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
+         hint_pos = next_pos;
+     }
+     if let Some(saved) = saved {
+-        let _ = globals.set("event", saved);
++        set_event(saved);
+     }
+ }
+ 
+-- 
+2.56.1
+

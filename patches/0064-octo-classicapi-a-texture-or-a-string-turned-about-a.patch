@@ -1,4 +1,4 @@
-From 28f7836b6566937d00c0c74f3ccb75887790b189 Mon Sep 17 00:00:00 2001
+From 73096cdfe88a6d03b3d784a093b5cdb7624818f5 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:57:33 +0100
 Subject: [PATCH] octo/classicapi: a texture or a string turned about a pivot
@@ -98,10 +98,10 @@ index 059b5677c..ffc3aba14 100644
  /// aspect scale `0.75·a` (`0x77ba2d`-`0x77ba67`), which is exactly what `SetWidth(4)` stores
  /// (`0x7a1fce`-`0x7a1feb`), so it is 4 units of the box's own scale at every aspect.
 diff --git a/crates/benilla-ui/src/script/extract.rs b/crates/benilla-ui/src/script/extract.rs
-index ad47d3144..3012858fd 100644
+index f5bad5929..331817bf1 100644
 --- a/crates/benilla-ui/src/script/extract.rs
 +++ b/crates/benilla-ui/src/script/extract.rs
-@@ -164,6 +164,7 @@ fn eval_paint_target(
+@@ -202,6 +202,7 @@ fn eval_paint_target(
                  quad: ExtractedQuad {
                      fade: None,
                      tile: [0.0; 2],
@@ -109,7 +109,7 @@ index ad47d3144..3012858fd 100644
                      target,
                      z,
                      rect,
-@@ -328,6 +329,7 @@ fn eval_paint_target(
+@@ -366,6 +367,7 @@ fn eval_paint_target(
                      quad: ExtractedQuad {
                          fade: None,
                          tile: [0.0; 2],
@@ -117,7 +117,7 @@ index ad47d3144..3012858fd 100644
                          target,
                          z,
                          rect,
-@@ -348,6 +350,7 @@ fn eval_paint_target(
+@@ -386,6 +388,7 @@ fn eval_paint_target(
                      quad: ExtractedQuad {
                          fade: None,
                          tile: [0.0; 2],
@@ -125,7 +125,7 @@ index ad47d3144..3012858fd 100644
                          target,
                          z,
                          rect,
-@@ -397,6 +400,7 @@ fn eval_paint_target(
+@@ -435,6 +438,7 @@ fn eval_paint_target(
                      quad: ExtractedQuad {
                          fade: None,
                          tile: [0.0; 2],
@@ -133,7 +133,7 @@ index ad47d3144..3012858fd 100644
                          target,
                          z,
                          rect,
-@@ -501,7 +505,7 @@ impl<'a> QuadSink<'a> {
+@@ -539,7 +543,7 @@ impl<'a> QuadSink<'a> {
  
      /// octo/classicapi: pose what was written since the last call.
      fn pose(&mut self, model: &Model) {
@@ -142,7 +142,7 @@ index ad47d3144..3012858fd 100644
              for q in &mut self.out[self.posed..self.len] {
                  super::octo_draw::pose(model, q);
              }
-@@ -559,6 +563,7 @@ impl<'a> QuadSink<'a> {
+@@ -597,6 +601,7 @@ impl<'a> QuadSink<'a> {
              slot.scale = scale;
              slot.fade = self.fade;
              slot.tile = self.tile;
@@ -150,7 +150,7 @@ index ad47d3144..3012858fd 100644
              if let QuadContent::Texture {
                  path: dst_path,
                  color: dst_color,
-@@ -601,6 +606,7 @@ impl<'a> QuadSink<'a> {
+@@ -639,6 +644,7 @@ impl<'a> QuadSink<'a> {
              self.out.push(ExtractedQuad {
                  fade: self.fade,
                  tile: self.tile,
@@ -158,7 +158,7 @@ index ad47d3144..3012858fd 100644
                  target,
                  z,
                  rect,
-@@ -661,6 +667,7 @@ impl<'a> QuadSink<'a> {
+@@ -699,6 +705,7 @@ impl<'a> QuadSink<'a> {
              slot.scale = scale;
              slot.fade = self.fade;
              slot.tile = self.tile;
@@ -166,7 +166,7 @@ index ad47d3144..3012858fd 100644
              if let QuadContent::Text {
                  text: dst_text,
                  color: dst_color,
-@@ -724,6 +731,7 @@ impl<'a> QuadSink<'a> {
+@@ -762,6 +769,7 @@ impl<'a> QuadSink<'a> {
              self.out.push(ExtractedQuad {
                  fade: self.fade,
                  tile: self.tile,
@@ -174,7 +174,7 @@ index ad47d3144..3012858fd 100644
                  target,
                  z,
                  rect,
-@@ -1134,6 +1142,7 @@ impl UiScript {
+@@ -1190,6 +1198,7 @@ impl UiScript {
                                      clip: None,
                                      fade: None,
                                      tile: [0.0; 2],
@@ -182,15 +182,15 @@ index ad47d3144..3012858fd 100644
                                  };
                                  cache.dirty_indices.push(idx);
                              }
-@@ -1247,6 +1256,7 @@ impl UiScript {
+@@ -1293,6 +1302,7 @@ impl UiScript {
                                          clip: None,
                                          fade: None,
                                          tile: [0.0; 2],
 +                                        turn: [0.0; 3],
                                      };
                                      cache.dirty_indices.push(meta.idx);
-                                     if let Some(b) = batch {
-@@ -1551,6 +1561,7 @@ impl UiScript {
+                                     cache
+@@ -1747,6 +1757,7 @@ impl UiScript {
                          sink.push_other(ExtractedQuad {
                              fade: None,
                              tile: [0.0; 2],
@@ -198,7 +198,7 @@ index ad47d3144..3012858fd 100644
                              target,
                              z,
                              rect,
-@@ -1804,6 +1815,7 @@ impl UiScript {
+@@ -2000,6 +2011,7 @@ impl UiScript {
                              sink.push_other(ExtractedQuad {
                                  fade: None,
                                  tile: [0.0; 2],
@@ -207,7 +207,7 @@ index ad47d3144..3012858fd 100644
                                  z,
                                  rect,
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index f83305740..a1c1369e8 100644
+index 89a80387d..52d4def6b 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
 @@ -473,6 +473,9 @@ pub(crate) struct Model {
@@ -220,7 +220,7 @@ index f83305740..a1c1369e8 100644
      /// octo/classicapi: the part of its file a texture's atlas is (`SetAtlas`), `[left, right, top,
      /// bottom]`, with that file. It holds while the texture still shows the file.
      pub(crate) octo_atlas_parts: FastHashMap<RegionHandle, ([f32; 4], String)>,
-@@ -1585,6 +1588,7 @@ impl Model {
+@@ -1583,6 +1586,7 @@ impl Model {
              octo_bar_fill: None,
              octo_anim_poses: FastHashMap::default(),
              octo_tiles: FastHashMap::default(),
@@ -269,10 +269,10 @@ index b95db37c8..eb8008556 100644
          return;
      }
 diff --git a/crates/benilla-ui/src/script/types.rs b/crates/benilla-ui/src/script/types.rs
-index 83c630196..6ac7ffbbb 100644
+index 07dfa7ac6..94cad5333 100644
 --- a/crates/benilla-ui/src/script/types.rs
 +++ b/crates/benilla-ui/src/script/types.rs
-@@ -404,6 +404,10 @@ pub struct ExtractedQuad {
+@@ -398,6 +398,10 @@ pub struct ExtractedQuad {
      /// octo/classicapi: per axis, the length in the owner's units a texture's image repeats at:
      /// 0 does not repeat, below 0 repeats at the image's own size, one unit to a texel.
      pub tile: [f32; 2],
