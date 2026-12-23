@@ -36,6 +36,7 @@ addons call (`octo/octo survey` ranks them), not by porting the whole DLL.
 | Profession links: `GetTradeSkillListLink`, `GetCraftListLink`, `IsTradeSkillLinked`, `IsCraftLinked`, and `trade:` links opening the linker's recipes | done |
 | Record loads (`cache/QueryLoad.cpp`): `C_Item.RequestLoadItemData(ByID)`, `C_CreatureInfo.RequestLoadCreatureByID`, `C_GameObjectInfo.RequestLoadGameObjectByID`, `C_Spell.RequestLoadSpellData`, with their `*_DATA_LOAD_RESULT` events and `GET_ITEM_INFO_RECEIVED` | done (`app/loads.rs`, `ui/loads.rs`) |
 | Event callbacks (`RegisterEventCallback` and the unit and frame forms), `C_FunctionContainers` | done (`ui/lua/calls.lua`) |
+| `GROUP_JOINED`, `GROUP_FORMED`, `GROUP_LEFT`, `GROUP_ROSTER_UPDATE` (`group/Membership.cpp`, `group/RosterUpdate.cpp`) | done (`ui/lua/group.lua`) |
 | `C_Spell.GetSpellDescription`, `DoesSpellExist`; `C_MountJournal`; `C_PlayerInfo.GetDisplayID`; `C_CVar.Get/SetCVarBitfield`; `TargetNearestEnemyPlayer`/`FriendPlayer`; `CancelSpellByName`; `GetFramesRegisteredForEvent`, `GetCurrentKeyBoardFocus`, `GetCursorDelta`, `GetSheathState` | done |
 
 ## In-game tests

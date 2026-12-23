@@ -8,6 +8,7 @@ pub mod bindings;
 pub mod combatfile;
 pub mod creature;
 pub mod encoding;
+pub mod group;
 pub mod links;
 pub mod loads;
 pub mod loot;
@@ -114,6 +115,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("basics3.lua", include_str!("lua/basics3.lua")),
     ("totems.lua", include_str!("lua/totems.lua")),
     ("unitevents.lua", include_str!("lua/unitevents.lua")),
+    ("group.lua", include_str!("lua/group.lua")),
     ("quests.lua", include_str!("lua/quests.lua")),
     ("tradelinks.lua", include_str!("lua/tradelinks.lua")),
     ("calls.lua", include_str!("lua/calls.lua")),
@@ -176,6 +178,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "PLAYER_IN_COMBAT_CHANGED", "UPDATE_SHAPESHIFT_FORM", "MODIFIER_STATE_CHANGED",
         "CLASSICAPI_LOOT_RAW", "LOOT_HISTORY_FULL_UPDATE", "LOOT_HISTORY_ROLL_CHANGED", "LOOT_HISTORY_ROLL_COMPLETE",
         "LOOT_HISTORY_AUTO_SHOW",
+        "GROUP_JOINED", "GROUP_FORMED", "GROUP_LEFT", "GROUP_ROSTER_UPDATE",
     ]);
     let g = lua.globals();
     // coroutine: ClassicAPI's coroutine/Library.cpp, 5.1's six functions over the client's 5.0
@@ -241,6 +244,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     talents::install(lua)?;
     map::install(lua)?;
     newitems::install(lua)?;
+    group::install(lua)?;
     // __classicapi_item_class(itemID) -> classID, subClassID, inventoryType, itemLevel, maxCount,
     // quality, off the item template cache; asks
     // for an uncached one, as GetItemInfo does.

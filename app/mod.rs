@@ -30,6 +30,7 @@ mod sysinfo;
 mod tradelinks;
 mod unitevents;
 mod gear;
+mod group;
 mod inputevents;
 mod loothistory;
 
@@ -69,6 +70,7 @@ pub(crate) fn build(app: &mut App) {
     plates::build(app);
     unitevents::build(app);
     gear::build(app);
+    group::build(app);
     inputevents::build(app);
     loothistory::build(app);
     if let Ok(mut h) = crate::ui_action::reactive::OCTO_REACTIVE_REFRESHED.write() {
