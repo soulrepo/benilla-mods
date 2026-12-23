@@ -1,0 +1,3 @@
+name = "tweaks"
+title = "Tweaks"
+# Not a client mod: benilla-octo's own changes that leave the 1.12.1 client's behaviour, each off by default.

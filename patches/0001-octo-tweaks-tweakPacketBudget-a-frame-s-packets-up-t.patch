@@ -1,0 +1,100 @@
+From 6928ca9c31a1393c7b46ecef5938648a2eefe982 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 20:26:23 +0100
+Subject: [PATCH] octo/tweaks: tweakPacketBudget, a frame's packets up to a
+ time budget, the rest next frame
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ crates/benilla-app/src/net/apply.rs    | 10 +++++++---
+ crates/benilla-app/src/net/handlers.rs | 22 ++++++++++++++++++++--
+ 2 files changed, 27 insertions(+), 5 deletions(-)
+
+diff --git a/crates/benilla-app/src/net/apply.rs b/crates/benilla-app/src/net/apply.rs
+index eba8a8fae..e51d692c7 100644
+--- a/crates/benilla-app/src/net/apply.rs
++++ b/crates/benilla-app/src/net/apply.rs
+@@ -22,7 +22,11 @@ mod world_enter_tests;
+ pub(crate) fn apply_net_updates(world: &mut World) {
+     let events: Vec<SessionEvent> = world.resource::<NetEvents>().0.try_iter().collect();
+     let arrived = events.len();
+-    if arrived == 0 && !world.get_resource::<InboundHold>().is_some_and(|h| h.holding) {
++    let waiting = crate::octo_mods::tweaks::packets::waiting(world);
++    if arrived == 0
++        && !waiting
++        && !world.get_resource::<InboundHold>().is_some_and(|h| h.holding)
++    {
+         return;
+     }
+     let mut hold = world.remove_resource::<InboundHold>().unwrap_or_default();
+@@ -31,7 +35,7 @@ pub(crate) fn apply_net_updates(world: &mut World) {
+         hold.admit(ev, &mut out);
+     }
+     world.insert_resource(hold);
+-    if out.is_empty() {
++    if out.is_empty() && !waiting {
+         return;
+     }
+     // `drn`: where the frame's packets land, against the input records' `prs` and `snd` lines;
+@@ -41,7 +45,7 @@ pub(crate) fn apply_net_updates(world: &mut World) {
+         benilla_assets::trace::line("drn", &format!("events={arrived} packets={}", out.len()));
+     }
+     let before = traced.then(|| (crate::lanes::tally(), std::time::Instant::now()));
+-    super::handlers::dispatch(world, out);
++    crate::octo_mods::tweaks::packets::dispatch(world, out);
+     if let Some(((flushes, fired), at)) = before {
+         let (f, k) = crate::lanes::tally();
+         benilla_assets::trace::line(
+diff --git a/crates/benilla-app/src/net/handlers.rs b/crates/benilla-app/src/net/handlers.rs
+index 8de791fec..97e91051b 100644
+--- a/crates/benilla-app/src/net/handlers.rs
++++ b/crates/benilla-app/src/net/handlers.rs
+@@ -264,9 +264,21 @@ fn may_change_cast_view(ev: &SessionEvent, self_guid: Option<u64>) -> bool {
+ /// packets (`0x420d23`, `0x420d55`); the span's starts follow, and each packet's ends after its
+ /// handlers.
+ pub(crate) fn dispatch(world: &mut World, events: Vec<SessionEvent>) {
++    dispatch_until(world, events, |_| false);
++}
++
++/// octo/tweaks: [`dispatch`] up to the first whole packet after which `full` holds, given how many
++/// events have run. What is left, in wire order.
++pub(crate) fn dispatch_until(
++    world: &mut World,
++    events: Vec<SessionEvent>,
++    mut full: impl FnMut(usize) -> bool,
++) -> Vec<SessionEvent> {
+     if events.is_empty() {
+-        return;
++        return events;
+     }
++    let total = events.len();
++    let mut events = events.into_iter();
+     let handlers = world.remove_resource::<NetHandlers>().unwrap_or_default();
+     let ends = world.remove_resource::<PacketEnds>();
+     let ends_slice = ends.as_ref().map_or(&[][..], |e| e.0.as_slice());
+@@ -289,8 +301,13 @@ pub(crate) fn dispatch(world: &mut World, events: Vec<SessionEvent>) {
+         let mut packet_at: Option<crate::lanes::Stamp> = None;
+         let mut packet_epoch = 0u64;
+         let mut packet_cast_view = false;
+-        for ev in events {
++        let mut whole = false;
++        while !(whole && events.len() > 0 && full(total - events.len())) {
++            let Some(ev) = events.next() else {
++                break;
++            };
+             let last = ends_its_packet(&ev);
++            whole = last;
+             if packet_at.is_none() {
+                 packet_epoch = crate::lanes::lane_epoch();
+                 packet_cast_view = false;
+@@ -331,6 +348,7 @@ pub(crate) fn dispatch(world: &mut World, events: Vec<SessionEvent>) {
+         world.insert_resource(ends);
+     }
+     world.insert_resource(handlers);
++    events.collect()
+ }
+ 
+ /// Whether `ev` is the last event its packet decodes to (`benilla_protocol::decode`): an update
+-- 
+2.56.1
+
