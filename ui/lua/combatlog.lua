@@ -6,21 +6,22 @@
 -- combatLogRetentionTime (combatlog/History.cpp): a new entry lets go of the oldest once that one
 -- is that many seconds old.
 __classicapi_register_cvar("combatLogRetentionTime", "300")
+local retention_text, retention_time
 local function retention()
-    local v = tonumber(GetCVar("combatLogRetentionTime")) or 300
-    if v < 0 then v = 0 end
-    return math.min(v, 2147483)
+    local text = GetCVar("combatLogRetentionTime")
+    if text ~= retention_text then
+        local v = tonumber(text) or 300
+        if v < 0 then v = 0 end
+        retention_text, retention_time = text, math.min(v, 2147483)
+    end
+    return retention_time
 end
 local entries, first, last = {}, 1, 0   -- entries[first .. last]
 local current                     -- the entry being dispatched
 local filters = {}                -- { events = set|nil, src = mask, dst = mask }
 local cursor = 0                  -- index into the filtered view
 
-local unit_flags = __classicapi_unit_flags
-local function flags_of(guid)
-    if not guid or guid == "0x0000000000000000" then return 0, nil end
-    return unit_flags(guid)
-end
+local log_units, fire_entry = __classicapi_log_units, __classicapi_fire_entry
 
 local function passes(e)
     if table.getn(filters) == 0 then return true end
@@ -412,19 +413,16 @@ function CombatLogSetRetentionTime(seconds)
     SetCVar("combatLogRetentionTime", tostring(math.floor(tonumber(seconds))))
 end
 
--- One raw entry: named, flagged, kept and fired. `a` holds the suffix, arg4 to arg16.
-local function log_raw(sub, sg, dg, a)
-    local sf, sn, srf = flags_of(sg)
-    local df, dn, drf = flags_of(dg)
-    local e = { GetTime(), sub, false, sg, sn, sf, srf or 0, dg, dn, df, drf or 0,
-        a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13] }
-    e.n = 23
-    local me = UnitGUID and UnitGUID("player")
-    if dg and dg == me and (DAMAGE_AT[sub] or DRAIN_AT[sub] or sub == "SPELL_INSTAKILL") then
+-- One raw entry: named, flagged, kept and fired. `a1` to `a12` are the suffix.
+local function log_raw(sub, sg, dg, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12)
+    local sf, sn, srf, df, dn, drf, on_me = log_units(sg, dg)
+    local e = { n = 23, GetTime(), sub, false, sg, sn, sf, srf, dg, dn, df, drf,
+        a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12 }
+    if on_me and (DAMAGE_AT[sub] or DRAIN_AT[sub] or sub == "SPELL_INSTAKILL") then
         e.currentHP = UnitHealth("player")
     end
     if sub == "UNIT_DIED" then
-        if dg and dg == me then
+        if on_me then
             -- One death, one ID: PLAYER_DEAD may have logged it already.
             if lastPlayerDeath and GetTime() - lastPlayerDeath < 2 then return end
             lastPlayerDeath = GetTime()
@@ -443,18 +441,17 @@ local function log_raw(sub, sg, dg, a)
     swing_of(e)
     encounter_observe(e)
     write_line(e)
-    __classicapi_fire("COMBAT_LOG_EVENT_UNFILTERED", unpack(e, 1, e.n))
+    fire_entry("COMBAT_LOG_EVENT_UNFILTERED", e, 23)
     if passes(e) then
-        __classicapi_fire("COMBAT_LOG_EVENT", unpack(e, 1, e.n))
+        fire_entry("COMBAT_LOG_EVENT", e, 23)
     end
     current = nil
 end
 
 local listener = CreateFrame("Frame")
 listener:RegisterEvent("CLASSICAPI_COMBAT_LOG_RAW")
-listener:SetScript("OnEvent", function()
-    if event ~= "CLASSICAPI_COMBAT_LOG_RAW" then return end
-    log_raw(arg1, arg2, arg3, { arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16 })
+listener:SetScript("OnEvent", function(self, event, sub, sg, dg, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12)
+    log_raw(sub, sg, dg, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12)
 end)
 
 function CombatLogGetCurrentEventInfo()
@@ -520,6 +517,6 @@ do
         if event == "PLAYER_ENTERING_WORLD" then return end
         local me = UnitGUID and UnitGUID("player")
         if not me or (lastPlayerDeath and GetTime() - lastPlayerDeath < 2) then return end
-        log_raw("UNIT_DIED", "0x0000000000000000", me, {})
+        log_raw("UNIT_DIED", "0x0000000000000000", me)
     end)
 end

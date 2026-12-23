@@ -1,4 +1,4 @@
-From d1cafd25013ec9ca58d8e3919c90a38112041d30 Mon Sep 17 00:00:00 2001
+From 039481ae1980870b46f94c0df6c105083d94ec8e Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 21:56:09 +0100
 Subject: [PATCH] octo/classicapi: nameplate pool readable by guid; override

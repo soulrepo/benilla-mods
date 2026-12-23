@@ -1,0 +1,137 @@
+From 2cdc946ae496a2cee0d986d35d72d465b4fd9108 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 17:15:54 +0100
+Subject: [PATCH] octo/classicapi: a combat log entry's units are answered in
+ one query, its events fired with Lua's own values
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_unit/live.rs | 42 ++++++++++++++++++++++++++
+ crates/benilla-ui/src/script/tick.rs   | 23 ++++++++++++++
+ 2 files changed, 65 insertions(+)
+
+diff --git a/crates/benilla-app/src/ui_unit/live.rs b/crates/benilla-app/src/ui_unit/live.rs
+index e772cba62..a2f106732 100644
+--- a/crates/benilla-app/src/ui_unit/live.rs
++++ b/crates/benilla-app/src/ui_unit/live.rs
+@@ -22,6 +22,7 @@ use benilla_ui::script::{
+     UnitRelations, UnitStateAnswer, UnitStateQuery,
+ };
+ 
++use benilla_ui::script::octo_mods::classicapi::units2::{LogUnit, LogUnits, LogUnitsAnswer};
+ use benilla_ui::script::UnitState;
+ 
+ use crate::names::NameCache;
+@@ -404,6 +405,46 @@ impl UnitFeedLive<'_, '_> {
+         })
+     }
+ 
++    /// A combat log entry's units as of here (octo: ClassicAPI), each field as the getter it
++    /// stands for reads it; `None` without an active player or the group, a unit not held `None`.
++    fn log_units(&self, q: &LogUnits) -> Option<LogUnitsAnswer> {
++        let (_, player) = self.player()?;
++        let me = self.relations.me_guid()?;
++        let group = self.state.group.as_deref()?;
++        let me_unit = self.relations.unit_of(me, player);
++        let cells = self.stores.roster(group);
++        let roster = self.roster();
++        let rel = self.rel(roster.as_ref());
++        let ask = self.state.commands.as_deref().map_or(Ask::Read, Ask::New);
++        let units = q.0.map(|guid| {
++            if guid == 0 {
++                return None;
++            }
++            let (_, store) = self.held(guid)?;
++            let unit = self.unit(guid)?;
++            Some(LogUnit {
++                is_player: benilla_protocol::guid::is_player(guid),
++                party: guid == me || cells.party_slots().any(|m| m.guid == guid),
++                raid: cells.raid.iter().any(|r| r.guid == guid),
++                hostile: rel.can_attack(&me_unit, &unit),
++                friendly: rel.reaction(&me_unit, &unit) >= 4,
++                controlled: store.0.unit_flags() & 0x8 != 0,
++                mark: group.raid_target_index(guid),
++                name: self
++                    .state
++                    .names
++                    .as_deref()
++                    .and_then(|names| names.resolve_unit(guid, Some(store), ask))
++                    .map(str::to_string),
++            })
++        });
++        Some(LogUnitsAnswer {
++            me,
++            pet: player.0.unit_pet_guid().unwrap_or(0),
++            units,
++        })
++    }
++
+     /// The units `0x493aa0`'s object pass offers as of here (typemask 8, a cached name, no query
+     /// sent), each measured from the active player at the call; none without an active player
+     /// (`0x493ae0`), `None` without the name cache.
+@@ -503,6 +544,7 @@ impl crate::script_calls::live::LiveFamily for UnitFeedLive<'_, '_> {
+             || ask.answer(|_: &KnownLanguagesQuery| self.known_languages())
+             || ask.answer(|_: &DefaultLanguageQuery| self.default_language())
+             || ask.answer(|_: &PlayerFactionMasksQuery| Some(self.faction_masks()))
++            || ask.answer(|q: &LogUnits| self.log_units(q))
+     }
+ }
+ 
+diff --git a/crates/benilla-ui/src/script/tick.rs b/crates/benilla-ui/src/script/tick.rs
+index 1f1e52a95..66916891a 100644
+--- a/crates/benilla-ui/src/script/tick.rs
++++ b/crates/benilla-ui/src/script/tick.rs
+@@ -311,6 +311,8 @@ pub(crate) fn show_chat_line_into(lua: &Lua, key: &'static str, text: String) {
+ enum EventArgs<'a> {
+     Many(Vec<ScriptValue>),
+     OneStr(&'a str),
++    /// Values a mod's Lua half fires with (octo: ClassicAPI).
++    Lua(Vec<mlua::Value>),
+ }
+ 
+ enum LuaEventArgs {
+@@ -350,6 +352,25 @@ pub(crate) fn fire_event_one_str_into(lua: &Lua, event: &str, arg1: &str) {
+     fire_event_dispatch(lua, event, EventArgs::OneStr(arg1));
+ }
+ 
++/// [`fire_event_into`] with values already Lua's, handed on as they are (octo: ClassicAPI).
++#[track_caller]
++pub(crate) fn octo_fire_event_values(lua: &Lua, event: &str, args: Vec<mlua::Value>) {
++    fire_event_dispatch(lua, event, EventArgs::Lua(args));
++}
++
++/// `v` as a held event keeps it; a value with no such form is nil.
++pub(crate) fn octo_script_value(v: mlua::Value) -> ScriptValue {
++    match v {
++        mlua::Value::Boolean(b) => ScriptValue::Bool(b),
++        mlua::Value::Integer(i) => ScriptValue::Int(i),
++        mlua::Value::Number(n) => ScriptValue::Number(n),
++        mlua::Value::String(s) => {
++            ScriptValue::Str(s.to_str().map(|s| s.to_string()).unwrap_or_default())
++        }
++        _ => ScriptValue::Nil,
++    }
++}
++
+ #[track_caller]
+ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
+     let _dispatch =
+@@ -370,6 +391,7 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
+         let held_args = match args {
+             EventArgs::Many(v) => v,
+             EventArgs::OneStr(s) => vec![ScriptValue::Str(s.to_string())],
++            EventArgs::Lua(v) => v.into_iter().map(octo_script_value).collect(),
+         };
+         super::calls::hold(lua, super::calls::Held::Event(event.to_string(), held_args));
+         return;
+@@ -403,6 +425,7 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
+                 return;
+             }
+         },
++        EventArgs::Lua(v) => LuaEventArgs::Many(v),
+         EventArgs::OneStr(s) => match lua.create_string(s) {
+             Ok(s) => LuaEventArgs::One([mlua::Value::String(s)]),
+             Err(e) => {
+-- 
+2.56.1
+

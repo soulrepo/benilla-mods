@@ -1,4 +1,4 @@
-From c35390c94d3bcf9841daef69e170ea597b7e1090 Mon Sep 17 00:00:00 2001
+From b2170c24253cbe372b73ac57d76ba8ef9ae28158 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 20:59:31 +0100
 Subject: [PATCH] octo/classicapi: a trade: link opens the linker's recipes in

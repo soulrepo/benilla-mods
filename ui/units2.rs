@@ -80,16 +80,174 @@ fn log_flags(lua: &Lua, token: &str) -> Option<(u32, u8)> {
     }
     let controlled =
         seen.is_player || read_object(lua, token, |_, o| o.player_controlled()).unwrap_or(false);
-    flags |= if controlled { 0x100 } else { 0x200 };
-    flags |= match (seen.is_player, controlled) {
-        (true, _) => 0x400,
-        (false, true) => 0x1000,
-        (false, false) => 0x800,
-    };
+    flags |= control_flags(seen.is_player, controlled);
     if named("target") {
         flags |= 0x10000;
     }
     Some((flags, raid_target_of(lua, &model, token)))
+}
+
+/// A combat log entry's two units, asked of the host at once; a zero guid is nobody.
+pub struct LogUnits(pub [u64; 2]);
+
+/// [`LogUnits`]'s answer: each unit the host holds, and what naming them takes.
+pub struct LogUnitsAnswer {
+    /// The active player and its pet, 0 for none.
+    pub me: u64,
+    pub pet: u64,
+    pub units: [Option<LogUnit>; 2],
+}
+
+/// A held unit, each field what the function named reads for its guid.
+pub struct LogUnit {
+    /// `UnitIsPlayer`.
+    pub is_player: bool,
+    /// The party slots', the player's own guid included, and the raid roster's.
+    pub party: bool,
+    pub raid: bool,
+    /// `UnitCanAttack("player", unit)`.
+    pub hostile: bool,
+    /// `UnitReaction` at friendly or better, the player toward the unit.
+    pub friendly: bool,
+    /// `UnitPlayerControlled`.
+    pub controlled: bool,
+    /// `GetRaidTargetIndex`, 0 for none.
+    pub mark: u8,
+    /// `UnitName`, `None` where the name cache misses.
+    pub name: Option<String>,
+}
+
+impl crate::script::live::LiveQuery for LogUnits {
+    type Answer = LogUnitsAnswer;
+}
+
+/// The getters an entry's unit reads through where [`LogUnits`] does not answer for it.
+struct LogNames {
+    is_friend: mlua::Function,
+    unit_name: mlua::Function,
+}
+
+/// A unit's `COMBATLOG_OBJECT_*` word, name and raid target bit.
+type LogWords = (f64, Value, i64);
+
+/// An entry's units in turn, then whether the second is the player.
+type LogEntryWords = (f64, Value, i64, f64, Value, i64, bool);
+
+fn log_units(lua: &Lua, names: &LogNames, src: Option<&str>, dst: Option<&str>) -> mlua::Result<LogEntryWords> {
+    let guid = |token: Option<&str>| {
+        token
+            .and_then(|t| t.strip_prefix("0x"))
+            .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+            .unwrap_or(0)
+    };
+    let guids = [guid(src), guid(dst)];
+    let answer = crate::script::live::ask(lua, &LogUnits(guids));
+    let (me, target) = {
+        let model = lua.app_data_ref::<Model>().expect("model app_data");
+        let guid_of = |t: &str| crate::script::unit::unit_guid_of(lua, &model, t);
+        let me = answer.as_ref().map_or_else(|| guid_of("player"), |a| a.me);
+        let held = answer.as_ref().is_some_and(|a| a.units.iter().any(Option::is_some));
+        (me, if held { guid_of("target") } else { 0 })
+    };
+    let pet = answer.as_ref().map_or(0, |a| a.pet);
+    let mut units = answer.map_or([None, None], |a| a.units);
+    let mut words = |at: usize, token: Option<&str>| -> mlua::Result<LogWords> {
+        let Some(token) = token.filter(|t| *t != "0x0000000000000000") else {
+            return Ok((0.0, Value::Nil, 0));
+        };
+        match units[at].take() {
+            Some(unit) => {
+                let words = held_words(lua, names, token, guids[at], &unit, (me, pet, target))?;
+                if verify() {
+                    let asked = asked_words(lua, names, token)?;
+                    assert_eq!(words, asked, "the log's words of {token}");
+                    static AGREED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                    let n = AGREED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    if n % 1000 == 0 {
+                        eprintln!("[clog-verify] {n} units agree");
+                    }
+                }
+                Ok(words)
+            }
+            None => asked_words(lua, names, token),
+        }
+    };
+    let (sf, sn, sr) = words(0, src)?;
+    let (df, dn, dr) = words(1, dst)?;
+    Ok((sf, sn, sr, df, dn, dr, me != 0 && guids[1] == me))
+}
+
+/// `WOW_CLOG_VERIFY=1`: every unit [`LogUnits`] answers for is asked getter by getter too, and a
+/// difference panics; each thousandth that agrees is told on stderr.
+fn verify() -> bool {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("WOW_CLOG_VERIFY").is_some());
+    *ON
+}
+
+/// The words of a unit [`LogUnits`] answered for.
+fn held_words(
+    lua: &Lua,
+    names: &LogNames,
+    token: &str,
+    guid: u64,
+    unit: &LogUnit,
+    (me, pet, target): (u64, u64, u64),
+) -> mlua::Result<LogWords> {
+    let mut flags = match (guid == me || guid == pet, unit.party, unit.raid) {
+        (true, ..) => 0x1,
+        (_, true, _) => 0x2,
+        (_, _, true) => 0x4,
+        _ => 0x8,
+    };
+    flags |= if unit.hostile {
+        HOSTILE
+    } else if unit.friendly || is_friend(names, token)? {
+        FRIENDLY
+    } else {
+        NEUTRAL
+    };
+    flags |= control_flags(unit.is_player, unit.is_player || unit.controlled);
+    if guid == target {
+        flags |= 0x10000;
+    }
+    let name = match &unit.name {
+        Some(name) => Value::String(lua.create_string(name)?),
+        None => names.unit_name.call(token)?,
+    };
+    Ok((f64::from(flags), name, mark_bit(unit.mark)))
+}
+
+/// The words of any other unit, each getter asked in turn; NONE for a unit nobody knows.
+fn asked_words(lua: &Lua, names: &LogNames, token: &str) -> mlua::Result<LogWords> {
+    let Some((flags, mark)) = log_flags(lua, token) else {
+        return Ok((f64::from(0x8000_0000u32), Value::Nil, 0));
+    };
+    let reaction = match flags & HOSTILE {
+        0 if is_friend(names, token)? => FRIENDLY,
+        0 => NEUTRAL,
+        _ => 0,
+    };
+    Ok((f64::from(flags | reaction), names.unit_name.call(token)?, mark_bit(mark)))
+}
+
+fn is_friend(names: &LogNames, token: &str) -> mlua::Result<bool> {
+    let friend = names.is_friend.call::<Value>(("player", token))?;
+    Ok(!matches!(friend, Value::Nil | Value::Boolean(false)))
+}
+
+/// CONTROL_PLAYER or _NPC, and TYPE_PLAYER, _PET or _NPC.
+fn control_flags(is_player: bool, controlled: bool) -> u32 {
+    let kind = match (is_player, controlled) {
+        (true, _) => 0x400,
+        (false, true) => 0x1000,
+        (false, false) => 0x800,
+    };
+    kind | if controlled { 0x100 } else { 0x200 }
+}
+
+fn mark_bit(mark: u8) -> i64 {
+    if mark > 0 { 1 << (mark - 1) } else { 0 }
 }
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
@@ -160,26 +318,16 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
     let g = lua.globals();
-    // __classicapi_unit_flags(guid) -> flags, name, raidFlags: a combat log unit's
-    // COMBATLOG_OBJECT_* word, its name and its raid target's bit; NONE for a unit nobody knows.
-    let is_friend: mlua::Function = g.get("UnitIsFriend")?;
-    let unit_name: mlua::Function = g.get("UnitName")?;
+    // __classicapi_log_units(src, dst) -> srcFlags, srcName, srcRaidFlags, dstFlags, dstName,
+    // dstRaidFlags, dstIsPlayer: a combat log entry's units ([`LogUnits`]).
+    let names = LogNames {
+        is_friend: g.get("UnitIsFriend")?,
+        unit_name: g.get("UnitName")?,
+    };
     g.set(
-        "__classicapi_unit_flags",
-        lua.create_function(move |lua, token: String| {
-            let Some((flags, mark)) = log_flags(lua, &token) else {
-                return Ok((f64::from(0x8000_0000u32), Value::Nil, Value::Nil));
-            };
-            let reaction = match flags & (HOSTILE | FRIENDLY) {
-                0 => match is_friend.call::<Value>(("player", token.as_str()))? {
-                    Value::Nil | Value::Boolean(false) => NEUTRAL,
-                    _ => FRIENDLY,
-                },
-                _ => 0,
-            };
-            let name: Value = unit_name.call(token.as_str())?;
-            let raid = if mark > 0 { 1i64 << (mark - 1) } else { 0 };
-            Ok((f64::from(flags | reaction), name, Value::Integer(raid)))
+        "__classicapi_log_units",
+        lua.create_function(move |lua, (src, dst): (Option<String>, Option<String>)| {
+            log_units(lua, &names, src.as_deref(), dst.as_deref())
         })?,
     )?;
     g.set(

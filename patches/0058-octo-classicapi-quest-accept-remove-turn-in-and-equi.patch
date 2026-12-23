@@ -1,4 +1,4 @@
-From 6a925e46ddd06ae36c394503553f379387aa9820 Mon Sep 17 00:00:00 2001
+From 6acacf548b516d6801d8d1f8f99fbbe769ebbc69 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 19:27:39 +0100
 Subject: [PATCH] octo/classicapi: quest accept/remove/turn-in and

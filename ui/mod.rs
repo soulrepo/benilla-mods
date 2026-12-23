@@ -196,19 +196,24 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     g.set(
         "__classicapi_fire",
         lua.create_function(|lua, (event, args): (String, mlua::Variadic<Value>)| {
-            let args = args
-                .into_iter()
-                .map(|v| match v {
-                    Value::Boolean(b) => crate::script::ScriptValue::Bool(b),
-                    Value::Integer(i) => crate::script::ScriptValue::Int(i),
-                    Value::Number(n) => crate::script::ScriptValue::Number(n),
-                    Value::String(s) => {
-                        crate::script::ScriptValue::Str(s.to_str().map(|s| s.to_string()).unwrap_or_default())
-                    }
-                    _ => crate::script::ScriptValue::Nil,
-                })
-                .collect();
+            let args = args.into_iter().map(crate::script::tick::octo_script_value).collect();
             crate::script::tick::fire_event_into(lua, &event, args);
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_fire_entry(event, t, n): raise an event with t[1..n] as its arguments.
+    g.set(
+        "__classicapi_fire_entry",
+        lua.create_function(|lua, (event, t, n): (mlua::String, mlua::Table, i64)| {
+            let event = event.to_str()?;
+            let heard = {
+                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                !model.event_to_frames.of(&event).is_empty()
+            };
+            if heard {
+                let args = (1..=n).map(|i| t.raw_get(i)).collect::<mlua::Result<Vec<Value>>>()?;
+                crate::script::tick::octo_fire_event_values(lua, &event, args);
+            }
             Ok(())
         })?,
     )?;

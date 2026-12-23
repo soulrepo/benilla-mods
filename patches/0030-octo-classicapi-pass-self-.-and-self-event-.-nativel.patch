@@ -1,4 +1,4 @@
-From 1f66c5db2e40b72ac87ff4e6632e64df7ad359a4 Mon Sep 17 00:00:00 2001
+From 5b5e1eebf8c8d2194ca8d0421953b4676ff67444 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 14:03:57 +0100
 Subject: [PATCH] octo/classicapi: pass (self, ...) and (self, event, ...)
