@@ -1,0 +1,229 @@
+From bf0e753d8a80f69c8d76be9405a94039d7cbff41 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 10:57:42 +0100
+Subject: [PATCH] octo/nampower: a hook on parsed spell text, and the tooltip
+ item's spells for it
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_items/feed.rs       | 17 +++++++-
+ .../benilla-app/src/ui_tooltip/spell_view.rs  |  1 +
+ crates/benilla-formats/src/lib.rs             |  1 +
+ crates/benilla-formats/src/spells/mod.rs      |  1 +
+ crates/benilla-formats/src/spells/tokens.rs   | 43 ++++++++++++++++++-
+ crates/benilla-ui/src/script/tooltip_text.rs  |  7 +++
+ 6 files changed, 68 insertions(+), 2 deletions(-)
+
+diff --git a/crates/benilla-app/src/ui_items/feed.rs b/crates/benilla-app/src/ui_items/feed.rs
+index 19b3d4dcf..ab5fd84ff 100644
+--- a/crates/benilla-app/src/ui_items/feed.rs
++++ b/crates/benilla-app/src/ui_items/feed.rs
+@@ -72,7 +72,9 @@ fn spell_desc_parts(
+ ) -> Option<Vec<benilla_formats::TokenPart>> {
+     let sp = spells?;
+     let d = sp.catalog.get(id)?;
+-    let desc = d.description.as_deref().filter(|t| !t.is_empty())?;
++    // Octo: an empty text goes through the expander too, whose hook may add to it (`0x52da24`
++    // runs before the test of the first byte, `0x52da29`).
++    let desc = d.description.as_deref().unwrap_or("");
+     let ctx = benilla_formats::TokenContext {
+         durations: &sp.durations,
+         radii: &sp.radii,
+@@ -95,6 +97,7 @@ fn spell_desc_parts(
+         &ctx,
+         benilla_formats::ExpandAt::default(),
+     ))
++    .filter(|parts| !parts.is_empty())
+ }
+ 
+ /// The active player's `UNIT_FIELD_BYTES_0` byte 2, which `$g`/`$G` branch on (`0x508214`) and
+@@ -198,6 +201,17 @@ fn open_view(
+             .and_then(|s| s.catalog.get(id))
+             .map(|sd| sd.name.clone())
+     };
++    // Octo: the item the lines are expanded for (nampower's `CGTooltip_SetItemHook`).
++    let mut octo_item = [benilla_formats::OctoItemSpell::default(); 5];
++    for (block, s) in octo_item.iter_mut().zip(&t.spells) {
++        *block = benilla_formats::OctoItemSpell {
++            spell_id: s.spell_id,
++            trigger: s.trigger,
++            cooldown_ms: s.cooldown_ms,
++            category_cooldown_ms: s.category_cooldown_ms,
++        };
++    }
++    benilla_formats::OCTO_TOOLTIP_ITEM.set(octo_item);
+     // A block with no description has no lines (`0x52da29`..`0x52da31`).
+     let (spell_lines, texts): (Vec<_>, Vec<_>) = t
+         .spells
+@@ -216,6 +230,7 @@ fn open_view(
+             Some((line, parts))
+         })
+         .unzip();
++    benilla_formats::OCTO_TOOLTIP_ITEM.set(Default::default());
+     // `ITEM_REQ_REPUTATION`'s faction (`0x854b8c`): a faction with no row reads the literal
+     // `UNKNOWN` (`0x838044`, `0x52d800`), and the standing's label is gendered (`0x52d80f`).
+     let rep = (t.required_rep_faction != 0).then(|| {
+diff --git a/crates/benilla-app/src/ui_tooltip/spell_view.rs b/crates/benilla-app/src/ui_tooltip/spell_view.rs
+index abf9c9e60..5d2948e1f 100644
+--- a/crates/benilla-app/src/ui_tooltip/spell_view.rs
++++ b/crates/benilla-app/src/ui_tooltip/spell_view.rs
+@@ -495,6 +495,7 @@ pub(crate) fn tooltip_text(parts: Vec<benilla_formats::TokenPart>) -> TooltipTex
+             .into_iter()
+             .map(|p| match p {
+                 TokenPart::Text(t) => TextPart::Text(t),
++                TokenPart::Unless { needle, text } => TextPart::Unless { needle, text },
+                 TokenPart::Keyed {
+                     key,
+                     ordinal,
+diff --git a/crates/benilla-formats/src/lib.rs b/crates/benilla-formats/src/lib.rs
+index 0cf6de06c..9366fb211 100644
+--- a/crates/benilla-formats/src/lib.rs
++++ b/crates/benilla-formats/src/lib.rs
+@@ -228,6 +228,7 @@ pub use material::{load_material_catalog, MaterialCatalog};
+ mod wmo_area;
+ pub use wmo_area::{load_wmo_area_catalog, WmoArea, WmoAreaCatalog};
+ mod spells;
++pub use spells::{OctoItemSpell, OctoParsedText, OCTO_PARSED_TEXT, OCTO_TOOLTIP_ITEM};
+ pub use spells::{
+     cc_exemption, grants_immunity, load_shapeshift_forms, load_spell_cast_times,
+     load_spell_catalog, load_spell_dispel_types, load_spell_durations, load_spell_radii,
+diff --git a/crates/benilla-formats/src/spells/mod.rs b/crates/benilla-formats/src/spells/mod.rs
+index f03acb2af..16f2058d3 100644
+--- a/crates/benilla-formats/src/spells/mod.rs
++++ b/crates/benilla-formats/src/spells/mod.rs
+@@ -37,6 +37,7 @@ pub use ranges::{
+     MELEE_RANGE_FLOOR, MOVING_BONUS_FLAGS, MOVING_RANGE_BONUS, ON_NEXT_SWING_RANGE,
+ };
+ pub use soft_float::modify as soft_modify;
++pub use tokens::{OctoItemSpell, OctoParsedText, OCTO_PARSED_TEXT, OCTO_TOOLTIP_ITEM};
+ pub use tokens::{
+     resolve_parts, substitute, substitute_parts, ExpandAt, SpellMods, TokenContext, TokenNumber,
+     TokenPart,
+diff --git a/crates/benilla-formats/src/spells/tokens.rs b/crates/benilla-formats/src/spells/tokens.rs
+index 51f461ce4..c228bff2a 100644
+--- a/crates/benilla-formats/src/spells/tokens.rs
++++ b/crates/benilla-formats/src/spells/tokens.rs
+@@ -73,6 +73,29 @@ pub enum TokenPart {
+         /// The token as written, which stands in for a missing template.
+         raw: String,
+     },
++    /// Octo (nampower's tooltip text): `text`, unless what is read before it holds `needle`.
++    Unless { needle: String, text: String },
++}
++
++/// Octo (nampower's `SpellParserParseTextHook`): handed each text the expander finished with every
++/// token read, to add to its end.
++pub type OctoParsedText = fn(&SpellDisplay, &mut Vec<TokenPart>);
++pub static OCTO_PARSED_TEXT: std::sync::RwLock<Option<OctoParsedText>> = std::sync::RwLock::new(None);
++
++/// One of an item's five spell blocks, as [`OCTO_TOOLTIP_ITEM`] holds it.
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++pub struct OctoItemSpell {
++    pub spell_id: u32,
++    pub trigger: u32,
++    pub cooldown_ms: i32,
++    pub category_cooldown_ms: i32,
++}
++
++thread_local! {
++    /// Octo: the spell blocks of the item whose tooltip lines are being expanded
++    /// (nampower's `gActiveTooltipItemId`), all zero outside an item's lines.
++    pub static OCTO_TOOLTIP_ITEM: std::cell::Cell<[OctoItemSpell; 5]> =
++        const { std::cell::Cell::new([OctoItemSpell { spell_id: 0, trigger: 0, cooldown_ms: 0, category_cooldown_ms: 0 }; 5]) };
+ }
+ 
+ /// What `0x5075f0`'s caller passes beside the text: the level, 0 for the expanded spell's own
+@@ -135,6 +158,11 @@ pub fn resolve_parts(
+                     None => out.push_str(raw),
+                 }
+             }
++            TokenPart::Unless { needle, text } => {
++                if !out.contains(needle.as_str()) {
++                    out.push_str(text);
++                }
++            }
+         }
+     }
+     out
+@@ -606,6 +634,8 @@ pub fn substitute_parts(
+     let mut out = String::with_capacity(text.len());
+     let mut i = 0;
+     let mut last_value: f64 = 0.0;
++    // Octo: `0x5075f0` answers false once a token failed (`5076c9`, `5076fd`).
++    let mut octo_failed = false;
+     while i < bytes.len() {
+         if bytes[i] != b'$' {
+             let ch_len = utf8_len(bytes[i]);
+@@ -643,12 +673,14 @@ pub fn substitute_parts(
+         }
+         // The token letter and its optional effect digit.
+         let Some(&letter_b) = bytes.get(i) else {
++            octo_failed = true;
+             out.push('$');
+             continue;
+         };
+         let letter = letter_b as char;
+         if !letter.is_ascii_alphabetic() {
+             // Not a token: keep `$` and the next char raw, stepping by its UTF-8 width (`$é`).
++            octo_failed = true;
+             let ch_len = utf8_len(letter_b);
+             out.push_str(&text[start..i + ch_len]);
+             i += ch_len;
+@@ -675,6 +707,7 @@ pub fn substitute_parts(
+                 Some(s) if s.max_level > 0 => (s, level.min(s.max_level)),
+                 Some(s) => (s, level),
+                 None => {
++                    octo_failed = true;
+                     out.push_str(&text[start..i]);
+                     continue;
+                 }
+@@ -708,12 +741,20 @@ pub fn substitute_parts(
+                     }
+                 }
+             }
+-            None => out.push_str(&text[start..i]), // unknown token: keep raw
++            None => {
++                octo_failed = true;
++                out.push_str(&text[start..i]); // unknown token: keep raw
++            }
+         }
+     }
+     if !out.is_empty() {
+         parts.push(TokenPart::Text(out));
+     }
++    if !octo_failed {
++        if let Some(hook) = OCTO_PARSED_TEXT.read().ok().and_then(|h| *h) {
++            hook(spell, &mut parts);
++        }
++    }
+     parts
+ }
+ 
+diff --git a/crates/benilla-ui/src/script/tooltip_text.rs b/crates/benilla-ui/src/script/tooltip_text.rs
+index 912f10031..c845c4251 100644
+--- a/crates/benilla-ui/src/script/tooltip_text.rs
++++ b/crates/benilla-ui/src/script/tooltip_text.rs
+@@ -36,6 +36,8 @@ pub enum TextPart {
+         args: Option<Vec<KeyedArg>>,
+         or: String,
+     },
++    /// Octo (nampower's tooltip text): `text`, unless what is read before it holds `needle`.
++    Unless { needle: String, text: String },
+ }
+ 
+ /// A prepared text: its pieces in order.
+@@ -98,6 +100,11 @@ impl TooltipText {
+                         (None, _) => out.push_str(or),
+                     }
+                 }
++                TextPart::Unless { needle, text } => {
++                    if !out.contains(needle.as_str()) {
++                        out.push_str(text);
++                    }
++                }
+             }
+         }
+         out
+-- 
+2.56.1
+

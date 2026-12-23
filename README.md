@@ -10,6 +10,7 @@ the installed addons call it (`octo/octo survey`).
 | `GetSpellNameAndRankForId`, `GetSpellIdForName`, `GetSpellSlotTypeIdForName` | done |
 | `GetNampowerVersion` (4.6.3, the version ported against) | done |
 | The 48 `NP_*` settings as CVars (README defaults) | done (stored; the queue ones do nothing yet) |
+| `NP_EnableEnhancedTooltips`: an item spell's cooldown, a proc's chance and its internal cooldown, added to spell text the tooltip expands | done (`app/tooltip.rs`) |
 | `BUFF/DEBUFF_ADDED/REMOVED_SELF/OTHER` (aura slot diff each frame) | done (app half), untested in-game |
 | `SPELL_START_*`, `SPELL_GO_*`, `SPELL_FAILED_OTHER`, `SPELL_DELAYED_*` | done (app half), untested in-game |
 | `AURA_CAST_ON_SELF/OTHER` (base duration, cap status 0) | done (app half), untested in-game |

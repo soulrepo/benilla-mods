@@ -1,4 +1,4 @@
-From 8b49c1d5f280376322f40117cc40b8804a87afee Mon Sep 17 00:00:00 2001
+From a9eb0d83f67defea83c6ebc084235a9c607f91f2 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 11:13:27 +0100
 Subject: [PATCH] octo/nampower: a hook on the death line for UNIT_DIED
@@ -32,7 +32,7 @@ index fde76c158..1b8b9d609 100644
 +/// A mod's hook on a unit's death line (`PresentUnitDeath`'s `0x62c160`), with the dead unit's guid.
 +pub(crate) static OCTO_UNIT_DIED: std::sync::RwLock<Option<fn(u64)>> = std::sync::RwLock::new(None);
 diff --git a/crates/benilla-app/src/target/mod.rs b/crates/benilla-app/src/target/mod.rs
-index 2ca794532..97bd4e5e2 100644
+index feab222ee..affda626e 100644
 --- a/crates/benilla-app/src/target/mod.rs
 +++ b/crates/benilla-app/src/target/mod.rs
 @@ -28,7 +28,7 @@ mod click_order_tests;

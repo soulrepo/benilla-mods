@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use benilla_ui::script::octo_mods::nampower::spell::{set_spells, SpellRec};
 
 mod cast_events;
+mod tooltip;
 mod queue;
 mod events;
 
@@ -14,6 +15,7 @@ pub(crate) fn build(app: &mut App) {
     events::build(app);
     cast_events::build(app);
     queue::build(app);
+    tooltip::build();
     use crate::net::handlers::NetHandlerApp as _;
     use benilla_protocol::SessionEventKind as K;
     app.add_systems(Update, (seat_spell_table, aura_events, player_state, publish_items, publish_mods, publish_units, mirror_cvars, publish_history, publish_inventory));
@@ -754,6 +756,9 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
         let on = |name| cvars.flag(name).unwrap_or(true);
         let bits = u8::from(on("NP_EnableUnitEventsGuid")) | (u8::from(on("NP_EnableUnitEventsGuidFiltering")) << 1);
         UNIT_GUID_EVENTS.store(bits, Relaxed);
+    }
+    if changed("NP_EnableEnhancedTooltips").is_some() {
+        tooltip::ENABLED.store(cvars.flag("NP_EnableEnhancedTooltips").unwrap_or(true), Relaxed);
     }
     let mut kinds = false;
     for name in ["NP_ChatBubblesWhisper", "NP_ChatBubblesRaid", "NP_ChatBubblesBattleground"] {

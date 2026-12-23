@@ -1,4 +1,4 @@
-From 5ffea6885ebf33e0ad368b7cba028d8bbe6daa0c Mon Sep 17 00:00:00 2001
+From 6778f14408ed522288eaafc099220f43aeabea7c Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 19:08:55 +0100
 Subject: [PATCH] octo/nampower: ground-spell queue hooks (cursor point,
@@ -91,10 +91,10 @@ index 052438e90..785aab65d 100644
              // Sky: the nothing leg, no commit, the mode stays.
              return;
 diff --git a/crates/benilla-app/src/ui_action/drain.rs b/crates/benilla-app/src/ui_action/drain.rs
-index 70e387901..3cfdd0f4a 100644
+index 6ff7e820e..45c11c396 100644
 --- a/crates/benilla-app/src/ui_action/drain.rs
 +++ b/crates/benilla-app/src/ui_action/drain.rs
-@@ -429,6 +429,9 @@ fn press_slot(
+@@ -435,6 +435,9 @@ fn press_slot(
              return UseOutcome::Attack;
          }
          Some(b) if b.kind == ACTION_KIND_SPELL => {
@@ -105,7 +105,7 @@ index 70e387901..3cfdd0f4a 100644
              // `0x4e60c1`). The form-match toggle is `CastSpell`'s alone, not `UseAction`'s.
              if let Some(d) = ladder.spells.as_ref().and_then(|s| s.catalog.get(b.action)) {
 diff --git a/crates/benilla-app/src/ui_spellbook.rs b/crates/benilla-app/src/ui_spellbook.rs
-index d9644d671..442ef106d 100644
+index aa378e44d..bf7a42a89 100644
 --- a/crates/benilla-app/src/ui_spellbook.rs
 +++ b/crates/benilla-app/src/ui_spellbook.rs
 @@ -455,6 +455,9 @@ pub(crate) fn sort_book<T>(items: &mut Vec<T>, key: impl Fn(&T) -> BookKey) {

@@ -1,4 +1,4 @@
-From 41e0efb2cc362ade3df0c1e601cc113322599003 Mon Sep 17 00:00:00 2001
+From c61d22e2fec3ba31eb62c3bb4b886249fc6af4ed Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 11:04:25 +0100
 Subject: [PATCH] octo/nampower: the SpellHistory nodes and a SendUnitSignal
