@@ -1,4 +1,4 @@
-From 695d943f98d0039381c95a8b7a365eedc73c3c93 Mon Sep 17 00:00:00 2001
+From f40237de56dff89cf1a3fa34fd691b58dd1242d3 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 09:48:59 +0100
 Subject: [PATCH] octo/classicapi: coroutines in benilla-lua
@@ -719,7 +719,7 @@ index d07b0a5f9..6277f8215 100644
          }
      }
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index 906bf855d..6478be655 100644
+index f6d6ed0fc..7124fe467 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
 @@ -3,11 +3,11 @@
@@ -736,7 +736,7 @@ index 906bf855d..6478be655 100644
  
  /// An error in flight: the error object, which `pcall` answers.
  #[derive(Clone, Copy, Debug)]
-@@ -62,8 +62,8 @@ const GETTABLE_TABLES_OP: u32 = 102;
+@@ -64,8 +64,8 @@ const GETTABLE_TABLES_OP: u32 = 102;
  const SETTABLE_TABLES: u32 = 101;
  
  #[derive(Clone, Copy)]
@@ -747,7 +747,7 @@ index 906bf855d..6478be655 100644
      /// The first register; the called function sits just below, where its results go.
      base: u32,
      /// The next instruction, saved as C Lua saves `savedpc`: a pointer, so resuming the frame
-@@ -258,6 +258,18 @@ pub struct Vm {
+@@ -260,6 +260,18 @@ pub struct Vm {
      /// `math.random`'s generator.
      pub(crate) rand: crate::lib_math::CrtRand,
      identity: crate::heap::Identity,
@@ -766,7 +766,7 @@ index 906bf855d..6478be655 100644
  }
  
  /// The host's way in: run the closure with the `&mut Vm` as the VM in effect.
-@@ -515,6 +527,7 @@ impl Vm {
+@@ -517,6 +529,7 @@ impl Vm {
              reentry: None,
              rand: crate::lib_math::CrtRand::from_clock(),
              identity: Default::default(),
@@ -774,7 +774,7 @@ index 906bf855d..6478be655 100644
          };
          vm.heap.charge(vm.state_bytes());
          // `stack_init` (`0x6f6bb8`, `0x6f6be4`); the two records are the system's (`mallocstate`
-@@ -1664,6 +1677,7 @@ impl Vm {
+@@ -1666,6 +1679,7 @@ impl Vm {
              self.in_handler,
              self.in_hook,
          );
@@ -782,7 +782,7 @@ index 906bf855d..6478be655 100644
          let id = self.identity();
          match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self))) {
              Ok(v) => v,
-@@ -1678,6 +1692,8 @@ impl Vm {
+@@ -1680,6 +1694,8 @@ impl Vm {
                  self.handlers.truncate(handlers);
                  self.in_handler = in_handler;
                  self.in_hook = in_hook;
@@ -791,7 +791,7 @@ index 906bf855d..6478be655 100644
                  self.restore_stack_limit();
                  std::panic::resume_unwind(payload)
              }
-@@ -2479,6 +2495,7 @@ impl Vm {
+@@ -2481,6 +2497,7 @@ impl Vm {
              roots.push(Value::Func(f.func));
          }
          roots.extend(self.handlers.iter().flatten().copied());
@@ -799,7 +799,7 @@ index 906bf855d..6478be655 100644
          self.roots.0.push_live(&mut roots);
          // The generic `for` fast path compares against it by identity: a freed `next` whose id
          // a new function took would step a table without calling that function.
-@@ -2493,7 +2510,7 @@ impl Vm {
+@@ -2495,7 +2512,7 @@ impl Vm {
          roots.extend(self.names.all().map(Value::Str));
          // A frame running code a hot reload replaced reads that code's constants and upvalues;
          // with no frame left, nothing runs it.
@@ -808,7 +808,7 @@ index 906bf855d..6478be655 100644
              self.retired.clear();
          }
          let fixed = [self.stack_block, self.ci_block];
-@@ -3823,6 +3840,204 @@ fn symbexec(p: &Proto, lastpc: usize, reg: usize) -> Option<usize> {
+@@ -3825,6 +3842,204 @@ fn symbexec(p: &Proto, lastpc: usize, reg: usize) -> Option<usize> {
      last
  }
  
@@ -1014,10 +1014,10 @@ index 906bf855d..6478be655 100644
  /// `base` (`0x6f60ab`..`0x6f60c7`): above its arguments, or above `arg`, which `adjust_varargs`
  /// leaves past the parameters.
 diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
-index d7910cbb8..545eea50a 100644
+index edff344b3..b8112320a 100644
 --- a/crates/benilla-mlua/src/lib.rs
 +++ b/crates/benilla-mlua/src/lib.rs
-@@ -617,6 +617,7 @@ impl Lua {
+@@ -620,6 +620,7 @@ impl Lua {
              V::Func(_) => Value::Function(Function(self.make_ref(v))),
              V::User(u) => Value::LightUserData(LightUserData(u.0 as usize as *mut c_void)),
              V::Light(p) => Value::LightUserData(LightUserData(p as *mut c_void)),
@@ -1025,7 +1025,7 @@ index d7910cbb8..545eea50a 100644
          }
      }
  
-@@ -1735,7 +1736,10 @@ impl Lua {
+@@ -1734,7 +1735,10 @@ impl Lua {
          let id_i = i32::try_from(id).ok();
          let per_v = match id_i {
              Some(k) => vm.heap.table(scripts_t).get_int(k),
@@ -1037,7 +1037,7 @@ index d7910cbb8..545eea50a 100644
          };
          let Some(per_t) = per_v.as_table() else {
              return Ok(UpdateCall::NoHandler);
-@@ -1747,7 +1751,10 @@ impl Lua {
+@@ -1746,7 +1750,10 @@ impl Lua {
          let wrapper = match wrappers_t {
              Some(wt) => match id_i {
                  Some(k) => vm.heap.table(wt).get_int(k),

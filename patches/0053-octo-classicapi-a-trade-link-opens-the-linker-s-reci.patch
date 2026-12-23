@@ -1,4 +1,4 @@
-From ce94ed334b871c210db343f36349ba9a1b81d416 Mon Sep 17 00:00:00 2001
+From 1a82efb479dc4e1ed5b467a1ce52b8fb562964ef Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 20:59:31 +0100
 Subject: [PATCH] octo/classicapi: a trade: link opens the linker's recipes in
@@ -15,7 +15,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  6 files changed, 359 insertions(+), 30 deletions(-)
 
 diff --git a/crates/benilla-app/src/script_calls.rs b/crates/benilla-app/src/script_calls.rs
-index 6b4ab3922..f4cea6390 100644
+index d1e1eaffe..bebfa279c 100644
 --- a/crates/benilla-app/src/script_calls.rs
 +++ b/crates/benilla-app/src/script_calls.rs
 @@ -1440,6 +1440,9 @@ impl CallHost for ScriptCallHost<'_, '_> {
@@ -198,7 +198,7 @@ index 2f8aa0f60..302c571e4 100644
  }
  
 diff --git a/crates/benilla-app/src/ui_tradeskill.rs b/crates/benilla-app/src/ui_tradeskill.rs
-index f1c1f8060..fec9a3283 100644
+index dbfd821f5..26ffff0d8 100644
 --- a/crates/benilla-app/src/ui_tradeskill.rs
 +++ b/crates/benilla-app/src/ui_tradeskill.rs
 @@ -44,6 +44,56 @@ pub(crate) struct TradeSkillOpens(pub(crate) Vec<u32>);
@@ -453,7 +453,7 @@ index f1c1f8060..fec9a3283 100644
      }
  }
  
-@@ -844,11 +963,22 @@ impl TradeSkillSteps<'_, '_> {
+@@ -827,11 +946,22 @@ impl TradeSkillSteps<'_, '_> {
          }
      }
  
@@ -476,7 +476,7 @@ index f1c1f8060..fec9a3283 100644
          // Read before it is taken, so a call that cast no opener writes nothing here: the
          // census counts a mutable borrow as a write ([`benilla_ui::script::census`]).
          if !self.opens.as_deref().is_some_and(|o| !o.0.is_empty()) {
-@@ -863,6 +993,7 @@ impl TradeSkillSteps<'_, '_> {
+@@ -846,6 +976,7 @@ impl TradeSkillSteps<'_, '_> {
              else {
                  continue;
              };
@@ -484,7 +484,7 @@ index f1c1f8060..fec9a3283 100644
              raised |= match craft_type {
                  0 => self.toggle_trade_skill(script, line),
                  _ => self.toggle_craft(script, line, craft_type),
-@@ -871,6 +1002,56 @@ impl TradeSkillSteps<'_, '_> {
+@@ -854,6 +985,56 @@ impl TradeSkillSteps<'_, '_> {
          raised
      }
  
@@ -541,7 +541,7 @@ index f1c1f8060..fec9a3283 100644
      /// `0x4fc910`: the pending requests cancelled (`0x4fc913`); the open line closes with
      /// `TRADE_SKILL_CLOSE` (`0x4fc918`-`0x4fc930`); any other is stored and built with flag 1
      /// (`0x4fc985`), its products looked up, whose build signals `TRADE_SKILL_UPDATE` when nothing
-@@ -890,7 +1071,8 @@ impl TradeSkillSteps<'_, '_> {
+@@ -873,7 +1054,8 @@ impl TradeSkillSteps<'_, '_> {
          debug!("ui_tradeskill: the opener opens skill line {line}");
          open.line = Some(line);
          let unticked = crate::ui_script::UiClock::default();
@@ -551,7 +551,7 @@ index f1c1f8060..fec9a3283 100644
          let (update, show) = script.open_trade_skill(fresh);
          if update {
              script.fire_event("TRADE_SKILL_UPDATE", vec![]);
-@@ -923,7 +1105,8 @@ impl TradeSkillSteps<'_, '_> {
+@@ -906,7 +1088,8 @@ impl TradeSkillSteps<'_, '_> {
          debug!("ui_tradeskill: the opener opens the CraftFrame (line {line}, type {craft_type})");
          (open.line, open.craft_type) = (Some(line), craft_type);
          // With no player to build for (`0x4f6109`), the build leaves before its signal.
@@ -561,7 +561,7 @@ index f1c1f8060..fec9a3283 100644
          if script.open_craft(craft_type, fresh) {
              script.fire_event("CRAFT_UPDATE", vec![]);
          }
-@@ -1124,6 +1307,7 @@ mod tests {
+@@ -1107,6 +1290,7 @@ mod tests {
                      Ask::New(commands),
                      &cooldowns,
                      (t0 + elapsed, 50.0 + elapsed.as_secs_f64()),
@@ -569,7 +569,7 @@ index f1c1f8060..fec9a3283 100644
                  )
                  .expect("a recipe")
              })
-@@ -1230,6 +1414,7 @@ mod tests {
+@@ -1213,6 +1397,7 @@ mod tests {
                      Ask::New(commands),
                      &cooldowns,
                      (Instant::now(), 0.0),
@@ -577,7 +577,7 @@ index f1c1f8060..fec9a3283 100644
                  )
                  .expect("a recipe");
                  (r.reagents[0].have, r.tools[0].1)
-@@ -2246,6 +2431,63 @@ mod tests {
+@@ -2229,6 +2414,63 @@ mod tests {
          app.insert_non_send_resource(script);
      }
  
@@ -726,10 +726,10 @@ index 3169a90f6..6c6fb3781 100644
  }
  
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index 5e68cb3cf..07d4a4817 100644
+index a4b4544d0..2336adb99 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
-@@ -502,7 +502,7 @@ pub use trade::{
+@@ -504,7 +504,7 @@ pub use trade::{
      TradeSlotQuery, TradeState, TRADE_SLOTS,
  };
  pub use tradeskill::{

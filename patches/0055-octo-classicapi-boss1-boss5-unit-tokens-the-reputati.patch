@@ -1,4 +1,4 @@
-From 54d2588bb32286e8408b0e15961f882d8dc02e2d Mon Sep 17 00:00:00 2001
+From 263caf0da15c5cb1171f7564ce2902ec9bdcd86f Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 22:16:13 +0100
 Subject: [PATCH] octo/classicapi: boss1-boss5 unit tokens; the reputation
@@ -13,7 +13,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  4 files changed, 121 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index d52f7275a..39a75de90 100644
+index 79773d983..67972b042 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
 @@ -1481,6 +1481,11 @@ impl Model {
@@ -66,7 +66,7 @@ index 073f4097c..bdfc73688 100644
  mod tests {
      use super::*;
 diff --git a/crates/benilla-ui/src/script/unit/mod.rs b/crates/benilla-ui/src/script/unit/mod.rs
-index 12ebdc978..1c094ee63 100644
+index c8ef6fa5a..12dae068b 100644
 --- a/crates/benilla-ui/src/script/unit/mod.rs
 +++ b/crates/benilla-ui/src/script/unit/mod.rs
 @@ -571,6 +571,7 @@ impl super::UiScript {
@@ -78,7 +78,7 @@ index 12ebdc978..1c094ee63 100644
  /// The resolver's token check: an unrecognised token raises `Unknown unit name`, as `0x515970`
  /// ends in `luaL_error`; `""`, an absent token and a recognised one naming nothing pass. Whether
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index a499d7495..ae9edc1a8 100644
+index 30e44ed08..3747a3c23 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
 @@ -62,9 +62,82 @@ pub trait UnitTokenObjects {
@@ -180,7 +180,7 @@ index a499d7495..ae9edc1a8 100644
          UnitBase::Player => objects.active_player(),
          UnitBase::Pet => match objects.active_player() {
              0 => return None,
-@@ -350,7 +432,8 @@ fn reads_objects(base: UnitBase, hops: usize) -> bool {
+@@ -395,7 +477,8 @@ fn reads_objects(base: UnitBase, hops: usize) -> bool {
      hops > 0
          || matches!(
              base,
@@ -190,7 +190,7 @@ index a499d7495..ae9edc1a8 100644
                  | UnitBase::Pet
                  | UnitBase::PartyPet(_)
                  | UnitBase::RaidPet(_)
-@@ -657,6 +740,8 @@ const PREFIXES: [(&str, Base); 8] = [
+@@ -637,6 +720,8 @@ const PREFIXES: [(&str, Base); 8] = [
  /// number names nobody.
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
  pub enum UnitBase {
@@ -199,7 +199,7 @@ index a499d7495..ae9edc1a8 100644
      Player,
      Pet,
      Target,
-@@ -767,6 +852,9 @@ fn index_of(s: &[u8]) -> (u32, usize) {
+@@ -697,6 +782,9 @@ fn index_of(s: &[u8]) -> (u32, usize) {
  /// party1 and one hop, `"targettarget"` the target and one, and `"npctarget"` is none of the nine
  /// compares, as `npc` is one full-string compare.
  pub fn parse_unit_token(token: &str) -> UnitTokenParse {

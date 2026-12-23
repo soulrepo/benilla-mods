@@ -1,4 +1,4 @@
-From 00190eee218abef802f3ee9b474b967fc3b5f334 Mon Sep 17 00:00:00 2001
+From 1f6ee596e94f21ad6873717ccdb6a2c33adb5c02 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 21:04:06 +0100
 Subject: [PATCH] octo/classicapi: TAB takes the soft unit of its side first
@@ -9,7 +9,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 13 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-app/src/target/scan.rs b/crates/benilla-app/src/target/scan.rs
-index d34e4e292..9041a91cd 100644
+index 25739fbae..3c33c2ed4 100644
 --- a/crates/benilla-app/src/target/scan.rs
 +++ b/crates/benilla-app/src/target/scan.rs
 @@ -864,7 +864,19 @@ pub(super) fn cycle(

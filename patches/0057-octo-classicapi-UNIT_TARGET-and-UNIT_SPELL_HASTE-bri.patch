@@ -1,4 +1,4 @@
-From c8cc77dabdf9786412f0c18e655e9e892681a41e Mon Sep 17 00:00:00 2001
+From 37642201dd2669aad7c5597e1ab2007f7ba6ff19 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 19:15:31 +0100
 Subject: [PATCH] octo/classicapi: UNIT_TARGET and UNIT_SPELL_HASTE bridge
@@ -12,7 +12,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 49 insertions(+), 8 deletions(-)
 
 diff --git a/crates/benilla-app/src/field_watch.rs b/crates/benilla-app/src/field_watch.rs
-index 2b4460acf..694fb12cb 100644
+index 777e82bf4..28d43457a 100644
 --- a/crates/benilla-app/src/field_watch.rs
 +++ b/crates/benilla-app/src/field_watch.rs
 @@ -38,6 +38,9 @@ pub(crate) enum FieldNotice {
@@ -75,7 +75,7 @@ index d9178f295..11e3fc137 100644
      match ev {
          SessionEvent::RaidTargetSet { icon, guid } => group.apply_raid_target_update(icon, guid),
 diff --git a/crates/benilla-app/src/ui_unit/field_events.rs b/crates/benilla-app/src/ui_unit/field_events.rs
-index 6196c6458..c5d5a1f35 100644
+index 5728f72a9..6d2bdc68e 100644
 --- a/crates/benilla-app/src/ui_unit/field_events.rs
 +++ b/crates/benilla-app/src/ui_unit/field_events.rs
 @@ -484,8 +484,13 @@ fn fire_lane(vm: &mut NoticeVm, lane: &mut NoticeLane, firing: &mut NoticeFiring
@@ -107,7 +107,7 @@ index 6196c6458..c5d5a1f35 100644
  /// The notice lane's `fire_until`.
  fn fire_notices(
      In(until): In<Until>,
-@@ -779,7 +790,8 @@ pub(crate) fn fire(
+@@ -774,7 +785,8 @@ pub(crate) fn fire(
          | FieldNotice::Plate { .. }
          | FieldNotice::TokenFlags { .. }
          | FieldNotice::CorpsePlate
@@ -117,7 +117,7 @@ index 6196c6458..c5d5a1f35 100644
          // Put on the trainer lane by the packet's handler ([`crate::ui_trainer::TrainerPasses`]).
          FieldNotice::TrainerPass
          | FieldNotice::AutoMoveStop
-@@ -922,6 +934,9 @@ fn fire_player(script: &mut UiScript, id: u16) {
+@@ -913,6 +925,9 @@ fn fire_player(script: &mut UiScript, id: u16) {
  fn unit_event(id: u16) -> Option<&'static str> {
      Some(match id {
          0 | 2 => "UNIT_PET",
@@ -127,7 +127,7 @@ index 6196c6458..c5d5a1f35 100644
          16 => "UNIT_HEALTH",
          17 | 167 | 174 => "UNIT_MANA",
          18 => "UNIT_RAGE",
-@@ -1044,7 +1059,7 @@ mod tests {
+@@ -1035,7 +1050,7 @@ mod tests {
      fn each_id_fires_the_event_the_table_names() {
          let table = event_table();
          for id in 0..=600 {
@@ -136,7 +136,7 @@ index 6196c6458..c5d5a1f35 100644
                  assert_eq!(Some(event), table.get(&id).map(String::as_str), "id {id}");
              }
          }
-@@ -1073,8 +1088,10 @@ mod tests {
+@@ -1064,8 +1079,10 @@ mod tests {
      /// the table is set.
      #[test]
      fn the_bridge_ids_are_every_named_field_of_the_table() {

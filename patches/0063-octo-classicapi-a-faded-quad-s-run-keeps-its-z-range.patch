@@ -1,0 +1,79 @@
+From 0efba6e759bbf304441f0f7216b7d31a58e470a2 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 11:22:09 +0100
+Subject: [PATCH] octo/classicapi: a faded quad's run keeps its z range, so the
+ next quad finds it
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_pass.rs | 40 +++++++++++++++++++++++++++----
+ 1 file changed, 36 insertions(+), 4 deletions(-)
+
+diff --git a/crates/benilla-app/src/ui_pass.rs b/crates/benilla-app/src/ui_pass.rs
+index f68a8aa5f..a6e9fdb8f 100644
+--- a/crates/benilla-app/src/ui_pass.rs
++++ b/crates/benilla-app/src/ui_pass.rs
+@@ -1969,9 +1969,6 @@ fn rebuild_ui_mesh(
+             },
+             (None, None) => unreachable!("plain is Some when corners is None"),
+         }
+-        if q.fade.is_some() {
+-            return None;
+-        }
+         Some((run_idx, quad_in_run, bounds))
+     };
+ 
+@@ -2188,7 +2185,9 @@ fn rebuild_ui_mesh(
+                         }
+                         pools.base_slots.push(BaseQuadSlot {
+                             z_key: quad.z_key,
+-                            run_idx: chosen as u32,
++                            // octo/classicapi: a fade may cut the quad into several, so it is
++                            // never patched in place.
++                            run_idx: if quad.fade.is_some() { u32::MAX } else { chosen as u32 },
+                             quad_in_run: quad_in_run as u32,
+                             tile_bounds: bounds,
+                             was_solid: quad.texture.is_none(),
+@@ -3516,6 +3515,39 @@ mod tests {
+         }
+     }
+ 
++    /// octo/classicapi: a run a faded quad opens has its z range like any other, so the quad that
++    /// joins it after finds it.
++    #[test]
++    fn a_quad_joins_the_run_a_faded_one_opened() {
++        let mut app = rebuild_app();
++        app.world_mut()
++            .resource_mut::<crate::ui_script::UiCostWanted>()
++            .0 = true;
++        let tex = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
++        let quad = |x: f32, z_key: u128| UiQuad {
++            rect: Rect::new(x, 0.0, x + 40.0, 40.0),
++            texture: Some(tex.clone()),
++            z_key,
++            ..default()
++        };
++        {
++            let mut q = app.world_mut().resource_mut::<UiQuads>();
++            q.quads = vec![
++                UiQuad {
++                    fade: Some(UiQuadFade {
++                        rect: Rect::new(0.0, 0.0, 40.0, 40.0),
++                        lengths: [20.0, 0.0, 0.0, 0.0],
++                    }),
++                    ..quad(0.0, 10)
++                },
++                quad(400.0, 20),
++            ];
++            q.dirty = true;
++        }
++        app.update();
++        assert_eq!(app.world().resource::<UiMeshCost>().runs, 1);
++    }
++
+     /// The last overlay goes as the base lane changes, as on leaving the world for the login
+     /// screen: the order of the overlays that were is not read again.
+     #[test]
+-- 
+2.56.1
+

@@ -1,4 +1,4 @@
-From 61c31c7351caaaf35284642a512eb1e256e35266 Mon Sep 17 00:00:00 2001
+From f4942f01a190cbd0d8db817dd77b819f937a263e Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 16:30:37 +0100
 Subject: [PATCH] octo/classicapi: a RegisterUnitEvent registration hears only

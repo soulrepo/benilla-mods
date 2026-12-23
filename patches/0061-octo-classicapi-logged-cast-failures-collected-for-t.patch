@@ -1,4 +1,4 @@
-From 5202d7a0fc05275295edfcc3af28c9069ebaba83 Mon Sep 17 00:00:00 2001
+From 8fc7a8751a2530f8f6333786dd5f01fa3dc6e9ec Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 10:29:01 +0100
 Subject: [PATCH] octo/classicapi: logged cast failures collected for the

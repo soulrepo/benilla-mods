@@ -1,4 +1,4 @@
-From 0939218bc10ce1334794c4f39f806d3ad7485a42 Mon Sep 17 00:00:00 2001
+From 158ac2f1553acb1f18920fcb35174b4f48e7138b Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 18:47:37 +0100
 Subject: [PATCH] octo/classicapi: loose-file roots a mod ships, ahead of the
@@ -10,10 +10,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 22 insertions(+)
 
 diff --git a/crates/benilla-assets/src/world_assets/mod.rs b/crates/benilla-assets/src/world_assets/mod.rs
-index 8a029b9d4..4996dba02 100644
+index 8d273952f..4e7a101d8 100644
 --- a/crates/benilla-assets/src/world_assets/mod.rs
 +++ b/crates/benilla-assets/src/world_assets/mod.rs
-@@ -468,6 +468,9 @@ impl LooseFiles {
+@@ -504,6 +504,9 @@ impl LooseFiles {
              }
          }
          let norm = normalize_path(path);
@@ -21,9 +21,9 @@ index 8a029b9d4..4996dba02 100644
 +            return Some(file);
 +        }
          if norm.starts_with(ADDONS_PREFIX) {
-             return self
-                 .addons
-@@ -494,6 +497,25 @@ pub fn read_loose_or_chain(
+             let root = self.addons.as_deref()?;
+             let ask = || loose_addon_file(root, &norm).map(LooseFile::Plain);
+@@ -531,6 +534,25 @@ pub fn read_loose_or_chain(
      }
  }
  

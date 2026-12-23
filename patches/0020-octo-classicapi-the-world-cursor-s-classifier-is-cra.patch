@@ -1,4 +1,4 @@
-From 605221077a5c49000acd7e8f6d2c55d97ff0b498 Mon Sep 17 00:00:00 2001
+From 67f75a3e5b6a28e0f989c877d86576405fefa101 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 18:40:01 +0100
 Subject: [PATCH] octo/classicapi: the world cursor's classifier is
@@ -10,10 +10,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 2 insertions(+), 2 deletions(-)
 
 diff --git a/crates/benilla-app/src/target/cursor_mode.rs b/crates/benilla-app/src/target/cursor_mode.rs
-index c1abc9375..2fdf6fb47 100644
+index d7157f755..33476d0e3 100644
 --- a/crates/benilla-app/src/target/cursor_mode.rs
 +++ b/crates/benilla-app/src/target/cursor_mode.rs
-@@ -722,7 +722,7 @@ pub(super) fn classify_cursor(
+@@ -702,7 +702,7 @@ pub(super) fn classify_cursor(
  }
  
  #[derive(bevy::ecs::system::SystemParam)]
@@ -22,7 +22,7 @@ index c1abc9375..2fdf6fb47 100644
      relations: super::RelationWorld<'w, 's>,
      lock: Res<'w, crate::player::MoverLock>,
      // The attack leg's `[0xb4b3e4]` clear.
-@@ -755,7 +755,7 @@ pub(super) struct CursorInputs<'w, 's> {
+@@ -735,7 +735,7 @@ pub(super) struct CursorInputs<'w, 's> {
  
  /// The cursor and the attack fork over a pick; no pick, or nothing resolvable, reads Point, the
  /// classifier's clear (`0x523d30`), which [`crate::cursor`] shows as the base mode.

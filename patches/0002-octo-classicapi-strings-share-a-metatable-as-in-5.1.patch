@@ -1,4 +1,4 @@
-From 0f0bc64c4da6c687f04fe4164718046caed28c49 Mon Sep 17 00:00:00 2001
+From 6c0dadf3b753060cece803610ffb20cef4aa1097 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 10:48:15 +0100
 Subject: [PATCH] octo/classicapi: strings share a metatable, as in 5.1
@@ -15,10 +15,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 20 insertions(+)
 
 diff --git a/crates/benilla-lua/src/heap.rs b/crates/benilla-lua/src/heap.rs
-index c42b2093f..60335e60a 100644
+index 47914f1c4..20ae790d9 100644
 --- a/crates/benilla-lua/src/heap.rs
 +++ b/crates/benilla-lua/src/heap.rs
-@@ -461,6 +461,9 @@ pub struct Heap {
+@@ -463,6 +463,9 @@ pub struct Heap {
      /// grown to each concatenation's length, 32 at least (`luaZ_openspace`, `0x6fb5d1`), and
      /// halved by a collection while over 64 (`checkSizes`, `0x6f73a1`..`0x6f73cf`).
      concat50: usize,
@@ -28,7 +28,7 @@ index c42b2093f..60335e60a 100644
      /// Where the client's allocator keeps the concatenation buffer, which `luaZ_resizebuffer`
      /// reallocates (`0x6fb5d1`, `0x6f73c1`).
      concat_block: Block,
-@@ -593,6 +596,7 @@ impl Default for Heap {
+@@ -598,6 +601,7 @@ impl Default for Heap {
              strt: vec![STRT_EMPTY; 128],
              strt_buckets: STRT_FIRST,
              concat50: 0,
@@ -36,7 +36,7 @@ index c42b2093f..60335e60a 100644
              concat_block: Block::None,
              tables: Tables {
                  arena: Arena::new(),
-@@ -974,6 +978,7 @@ impl Heap {
+@@ -1015,6 +1019,7 @@ impl Heap {
          match v.unpack() {
              V::Table(t) => self.table(t).meta,
              V::User(u) => self.user(u).meta,
@@ -75,10 +75,10 @@ index 6fa7c60b3..1493628e2 100644
      let mt = vm.arg(nargs, 1);
      let t = vm.check_table(nargs, 1)?;
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index 58e1b1d6d..987ae0ab4 100644
+index c21060d9b..76030492f 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
-@@ -2468,6 +2468,9 @@ impl Vm {
+@@ -2473,6 +2473,9 @@ impl Vm {
          // a new function took would step a table without calling that function.
          roots.push(self.builtin_next);
          roots.push(self.builtin_ipairs);

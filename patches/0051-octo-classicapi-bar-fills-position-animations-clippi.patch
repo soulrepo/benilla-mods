@@ -1,4 +1,4 @@
-From 1a9be537c7be6e7413186f50de4c707d0dc14b35 Mon Sep 17 00:00:00 2001
+From 90b1e4e012a5d686ee441c5f39aea8bd854c3f51 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 19:06:50 +0100
 Subject: [PATCH] octo/classicapi: bar fills, position animations, clipping,
@@ -962,7 +962,7 @@ index 3444c9132..ad47d3144 100644
              // Each layer batch's End sorts its quads by texture (`0x7731a0`).
              layer_batch::sort_batches(out, &sc.batch_quads, &mut sc.sort);
 diff --git a/crates/benilla-ui/src/script/layout.rs b/crates/benilla-ui/src/script/layout.rs
-index 220e70758..135a25bf2 100644
+index 97a85cae4..2c32c60f3 100644
 --- a/crates/benilla-ui/src/script/layout.rs
 +++ b/crates/benilla-ui/src/script/layout.rs
 @@ -99,6 +99,9 @@ impl InputFingerprint {
@@ -976,7 +976,7 @@ index 220e70758..135a25bf2 100644
          self.f32(i.extent_y);
      }
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index 2b1667a9d..36a791ae8 100644
+index 0098b13c3..a4b4544d0 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
 @@ -169,6 +169,7 @@ pub use nameplate::{
@@ -987,7 +987,7 @@ index 2b1667a9d..36a791ae8 100644
  pub mod octo_mods;
  mod modelframe;
  mod mouseover;
-@@ -515,7 +516,7 @@ pub(crate) use types::{monochrome_flag, FontMask, MeasuredText, RegionData};
+@@ -516,7 +517,7 @@ pub(crate) use types::{monochrome_flag, FontMask, MeasuredText, RegionData};
  pub use types::{
      BlendMode, EditAction, EditBoxAdvanceRequest, EditBoxTextUi, EditOutcome, EditUnit,
      ExtractedQuad, FontObject, FontShadow, Gradient, JustifyH, JustifyV, LineMeasureRequest,
@@ -997,10 +997,10 @@ index 2b1667a9d..36a791ae8 100644
  pub use unit::by_name::{
      self, HeldCandidatesQuery, LiveCandidate, LiveCandidates, NameCandidate, SeatedSelection,
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index e2bfc9886..c49d29575 100644
+index 16061c295..79773d983 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
-@@ -461,6 +461,29 @@ pub(crate) struct Model {
+@@ -463,6 +463,29 @@ pub(crate) struct Model {
      /// frames under [`Self::mouseover`] that the motion reached, which also hold the hover.
      pub(crate) octo_propagate_motion: std::collections::HashSet<FrameHandle>,
      pub(crate) octo_motion_foci: Vec<FrameHandle>,
@@ -1030,7 +1030,7 @@ index e2bfc9886..c49d29575 100644
      /// The hovered frame hid, or a mouse-enabled frame showed, so the tick re-runs the hover walk
      /// at the saved position and a newly exposed frame gets `OnEnter` without a mouse move: the
      /// reference's `[root+0x1100]` flag (set at `0x764cbb`/`0x764b8d`, pumped at `0x7657a1` into
-@@ -1542,6 +1565,15 @@ impl Model {
+@@ -1545,6 +1568,15 @@ impl Model {
              mouseover: None,
              octo_propagate_motion: Default::default(),
              octo_motion_foci: Vec::new(),

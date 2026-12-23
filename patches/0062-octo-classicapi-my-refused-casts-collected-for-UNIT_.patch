@@ -1,4 +1,4 @@
-From 0a089e7ebeebc2efa88d5d37a2d99133c84eb285 Mon Sep 17 00:00:00 2001
+From f13742581881d12c4df1341c6833233c6ce96bfe Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 10:37:37 +0100
 Subject: [PATCH] octo/classicapi: my refused casts collected for
@@ -38,7 +38,7 @@ index 7d4f99bdc..4703e4d39 100644
                      if let Some(resolved) = self.lines.resolve(script, fail) {
                          out.extend(self.line(script, resolved.shown));
 diff --git a/crates/benilla-ui/src/script/tooltip/mod.rs b/crates/benilla-ui/src/script/tooltip/mod.rs
-index 41528931d..471e7fcce 100644
+index 23adf5294..362c6d896 100644
 --- a/crates/benilla-ui/src/script/tooltip/mod.rs
 +++ b/crates/benilla-ui/src/script/tooltip/mod.rs
 @@ -369,6 +369,22 @@ pub(in crate::script) fn set_owner_core(

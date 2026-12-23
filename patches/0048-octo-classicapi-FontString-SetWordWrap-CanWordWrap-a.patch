@@ -1,4 +1,4 @@
-From f67416b19872ae4ef4b2f7ac999d290584ed8305 Mon Sep 17 00:00:00 2001
+From 9063d5f76a4c2c52ba17a6710f2145ef58134e91 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 16:38:12 +0100
 Subject: [PATCH] octo/classicapi: FontString SetWordWrap/CanWordWrap and
@@ -16,10 +16,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  7 files changed, 52 insertions(+), 4 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/extract.rs b/crates/benilla-ui/src/script/extract.rs
-index b59c9c98f..a7e3c25d8 100644
+index f4c09a5b1..3444c9132 100644
 --- a/crates/benilla-ui/src/script/extract.rs
 +++ b/crates/benilla-ui/src/script/extract.rs
-@@ -346,7 +346,7 @@ fn eval_paint_target(
+@@ -364,7 +364,7 @@ fn eval_paint_target(
                                  .is_some_and(|o| super::nameplate::is_world_seated(model, o)),
                              edit_line,
                              non_space_wrap: data.non_space_wrap || edit_multi_wrap,
@@ -28,7 +28,7 @@ index b59c9c98f..a7e3c25d8 100644
                              link_owner: if no_simple_html {
                                  None
                              } else {
-@@ -1453,7 +1453,7 @@ impl UiScript {
+@@ -1779,7 +1779,7 @@ impl UiScript {
                                  owner.is_some_and(|o| super::nameplate::is_world_seated(&model, o)),
                                  edit_line,
                                  data.non_space_wrap || edit_multi_wrap,
@@ -38,10 +38,10 @@ index b59c9c98f..a7e3c25d8 100644
                                  if no_simple_html {
                                      None
 diff --git a/crates/benilla-ui/src/script/layout.rs b/crates/benilla-ui/src/script/layout.rs
-index fba87a865..1e82f1f7f 100644
+index a9feef0ce..97a85cae4 100644
 --- a/crates/benilla-ui/src/script/layout.rs
 +++ b/crates/benilla-ui/src/script/layout.rs
-@@ -2322,7 +2322,7 @@ pub(super) fn measure_request_at(
+@@ -2821,7 +2821,7 @@ pub(super) fn measure_request_at(
      let outline = d.outline;
      let spacing = d.line_gap();
      let shadow_x = d.shadow_x(model.layout_units());
@@ -88,7 +88,7 @@ index 41c3d092d..a845579da 100644
      // the size magnified from the raster, uncapped. It writes the text height a font load writes
      // (`+0xe4`, `0x77163b`), so `GetFont` answers it and the next font push replaces it; a height
 diff --git a/crates/benilla-ui/src/script/tooltip/mod.rs b/crates/benilla-ui/src/script/tooltip/mod.rs
-index 3b6f0ccff..41528931d 100644
+index e92f48f38..23adf5294 100644
 --- a/crates/benilla-ui/src/script/tooltip/mod.rs
 +++ b/crates/benilla-ui/src/script/tooltip/mod.rs
 @@ -391,6 +391,8 @@ fn apply_anchor(

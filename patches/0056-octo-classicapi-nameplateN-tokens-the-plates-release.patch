@@ -1,4 +1,4 @@
-From 60a06eb5420819344002e6b3c08ec4ad093a26e6 Mon Sep 17 00:00:00 2001
+From 3bf9db8e2c02ff094c1a80cbd1cdf9d7211d9438 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 17:09:02 +0100
 Subject: [PATCH] octo/classicapi: nameplateN tokens, the plates' released
@@ -208,10 +208,10 @@ index b70ae23ff..26b121e38 100644
 +    tokens
 +}
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index 26419af77..3686e1985 100644
+index 67972b042..effdb076d 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
-@@ -1484,6 +1484,11 @@ impl Model {
+@@ -1486,6 +1486,11 @@ impl Model {
                  let guid = self.unit_guids.resolve_unit(base, hops)?;
                  self.units_by_guid.get(&guid)
              }
@@ -280,7 +280,7 @@ index 12dae068b..415aaa1b1 100644
  /// The resolver's token check: an unrecognised token raises `Unknown unit name`, as `0x515970`
  /// ends in `luaL_error`; `""`, an absent token and a recognised one naming nothing pass. Whether
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index fe09e03da..6035db3ac 100644
+index 3747a3c23..3f4808209 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
 @@ -66,6 +66,36 @@ pub trait UnitTokenObjects {
@@ -364,7 +364,7 @@ index fe09e03da..6035db3ac 100644
                  | UnitBase::Player
                  | UnitBase::Pet
                  | UnitBase::PartyPet(_)
-@@ -719,6 +772,9 @@ const PREFIXES: [(&str, Base); 8] = [
+@@ -722,6 +775,9 @@ const PREFIXES: [(&str, Base); 8] = [
  pub enum UnitBase {
      /// benilla-octo (ClassicAPI): `boss1` to `boss5`, the bosses of the encounter under way.
      OctoBoss(u8),
@@ -374,7 +374,7 @@ index fe09e03da..6035db3ac 100644
      Player,
      Pet,
      Target,
-@@ -782,6 +838,9 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
+@@ -785,6 +841,9 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
      if let Some(parse) = octo_boss_token(token) {
          return parse;
      }

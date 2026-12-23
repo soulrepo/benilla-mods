@@ -1,4 +1,4 @@
-From 0366196480b9ca26ddc80fa4bdd4720aac1f81b4 Mon Sep 17 00:00:00 2001
+From d5e3ec686fba1ed24653b716c0a92abe21f6f855 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 22:15:07 +0100
 Subject: [PATCH] octo/classicapi: autoStand, autoDismount and autoUnshift pass
@@ -12,10 +12,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 68 insertions(+), 5 deletions(-)
 
 diff --git a/crates/benilla-app/src/creature_anim.rs b/crates/benilla-app/src/creature_anim.rs
-index 100ec0910..22a1845c1 100644
+index 44cb13998..510e4cbd0 100644
 --- a/crates/benilla-app/src/creature_anim.rs
 +++ b/crates/benilla-app/src/creature_anim.rs
-@@ -120,7 +120,7 @@ impl AttackStopInFlight {
+@@ -124,7 +124,7 @@ impl AttackStopInFlight {
      }
  
      /// `0x6243b2`: `unit`'s stop is on the wire.

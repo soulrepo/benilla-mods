@@ -1,4 +1,4 @@
-From 23396b58b4e48bc75d811064c0364c00df8ae189 Mon Sep 17 00:00:00 2001
+From d7c51ade9a155eceae0a308bd189219aab528365 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 18:25:35 +0100
 Subject: [PATCH] octo/classicapi: the item template view carries BagFamily
@@ -25,7 +25,7 @@ index 6a4c9aff9..19b3d4dcf 100644
          damages: t.damages.iter().map(|d| (d.min, d.max, d.school)).collect(),
          delay_ms: t.delay_ms,
 diff --git a/crates/benilla-ui/src/script/item_stats.rs b/crates/benilla-ui/src/script/item_stats.rs
-index 19b14c0ea..df38bf16e 100644
+index 4c61b76b3..0f21204ec 100644
 --- a/crates/benilla-ui/src/script/item_stats.rs
 +++ b/crates/benilla-ui/src/script/item_stats.rs
 @@ -53,6 +53,9 @@ pub struct ItemTemplateView {

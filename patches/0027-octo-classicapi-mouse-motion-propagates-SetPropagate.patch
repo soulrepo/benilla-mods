@@ -1,4 +1,4 @@
-From bb651e21e8d68bde607830a2b4c9e08d021d0635 Mon Sep 17 00:00:00 2001
+From 3f5cc5351cd04e34374e29ecadb2f31bfabc78d8 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 21:36:12 +0100
 Subject: [PATCH] octo/classicapi: mouse motion propagates
@@ -11,10 +11,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 63 insertions(+)
 
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index d1f743c25..e2bfc9886 100644
+index c65e26c29..16061c295 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
-@@ -457,6 +457,10 @@ pub(crate) struct Model {
+@@ -459,6 +459,10 @@ pub(crate) struct Model {
  
      /// The mouse-enabled frame under the cursor, for the next move's `OnLeave`/`OnEnter`.
      pub(crate) mouseover: Option<FrameHandle>,
@@ -25,7 +25,7 @@ index d1f743c25..e2bfc9886 100644
      /// The hovered frame hid, or a mouse-enabled frame showed, so the tick re-runs the hover walk
      /// at the saved position and a newly exposed frame gets `OnEnter` without a mouse move: the
      /// reference's `[root+0x1100]` flag (set at `0x764cbb`/`0x764b8d`, pumped at `0x7657a1` into
-@@ -1536,6 +1540,8 @@ impl Model {
+@@ -1539,6 +1543,8 @@ impl Model {
              alt_down: false,
              key_consumers: HashMap::new(),
              mouseover: None,
