@@ -1,0 +1,85 @@
+From bfd5c61c96ef1ee6b57b0b2afc14bbdd69caf8eb Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 11:57:33 +0100
+Subject: [PATCH] octo/classicapi: the friends' guids and class ids, and a
+ notes file per character
+
+For C_FriendList's readers and SetFriendNotes (friendlist/Notes.cpp).
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ crates/benilla-app/src/local_state.rs   | 12 +++++++++++-
+ crates/benilla-app/src/ui_social/mod.rs | 10 ++++++++++
+ 2 files changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/local_state.rs b/crates/benilla-app/src/local_state.rs
+index 1918b4e4c..563dec8ea 100644
+--- a/crates/benilla-app/src/local_state.rs
++++ b/crates/benilla-app/src/local_state.rs
+@@ -154,6 +154,12 @@ pub(crate) fn config_cache_character_path(realm: &str, character: &str) -> Optio
+     character_path(CharacterFile::ConfigCache, realm, character)
+ }
+ 
++/// benilla-octo (ClassicAPI): `benilla-config/friend-notes/<realm>-<character>.txt`, the DLL's
++/// per-character `ClassicAPI_FriendNotes.txt`.
++pub(crate) fn octo_friend_notes_path(realm: &str, character: &str) -> Option<PathBuf> {
++    character_path(CharacterFile::FriendNotes, realm, character)
++}
++
+ /// `benilla-config/bindings/account.wtf`: account-data section 2 as the reference's
+ /// `bindings-cache.wtf` holds it, the whole table, kept beside the diff the set is loaded from.
+ pub(crate) fn bindings_cache_account_path() -> Option<PathBuf> {
+@@ -321,10 +327,12 @@ pub(crate) enum CharacterFile {
+     ConfigCache,
+     /// [`bindings_cache_character_path`].
+     BindingsCache,
++    /// benilla-octo (ClassicAPI): [`octo_friend_notes_path`].
++    FriendNotes,
+ }
+ 
+ impl CharacterFile {
+-    pub(crate) const ALL: [CharacterFile; 9] = [
++    pub(crate) const ALL: [CharacterFile; 10] = [
+         CharacterFile::AddonState,
+         CharacterFile::Macros,
+         CharacterFile::Bindings,
+@@ -334,6 +342,7 @@ impl CharacterFile {
+         CharacterFile::Layout,
+         CharacterFile::ConfigCache,
+         CharacterFile::BindingsCache,
++        CharacterFile::FriendNotes,
+     ];
+ 
+     /// The folder under the home, and the suffix of the key (none for a folder).
+@@ -348,6 +357,7 @@ impl CharacterFile {
+             CharacterFile::Layout => ("layout", ".txt"),
+             CharacterFile::ConfigCache => ("config-cache", ".wtf"),
+             CharacterFile::BindingsCache => ("bindings", ".wtf"),
++            CharacterFile::FriendNotes => ("friend-notes", ".txt"),
+         }
+     }
+ }
+diff --git a/crates/benilla-app/src/ui_social/mod.rs b/crates/benilla-app/src/ui_social/mod.rs
+index 8ec011654..c4cbdc5ba 100644
+--- a/crates/benilla-app/src/ui_social/mod.rs
++++ b/crates/benilla-app/src/ui_social/mod.rs
+@@ -195,6 +195,16 @@ impl SocialState {
+         };
+     }
+ 
++    /// benilla-octo (ClassicAPI): the listed friends' guids and class ids, in slot order, for
++    /// `C_FriendList`.
++    pub(crate) fn octo_friend_ids(&self) -> Vec<(u64, u32)> {
++        self.slots
++            .iter()
++            .take_while(|s| s.guid != 0)
++            .map(|s| (s.guid, s.class))
++            .collect()
++    }
++
+     /// Is `guid` in an ignore slot? The reference's `IsIgnored` (`0x5ae5a0`): an ignored player's
+     /// chat and text emotes drop silently (`0x49dc36`), and their duel is declined (`0x4d4a33`).
+     pub(crate) fn is_ignored(&self, guid: u64) -> bool {
+-- 
+2.56.1
+

@@ -54,6 +54,23 @@ f:SetScript("OnEvent", function()
     end
 end)
 
+-- PLAYER_LEVEL_CHANGED(oldLevel, newLevel, true) (unit/LevelChanged.cpp): the player's level field
+-- moved, from the level known since the world was entered.
+do
+    local known = 0
+    local g = CreateFrame("Frame")
+    g:RegisterEvent("PLAYER_ENTERING_WORLD")
+    g:RegisterEvent("UNIT_LEVEL")
+    g:SetScript("OnEvent", function()
+        if event == "UNIT_LEVEL" and arg1 ~= "player" then return end
+        local old, new = known, UnitLevel("player") or 0
+        known = new
+        if event == "UNIT_LEVEL" and old ~= 0 and new ~= old then
+            __classicapi_fire("PLAYER_LEVEL_CHANGED", old, new, true)
+        end
+    end)
+end
+
 -- UNIT_IN_RANGE_UPDATE(unit, isInRange) and UNIT_DISTANCE_CHECK_UPDATE(unit, isInDistance), as
 -- Unit::PolledEvent polls them every frame: the units are the tokens frames named with
 -- RegisterUnitEvent for the event (a plain RegisterEvent names none); the answer is kept per

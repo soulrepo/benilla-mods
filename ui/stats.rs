@@ -1,7 +1,7 @@
 //! `C_Item.GetItemStats` / `GetItemStatDelta` (ClassicAPI's `src/item/Stats.cpp`), on its stat
 //! accumulator (`src/item/StatAccum.cpp`): the template's stat slots, armor, resistances and block,
 //! its on-equip spells' stat auras, and a random suffix's enchants, keyed by the later clients'
-//! global-string names.
+//! global-string names. `GetSpellBonusHealing` (`src/spell/BonusDamage.cpp`) sums over it.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -224,7 +224,95 @@ fn accumulate(model: &Model, acc: &mut Accum, id: u32, suffix: i64, sign: i64) -
     Some(if avg <= 0.0 { 0.0 } else { avg / (f64::from(t.delay_ms) / 1000.0) })
 }
 
+/// What `GetSpellBonusHealing` reads off the player's objects.
+pub struct HealingNow;
+
+/// [`HealingNow`]'s answer.
+#[derive(Clone, Debug, Default)]
+pub struct Healing {
+    /// The items in equipment slots 1 to 19.
+    pub worn: Vec<WornItem>,
+    /// `UNIT_FIELD_STAT4` and `UNIT_FIELD_RESISTANCES[0]`.
+    pub spirit: i32,
+    pub armor: i32,
+    /// `Turtle::Detected`, which gives aura 199 its meaning.
+    pub turtle: bool,
+}
+
+/// A worn item: its entry, random property, permanent and temporary enchant.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WornItem {
+    pub entry: u32,
+    pub property: u32,
+    pub enchants: [i32; 2],
+}
+
+impl crate::script::live::LiveQuery for HealingNow {
+    type Answer = Healing;
+}
+
+/// Set `.0`'s bonuses off `ItemSet.dbc`, `(members needed, spell)`.
+pub struct SetBonusesNow(pub u32);
+
+impl crate::script::live::LiveQuery for SetBonusesNow {
+    type Answer = Vec<(u32, u32)>;
+}
+
+/// `AddSpellHealingAuras` (`spell/BonusDamage.cpp`): the healing done (135), the healing of spirit
+/// (175) and, on a Turtle server, of armor (199, `turtle/HealingAura.cpp`) a spell's auras give.
+fn spell_healing(spell: u32, h: &Healing) -> i64 {
+    let Some(row) = super::spell::row(spell) else { return 0 };
+    row.auras
+        .iter()
+        .map(|&(aura, _, amount)| match aura {
+            135 => i64::from(amount),
+            175 => i64::from(h.spirit) * i64::from(amount) / 100,
+            199 if h.turtle => i64::from(h.armor) * i64::from(amount) / 100,
+            _ => 0,
+        })
+        .sum()
+}
+
+/// `ComputeHealing`: the gear's flat healing, its earned set bonuses, the player's buffs and the
+/// known passive spells. Upstream keeps the sum until gear, a buff or a spell changes; this reads
+/// it at the call.
+fn bonus_healing(lua: &Lua) -> i64 {
+    const HEALING: &str = "ITEM_MOD_SPELL_HEALING_DONE_SHORT";
+    let Some(h) = crate::script::live::ask(lua, &HealingNow) else { return 0 };
+    let mut acc = Accum([0; 39]);
+    let mut sets: Vec<(u32, u32)> = Vec::new();
+    let buffs: Vec<u32> = {
+        let model = lua.app_data_ref::<Model>().expect("model app_data");
+        for w in &h.worn {
+            let _ = accumulate(&model, &mut acc, w.entry, i64::from(w.property), 1);
+            for &e in &w.enchants {
+                add_enchant(&mut acc, e as u32, 1);
+            }
+            let set = model.item_templates.get(&w.entry).map_or(0, |t| t.item_set);
+            if set != 0 {
+                match sets.iter_mut().find(|s| s.0 == set) {
+                    Some(s) => s.1 += 1,
+                    None => sets.push((set, 1)),
+                }
+            }
+        }
+        model.player_auras.iter().map(|a| a.spell_id).collect()
+    };
+    let mut total = KEYS.iter().position(|k| *k == HEALING).map_or(0, |i| acc.0[i]);
+    for (set, worn) in sets {
+        for (needed, spell) in crate::script::live::ask(lua, &SetBonusesNow(set)).unwrap_or_default() {
+            if needed <= worn {
+                total += spell_healing(spell, &h);
+            }
+        }
+    }
+    total += buffs.into_iter().map(|id| spell_healing(id, &h)).sum::<i64>();
+    let passive = |id: &u32| super::spell::row(*id).is_some_and(|r| r.attributes & 0x40 != 0);
+    total + super::spell::known_spells(lua).into_iter().filter(passive).map(|id| spell_healing(id, &h)).sum::<i64>()
+}
+
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+    lua.globals().set("GetSpellBonusHealing", lua.create_function(|lua, ()| Ok(bonus_healing(lua)))?)?;
     // __classicapi_item_stats(id1, suffix1[, id2, suffix2]) -> table | nil: the first item's stats,
     // less the second's when given; only non-zero entries, the DPS (or its difference) under
     // ITEM_MOD_DAMAGE_PER_SECOND_SHORT. nil when an item is not cached.

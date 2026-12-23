@@ -582,6 +582,14 @@ function I.GetItemGUID(loc)
     return location_guid(loc)
 end
 
+-- GetStackCount(itemLocation or GUID) (item/StackCount.cpp): the stack's size, 0 for an empty slot
+-- or an argument that names no item. A GUID finds a sold item in the buyback too.
+function I.GetStackCount(loc)
+    local guid = location_guid(loc)
+    if not guid and type(loc) == "string" then guid = norm_guid(loc) end
+    return guid and __classicapi_stack_count(guid, type(loc) == "string" and not find_guid(guid)) or 0
+end
+
 -- IsItemGUIDInInventory(itemGUID): worn (slots 1-19) or in bags 0-4; never the bank.
 function I.IsItemGUIDInInventory(guid)
     if type(guid) ~= "string" and type(guid) ~= "number" then

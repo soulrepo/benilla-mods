@@ -49,8 +49,42 @@ pub struct SpellRow {
     pub trigger_spells: [u32; 3],
     /// `SpellFamilyName` and `SpellFamilyFlags`.
     pub family: (u32, u64),
+    /// Each effect's columns as stored, for `C_Spell.GetSpellEffectInfo`.
+    pub effect_info: [EffectInfo; 3],
     /// `Mechanic`: the spell's own, which an effect with none takes.
     pub mechanic: u32,
+}
+
+/// One effect of a `Spell.dbc` row, unmodified (`spell/EffectInfo.cpp`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EffectInfo {
+    pub effect: u32,
+    pub aura: u32,
+    pub base_points: i32,
+    pub base_dice: i32,
+    pub die_sides: i32,
+    pub points_per_level: f32,
+    pub dice_per_level: f32,
+    pub misc_value: i32,
+}
+
+/// The player's known spells, the client's known-spell bitmap (`Spell::Known::ForEach`), ascending.
+pub struct KnownSpellsNow;
+
+impl crate::script::live::LiveQuery for KnownSpellsNow {
+    type Answer = Vec<u32>;
+}
+
+/// [`KnownSpellsNow`], or the VM's own copy with no host to ask.
+pub(super) fn known_spells(lua: &Lua) -> Vec<u32> {
+    crate::script::live::ask(lua, &KnownSpellsNow).unwrap_or_else(|| {
+        let mut ids: Vec<u32> = lua
+            .app_data_ref::<crate::script::Model>()
+            .map(|m| m.known_spells.iter().copied().collect())
+            .unwrap_or_default();
+        ids.sort_unstable();
+        ids
+    })
 }
 
 /// The reactive spells the engine's list last called usable (`app/overlay.rs`).
@@ -461,6 +495,28 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(Some(t))
         })?,
     )?;
+    // (spell/EffectInfo.cpp) The three effects' raw columns, an effect the spell lacks all zeros;
+    // nothing for an unknown spell.
+    c.set(
+        "GetSpellEffectInfo",
+        lua.create_function(|lua, spell: Value| {
+            let Some((_, r)) = c_row(lua, &spell) else { return Ok(MultiValue::new()) };
+            let t = lua.create_table()?;
+            for (i, e) in r.effect_info.iter().enumerate() {
+                let row = lua.create_table()?;
+                row.set("effect", e.effect)?;
+                row.set("auraName", e.aura)?;
+                row.set("basePoints", e.base_points)?;
+                row.set("baseDice", e.base_dice)?;
+                row.set("dieSides", e.die_sides)?;
+                row.set("pointsPerLevel", e.points_per_level)?;
+                row.set("dicePerLevel", e.dice_per_level)?;
+                row.set("miscValue", e.misc_value)?;
+                t.raw_set(i + 1, row)?;
+            }
+            Ok(MultiValue::from_vec(vec![Value::Table(t)]))
+        })?,
+    )?;
     c.set(
         "GetSpellSubtext",
         lua.create_function(|lua, spell: Value| Ok(c_row(lua, &spell).map(|(_, r)| r.rank.clone())))?,
@@ -580,6 +636,33 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
     lua.globals().set("C_Spell", c)?;
+    // C_SpellBook.GetPlayerSpellsByAura(auraName) (spell/Info.cpp): the known spells, by id, with
+    // an effect that applies the aura.
+    let book: mlua::Table = match lua.globals().get::<Value>("C_SpellBook")? {
+        Value::Table(t) => t,
+        _ => lua.create_table()?,
+    };
+    book.set(
+        "GetPlayerSpellsByAura",
+        lua.create_function(|lua, aura: Value| {
+            let Some(n) = crate::script::binding_abi::is_number(lua, aura) else {
+                return Err(mlua::Error::RuntimeError(
+                    "Usage: C_SpellBook.GetPlayerSpellsByAura(auraName)".into(),
+                ));
+            };
+            let aura = if n.is_finite() { as_id(n as i64) } else { 0 };
+            let t = lua.create_table()?;
+            if aura != 0 {
+                let known = known_spells(lua).into_iter();
+                let with = known.filter(|&id| row(id).is_some_and(|r| r.effect_info.iter().any(|e| e.aura == aura)));
+                for (i, id) in with.enumerate() {
+                    t.raw_set(i + 1, id)?;
+                }
+            }
+            Ok(t)
+        })?,
+    )?;
+    lua.globals().set("C_SpellBook", book)?;
 
     let g = lua.globals();
     g.set(

@@ -94,11 +94,17 @@ function hook_setters(tooltip, script)
             local function after(tt, ...)
                 local per = raw[tt]
                 local h = per and per[script]
-                if type(h) == "function" then
-                    local saved = this
-                    this = tt
-                    local ok, err = pcall(h, tt)
-                    this = saved
+                -- OnTooltipSetItem runs when an item was built, with the GUID of the item object
+                -- as its argument, nil for an item that has none (tooltip/SetEvents.cpp FireItem).
+                local built, guid = true, nil
+                if script == "OnTooltipSetItem" and type(h) == "function" then
+                    built, guid = __classicapi_tip_item(tt)
+                end
+                if built and type(h) == "function" then
+                    local saved, saved1 = this, arg1
+                    this, arg1 = tt, guid
+                    local ok, err = pcall(h, tt, guid)
+                    this, arg1 = saved, saved1
                     if not ok and geterrorhandler then geterrorhandler()(err) end
                 end
                 return ...
@@ -287,19 +293,9 @@ do
         methods.GetUnscaledWidth = methods.GetUnscaledWidth or function(self) return self:GetWidth() end
         methods.GetUnscaledHeight = methods.GetUnscaledHeight or function(self) return self:GetHeight() end
         methods.SetIgnoreParentAlpha = methods.SetIgnoreParentAlpha or noop
-        -- IsMouseOver([top, bottom, left, right]): the cursor inside the frame's rect, each edge
+        -- IsMouseOver([top, bottom, left, right]): the cursor inside the region's rect, each edge
         -- moved out by its offset (top and right up and right, bottom and left down and left).
-        if methods.GetLeft and methods.GetEffectiveScale then
-            methods.IsMouseOver = methods.IsMouseOver or __classicapi_is_mouse_over or function(self, top, bottom, left, right)
-                local l, r, t, b = self:GetLeft(), self:GetRight(), self:GetTop(), self:GetBottom()
-                if not (l and r and t and b) then return false end
-                local x, y = GetCursorPosition()
-                local s = self:GetEffectiveScale()
-                x, y = x / s, y / s
-                return x >= l + (left or 0) and x <= r + (right or 0)
-                    and y >= b + (bottom or 0) and y <= t + (top or 0)
-            end
-        end
+        methods.IsMouseOver = methods.IsMouseOver or __classicapi_is_mouse_over
         methods.SetIgnoreParentScale = methods.SetIgnoreParentScale or noop
         methods.SetSnapToPixelGrid = methods.SetSnapToPixelGrid or noop
         methods.SetTexelSnappingBias = methods.SetTexelSnappingBias or noop
@@ -533,6 +529,14 @@ do
                 id = tonumber(digits)
             end
             return name_of(link), link, id
+        end
+        -- GetSpell() -> name, rank, spellID of the spell the tooltip shows; nothing with none.
+        methods.GetSpell = function(self)
+            local id = __classicapi_tip_spell(self)
+            if not id then return end
+            local name = C_Spell.GetSpellName(id)
+            if not name then return end
+            return name, C_Spell.GetSpellSubtext(id) or "", id
         end
         methods.HasItem = function(self) return self.__classicapi_item ~= nil end
         methods.HasSpell = function(self)

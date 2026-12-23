@@ -1,0 +1,26 @@
+From d357fb721565eeb3436f38f61dd02c7bd5365252 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 12:24:30 +0100
+Subject: [PATCH] octo/classicapi: a rename's test lists the friend notes file
+ too
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ crates/benilla-app/src/local_state.rs | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/crates/benilla-app/src/local_state.rs b/crates/benilla-app/src/local_state.rs
+index 563dec8ea..fa91be116 100644
+--- a/crates/benilla-app/src/local_state.rs
++++ b/crates/benilla-app/src/local_state.rs
+@@ -570,6 +570,7 @@ mod tests {
+                 layout_character_path(realm, character),
+                 config_cache_character_path(realm, character),
+                 bindings_cache_character_path(realm, character),
++                octo_friend_notes_path(realm, character),
+             ]
+             .map(Option::unwrap)
+         };
+-- 
+2.56.1
+

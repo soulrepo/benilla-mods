@@ -4,9 +4,11 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
-use benilla_ui::script::octo_mods::classicapi::spell::{set_spells, SpellRow};
+use benilla_ui::script::octo_mods::classicapi::spell::{set_spells, EffectInfo, SpellRow};
 
 mod auras;
+mod bonus;
+mod friends;
 mod casts;
 mod combatfile;
 mod combatlog;
@@ -71,6 +73,7 @@ pub(crate) fn build(app: &mut App) {
     unitevents::build(app);
     gear::build(app);
     group::build(app);
+    friends::build(app);
     inputevents::build(app);
     loothistory::build(app);
     if let Ok(mut h) = crate::ui_action::reactive::OCTO_REACTIVE_REFRESHED.write() {
@@ -119,6 +122,17 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
                     )
                 }),
                 effect_mechanics: d.effect_mechanic,
+                effect_info: std::array::from_fn(|i| EffectInfo {
+                    effect: d.effects[i],
+                    aura: d.effect_apply_aura[i],
+                    base_points: d.effect_base_points[i],
+                    base_dice: d.effect_base_dice[i],
+                    die_sides: d.effect_die_sides[i],
+                    points_per_level: d.effect_real_points_per_level[i],
+                    // A float column the catalog holds as its bits.
+                    dice_per_level: f32::from_bits(d.effect_dice_per_level[i] as u32),
+                    misc_value: d.effect_misc_value[i],
+                }),
                 prevention_type: d.prevention_type,
                 trigger_spells: d.effect_trigger_spell,
                 family: (d.spell_family, d.spell_family_flags),

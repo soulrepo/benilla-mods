@@ -1,0 +1,49 @@
+From 36fd94e23c215c71c9d505a8f3b9ba8eb2a6db97 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 11:57:33 +0100
+Subject: [PATCH] octo/classicapi: the active chat bubbles' frames and a
+ tooltip's spell, readable
+
+For C_ChatBubbles.GetAllChatBubbles and GameTooltip:GetSpell.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/chat_bubble.rs   | 7 +++++++
+ crates/benilla-ui/src/script/tooltip_spell.rs | 3 ++-
+ 2 files changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-ui/src/script/chat_bubble.rs b/crates/benilla-ui/src/script/chat_bubble.rs
+index 260399944..9aeb75c84 100644
+--- a/crates/benilla-ui/src/script/chat_bubble.rs
++++ b/crates/benilla-ui/src/script/chat_bubble.rs
+@@ -157,6 +157,13 @@ impl UiScript {
+     }
+ }
+ 
++/// benilla-octo (ClassicAPI): the active list's frames (`[0xb6f038]`), farthest first, for
++/// `C_ChatBubbles.GetAllChatBubbles`.
++pub(in crate::script) fn octo_active_frames(model: &Model) -> Vec<FrameHandle> {
++    let cb = &model.chat_bubbles;
++    cb.active.iter().map(|&i| cb.bubbles[i].frame).collect()
++}
++
+ /// Whether `frame` is a pooled bubble.
+ pub(super) fn is_bubble(model: &Model, frame: FrameHandle) -> bool {
+     model.chat_bubbles.by_frame.contains_key(&frame)
+diff --git a/crates/benilla-ui/src/script/tooltip_spell.rs b/crates/benilla-ui/src/script/tooltip_spell.rs
+index d5050c32f..f39c43322 100644
+--- a/crates/benilla-ui/src/script/tooltip_spell.rs
++++ b/crates/benilla-ui/src/script/tooltip_spell.rs
+@@ -700,7 +700,8 @@ pub(super) fn set_spell_flagged(
+ /// (`+0x3b0`, zeroed at `0x52e6cc`).
+ #[derive(Clone, Copy, Debug, Default)]
+ pub(crate) struct SpellBuild {
+-    spell_id: u32,
++    /// benilla-octo (ClassicAPI): read by `GameTooltip:GetSpell`.
++    pub(in crate::script) spell_id: u32,
+     misses: u32,
+ }
+ 
+-- 
+2.56.1
+

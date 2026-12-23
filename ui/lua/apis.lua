@@ -32,9 +32,6 @@ def(A, "DoesAddOnExist", function(a)
     return ok and name ~= nil
 end)
 
--- ── C_ChatBubbles ────────────────────────────────────────────────────────────────────────────
-def(ns("C_ChatBubbles"), "GetAllChatBubbles", function() return {} end)
-
 -- ── Item locations ({ equipmentSlotIndex = n } or { bagID = b, slotIndex = s }) ─────────────────
 local function link_at(loc)
     if type(loc) ~= "table" then return nil end
@@ -130,7 +127,6 @@ def(I, "GetItemUniquenessByID", function(item)
     local _, _, _, _, maxCount = template(item_id_of(item))
     return maxCount
 end)
-def(I, "GetStackCount", function() return 0 end)
 def(I, "GetItemSetInfo", function() return { name = "", bonuses = {} } end)
 def(I, "IsEquippedItem", function(item)
     local id = item_id_of(item)
@@ -247,7 +243,6 @@ end)
 def(B, "GetSpellBookItemName", function(index, bank)
     return GetSpellName(index, (bank == 1) and "pet" or "spell")
 end)
-def(B, "GetPlayerSpellsByAura", function() return {} end)
 
 -- ── C_Spell extras ───────────────────────────────────────────────────────────────────────────
 local S = ns("C_Spell")
@@ -266,7 +261,6 @@ def(S, "CancelSpellByID", function(id)
         end
     end
 end)
-def(S, "GetSpellEffectInfo", function() return nil end)
 
 -- ── C_CurveUtil ──────────────────────────────────────────────────────────────────────────────
 -- A curve through points: Linear (0) between neighbours, Step (1) holding the left one, Cubic (2)
@@ -569,9 +563,6 @@ IsModifierKeyDown = IsModifierKeyDown or function()
     return (IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown()) and true or false
 end
 
--- Per-addon memory: 1.12 counts only the whole VM (gcinfo), so each addon reads 0.
-UpdateAddOnMemoryUsage = UpdateAddOnMemoryUsage or function() end
-GetAddOnMemoryUsage = GetAddOnMemoryUsage or function() return 0 end
 UpdateAddOnCPUUsage = UpdateAddOnCPUUsage or function() end
 GetAddOnCPUUsage = GetAddOnCPUUsage or function() return 0 end
 
@@ -599,7 +590,6 @@ end
 GetScriptCPUUsage = GetScriptCPUUsage or function() return 0 end
 GetEventCPUUsage = GetEventCPUUsage or function() return 0, 0 end
 ResetCPUUsage = ResetCPUUsage or function() end
-GetSpellBonusHealing = GetSpellBonusHealing or function() return 0 end
 
 -- Model:SetPortraitZoom(zoom): kept and read back; the camera does not move.
 do

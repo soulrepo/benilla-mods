@@ -1,0 +1,334 @@
+From 335dd7c75f354bc33a0a811d83f20f46495c6b7e Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 11:57:33 +0100
+Subject: [PATCH] octo/classicapi: each object charged to the addon that made
+ it (GetAddOnMemoryUsage)
+
+Strings and coroutines hold their owner as tables do, an addon's load pins what is made to it, and octo_usage adds up every live object at its 5.0 size.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ crates/benilla-lua/src/heap.rs        | 104 ++++++++++++++++++++++++--
+ crates/benilla-lua/tests/profile.rs   |  25 +++++++
+ crates/benilla-mlua/src/lib.rs        |   5 ++
+ crates/benilla-ui/src/script/addon.rs |  10 ++-
+ crates/benilla-ui/src/script/taint.rs |   2 +-
+ 5 files changed, 137 insertions(+), 9 deletions(-)
+
+diff --git a/crates/benilla-lua/src/heap.rs b/crates/benilla-lua/src/heap.rs
+index 2b051e905..96b4d8763 100644
+--- a/crates/benilla-lua/src/heap.rs
++++ b/crates/benilla-lua/src/heap.rs
+@@ -34,11 +34,13 @@ enum StrData {
+ pub struct StrObj {
+     data: StrData,
+     pub hash: u32,
++    /// benilla-octo (ClassicAPI): the source charged with it ([`Heap::octo_usage`]).
++    owner: u32,
+ }
+ 
+ impl StrObj {
+     /// A string object holding `s`, or `None` when its bytes cannot be allocated.
+-    fn new(s: &[u8], hash: u32) -> Option<StrObj> {
++    fn new(s: &[u8], hash: u32, owner: u32) -> Option<StrObj> {
+         let data = if s.len() <= INLINE {
+             let mut buf = [0; INLINE];
+             buf[..s.len()].copy_from_slice(s);
+@@ -49,7 +51,7 @@ impl StrObj {
+             b.extend_from_slice(s);
+             StrData::Boxed(b.into_boxed_slice())
+         };
+-        Some(StrObj { data, hash })
++        Some(StrObj { data, hash, owner })
+     }
+ 
+     #[inline]
+@@ -292,6 +294,8 @@ pub(crate) struct Saved {
+ #[derive(Clone)]
+ pub struct ThreadObj {
+     pub state: CoState,
++    /// The source charged with it ([`Heap::octo_usage`]).
++    owner: u32,
+     pub(crate) saved: Saved,
+ }
+ 
+@@ -339,6 +343,7 @@ impl Dead for StrObj {
+         StrObj {
+             data: StrData::Inline(0, [0; INLINE]),
+             hash: 0,
++            owner: 0,
+         }
+     }
+ }
+@@ -371,6 +376,7 @@ impl Dead for ThreadObj {
+     fn dead() -> Self {
+         ThreadObj {
+             state: CoState::Dead,
++            owner: 0,
+             saved: Saved::default(),
+         }
+     }
+@@ -544,6 +550,9 @@ pub struct Heap {
+     source_ids: std::collections::HashMap<crate::proto::Bytes, u32>,
+     /// The chunk whose code runs now; a new table is charged to it.
+     pub cur_source: u32,
++    /// benilla-octo (ClassicAPI): the source every new table and string is charged to while an
++    /// addon loads, whatever runs; 0 for [`Heap::cur_source`]'s own.
++    octo_pin: u32,
+     /// `intern_with`'s buffer.
+     scratch: Vec<u8>,
+     /// A string could not be made: no id was left, or no memory. [`Heap::intern`] answered
+@@ -670,6 +679,7 @@ impl Default for Heap {
+                 ..Default::default()
+             }),
+             cur_source: 0,
++            octo_pin: 0,
+             scratch: Vec::new(),
+             oom: false,
+             oom_str: StrRef { id: 0, hash: 0 },
+@@ -729,7 +739,7 @@ impl Heap {
+         if s.len() > crate::api::MAX_STRING {
+             return self.out_of_memory();
+         }
+-        let Some(obj) = StrObj::new(s, hash) else {
++        let Some(obj) = StrObj::new(s, hash, self.charged()) else {
+             return self.out_of_memory();
+         };
+         let size = str_bytes(s);
+@@ -865,7 +875,7 @@ impl Heap {
+         let book = &mut *self.src;
+         book.next_seq += 1;
+         let seq = book.next_seq;
+-        let cur = self.cur_source;
++        let cur = if self.octo_pin != 0 { self.octo_pin } else { self.cur_source };
+         let parent = (cur, book.seq.get(cur as usize).copied().unwrap_or(0));
+         let id = match book.free.pop() {
+             Some(id) => {
+@@ -896,14 +906,23 @@ impl Heap {
+         let mut live = vec![false; self.sources.len()];
+         live[0] = true;
+         live[self.cur_source as usize] = true;
++        live[self.octo_pin as usize] = true;
++        // The chunks an addon's load compiled find their addon by these ([`Heap::octo_pin`]).
++        for (live, name) in live.iter_mut().zip(&self.sources) {
++            *live |= name.as_ref().is_some_and(|n| n.ends_with(b"\\(load)"));
++        }
+         for (_, t) in self.tables.iter_live() {
+             live[t.owner as usize] = true;
+         }
++        for (_, t) in self.threads.iter_live() {
++            live[t.owner as usize] = true;
++        }
+         for (_, f) in self.funcs.iter_live() {
+             if let FuncObj::Lua(LuaFunc { proto, .. }) = f {
+                 live[proto.source_id as usize] = true;
+             }
+         }
++        self.octo_rehome_strings(&live);
+         let mut kept = 0;
+         for (id, live) in live.iter().enumerate() {
+             if *live {
+@@ -972,11 +991,84 @@ impl Heap {
+         out
+     }
+ 
++    /// benilla-octo (ClassicAPI): the source a new object is charged to.
++    #[inline(always)]
++    fn charged(&self) -> u32 {
++        if self.octo_pin != 0 {
++            self.octo_pin
++        } else {
++            self.cur_source
++        }
++    }
++
++    /// benilla-octo (ClassicAPI): charge what is made from now on to the chunk `name`, or with
++    /// `None` to the running one again.
++    /// The name ends in `\(load)`.
++    pub fn octo_pin(&mut self, name: Option<&[u8]>) {
++        self.octo_pin = name.map_or(0, |n| self.source_id(&Rc::from(n)));
++    }
++
++    /// benilla-octo (ClassicAPI): the strings of a source about to lose its slot go to the chunk
++    /// that compiled it, so they do not keep the slot (a `loadstring` chunk's).
++    fn octo_rehome_strings(&mut self, live: &[bool]) {
++        let home: Vec<u32> = (0..live.len() as u32)
++            .map(|id| {
++                let mut at = id;
++                while !live[at as usize] {
++                    // A parent was compiled before its child, so this ends.
++                    at = self.source_parent(at).unwrap_or(0);
++                }
++                at
++            })
++            .collect();
++        for o in self.strs.iter_live_mut() {
++            o.owner = home[o.owner as usize];
++        }
++    }
++
++    /// benilla-octo (ClassicAPI): every live object at the size 5.0 gives it, by the source charged
++    /// with it: a table, string or coroutine by the chunk that ran as it was made, a function and
++    /// its prototypes by the chunk they were compiled from, an upvalue by the first function that
++    /// holds it. Host functions and userdata are the host's.
++    pub fn octo_usage(&self) -> Vec<usize> {
++        let mut out = vec![0; self.sources.len()];
++        for (_, t) in self.tables.iter_live() {
++            out[t.owner as usize] += t.bytes();
++        }
++        for (_, s) in self.strs.iter_live() {
++            out[s.owner as usize] += str_bytes(s.bytes());
++        }
++        for (_, t) in self.threads.iter_live() {
++            out[t.owner as usize] += THREAD_BLOCKS.iter().sum::<usize>();
++        }
++        let mut upvals = vec![false; self.upvals.items.len()];
++        let mut protos = std::collections::HashSet::new();
++        let mut walk: Vec<&Proto> = Vec::new();
++        for (_, f) in self.funcs.iter_live() {
++            let FuncObj::Lua(l) = f else { continue };
++            let at = &mut out[l.proto.source_id as usize];
++            *at += func_bytes(f);
++            for &u in l.upvals.iter() {
++                if !std::mem::replace(&mut upvals[u as usize], true) {
++                    *at += UPVAL_BYTES;
++                }
++            }
++            walk.push(&l.proto);
++            while let Some(p) = walk.pop() {
++                if protos.insert(p as *const Proto) {
++                    *at += p.bytes();
++                    walk.extend(p.protos.iter().map(|q| &**q));
++                }
++            }
++        }
++        out
++    }
++
+     /// `luaH_new`: `narray` array slots and `2^lnhash` nodes, the dummy node for 0
+     /// ([`crate::table::lsize_for`] gives the log for a key count).
+     pub fn new_table(&mut self, narray: usize, lnhash: u8) -> TableRef {
+         let mut t = Table::new(narray, lnhash);
+-        t.owner = self.cur_source;
++        t.owner = self.charged();
+         t.growth = Growth(Some(self.tables.acct.clone()));
+         self.bytes += t.bytes();
+         // `luaH_new` (`0x6fa4f0`): the table, then its array part, then its node vector.
+@@ -1053,8 +1145,10 @@ impl Heap {
+             self.bytes += n;
+             self.pools().alloc(n);
+         }
++        let owner = self.charged();
+         ThreadRef(self.threads.alloc(ThreadObj {
+             state: CoState::Suspended,
++            owner,
+             saved: Saved {
+                 stack: vec![f],
+                 ..Saved::default()
+diff --git a/crates/benilla-lua/tests/profile.rs b/crates/benilla-lua/tests/profile.rs
+index 12126ada1..c2bac1488 100644
+--- a/crates/benilla-lua/tests/profile.rs
++++ b/crates/benilla-lua/tests/profile.rs
+@@ -161,3 +161,28 @@ fn a_loadstring_chunk_knows_the_chunk_that_compiled_it() {
+     assert_eq!(vm.heap.source_parent(f), Some(a));
+     assert_eq!(vm.heap.source_parent(a), None, "the host compiled A");
+ }
++
++/// benilla-octo (ClassicAPI): what is made under a pin is the pin's, whatever chunk runs; the rest
++/// is its own chunk's; and the shares add up to about the state's own count.
++#[test]
++fn usage_charges_each_object_to_one_source() {
++    let mut vm = benilla_lua::new_state();
++    let share = |vm: &benilla_lua::vm::Vm, name: &[u8]| {
++        let id = vm.heap.sources.iter().position(|s| s.as_deref() == Some(name)).expect("a source");
++        vm.heap.octo_usage()[id]
++    };
++    vm.exec(b"function Lib() local t = {} for i = 1, 100 do t[i] = 'lib' .. i end return t end", b"@lib").unwrap();
++    let lib = share(&vm, b"@lib");
++    vm.heap.octo_pin(Some(b"@A\\(load)"));
++    vm.exec(b"Mine = Lib()", b"@a").unwrap();
++    vm.heap.octo_pin(None);
++    assert_eq!(share(&vm, b"@lib"), lib, "the library's own share stays");
++    let pinned = share(&vm, b"@A\\(load)");
++    assert!(pinned > 100 * 16 + 100 * 0x11, "a table of 100 strings: {pinned}");
++    vm.exec(b"Theirs = Lib()", b"@b").unwrap();
++    assert!(share(&vm, b"@lib") > lib, "without a pin, the chunk that ran");
++    vm.heap.free_unreferenced_sources();
++    assert!(share(&vm, b"@A\\(load)") >= pinned, "a pin's slot stays");
++    let (sum, count) = (vm.heap.octo_usage().iter().sum::<usize>(), vm.heap.bytes());
++    assert!(sum <= count && sum * 10 > count * 8, "{sum} of {count}");
++}
+diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
+index b8112320a..561c32c1c 100644
+--- a/crates/benilla-mlua/src/lib.rs
++++ b/crates/benilla-mlua/src/lib.rs
+@@ -1470,6 +1470,11 @@ impl Lua {
+ 
+     // ── the collector ────────────────────────────────────────────────────────────────────────
+ 
++    /// benilla-octo (ClassicAPI): the heap, lent to `f`, inside a callback too.
++    pub fn octo_heap<R>(&self, f: impl FnOnce(&mut benilla_lua::heap::Heap) -> R) -> R {
++        f(&mut self.vm().heap)
++    }
++
+     pub fn used_memory(&self) -> usize {
+         self.vm().heap.bytes()
+     }
+diff --git a/crates/benilla-ui/src/script/addon.rs b/crates/benilla-ui/src/script/addon.rs
+index 5e6546cd1..ba570d84d 100644
+--- a/crates/benilla-ui/src/script/addon.rs
++++ b/crates/benilla-ui/src/script/addon.rs
+@@ -141,7 +141,7 @@ const USAGE_LOAD: &str = "Usage: LoadAddOn(index or \"name\")"; // 0x842e98
+ /// `IsAddOnLoaded 0x48e8e0`, `LoadAddOn 0x48e980`). A numeric string is an index. An index out of
+ /// range, or a non-string, raises through `luaL_error` (`0x6f4940`), which does not return; a
+ /// name passes unchecked, and each verb answers a miss its own way.
+-enum AddonKey {
++pub(in crate::script) enum AddonKey {
+     /// A bounds-checked 0-based position in the registry.
+     Index(usize),
+     Name(String),
+@@ -163,7 +163,7 @@ pub(super) fn index_row(model: &Model, n: f64) -> mlua::Result<usize> {
+ }
+ 
+ /// The prologue; `usage` is the verb's own `.data` string.
+-fn addon_key(lua: &Lua, model: &Model, key: &Value, usage: &'static str) -> mlua::Result<AddonKey> {
++pub(in crate::script) fn addon_key(lua: &Lua, model: &Model, key: &Value, usage: &'static str) -> mlua::Result<AddonKey> {
+     // `coerce_number` is `lua_isnumber` (`0x6f34d0`), numeric strings included.
+     if let Some(n) = lua.coerce_number(key.clone())? {
+         return index_row(model, n).map(AddonKey::Index);
+@@ -236,7 +236,7 @@ fn apply_reply(addons: &mut [AddOnInfo], reply: &[AddonReply]) {
+ }
+ 
+ /// A name's registry row, case-insensitive: a `.toc` may spell a name any way.
+-fn by_name(model: &Model, name: &str) -> Option<usize> {
++pub(in crate::script) fn by_name(model: &Model, name: &str) -> Option<usize> {
+     model
+         .addons
+         .iter()
+@@ -914,6 +914,10 @@ pub fn addon_load_context(name: &str, secure: bool) -> Option<String> {
+ /// Set the context word, returning the one it replaces for the caller to restore, as `AddOn_Load`
+ /// saves it (`0x51f36d`) and restores it before `ADDON_LOADED` (`0x51f584`).
+ fn swap_exec_context(lua: &Lua, context: Option<String>) -> Option<String> {
++    // benilla-octo (ClassicAPI): and what the load makes is the addon's, whose code ever makes it
++    // (`GetAddOnMemoryUsage`).
++    let pin = context.as_ref().map(|name| format!("@Interface\\AddOns\\{name}\\(load)"));
++    lua.octo_heap(|heap| heap.octo_pin(pin.as_ref().map(|p| p.as_bytes())));
+     lua.app_data_ref::<Model>()
+         .expect("model")
+         .exec_context
+diff --git a/crates/benilla-ui/src/script/taint.rs b/crates/benilla-ui/src/script/taint.rs
+index a7a44fd7d..aa67ad290 100644
+--- a/crates/benilla-ui/src/script/taint.rs
++++ b/crates/benilla-ui/src/script/taint.rs
+@@ -102,7 +102,7 @@ pub(crate) fn tag_for_load(lua: &Lua, f: &Function) {
+ /// secure one runs under context 0 (`0x51f37e`-`0x51f387`). The registry row's own spelling of the
+ /// name is the context word. No code runs from a folder the registry lacks, so one is not an
+ /// addon's, and benilla's own layer, which names its chunks that way, stays the client's.
+-fn addon_of_chunk(model: &Model, source: &str) -> Option<String> {
++pub(in crate::script) fn addon_of_chunk(model: &Model, source: &str) -> Option<String> {
+     let path = source.strip_prefix('@').unwrap_or(source);
+     let rest = path.strip_prefix("Interface\\AddOns\\")?;
+     let folder = rest.split_once('\\')?.0;
+-- 
+2.56.1
+

@@ -25,7 +25,11 @@ addons call (`octo/octo survey` ranks them), not by porting the whole DLL.
 | `SetIgnoreParentAlpha`, `SetIgnoreParentScale`, `SetPropagateKeyboardInput` | accepted, no effect |
 | Structured combat log (`CombatLog*`, `COMBAT_LOG_EVENT(_UNFILTERED)`, filters, `C_DeathRecap`, the Classic Era log file), pfUI's combat log module | done: every line the server reports, interrupts, drains, extra attacks, summons, resurrections, durability loss and insta-kills included; `CombatLogGet/SetRetentionTime` |
 | Encounters: `boss1`-`boss5` (core patch), `INSTANCE_ENCOUNTER_ENGAGE_UNIT`, `ENCOUNTER_START`/`END` log lines, `C_InstanceEncounter` boss list | done: a boss is a world boss or a listed creature, as upstream |
-| `C_FriendList`; `C_Container.GetContainerItemID` | done |
+| `C_FriendList`, with friend notes (`friendlist/`; one notes file per character); `C_Container.GetContainerItemID` | done (`ui/friends.rs`, `app/friends.rs`) |
+| `C_Spell.GetSpellEffectInfo`, `C_SpellBook.GetPlayerSpellsByAura`, `GetSpellBonusHealing`, `C_Item.GetStackCount`, `GameTooltip:GetSpell`, `C_ChatBubbles.GetAllChatBubbles` | done |
+| `FACTION_STANDING_CHANGED`, `PLAYER_LEVEL_CHANGED` | done |
+| `SetRotation`, `GetRotation`, `IsMouseOver` on textures and strings; `PlayerModel:SetDisplayInfo` | done; the XML rotation attributes todo |
+| `UpdateAddOnMemoryUsage`, `GetAddOnMemoryUsage` | done (`ui/memory.rs`): charged by the code that runs, so what the stock UI makes for an addon isn't counted as the addon's |
 | `C_Map`: zone reads, overlays, the map tree, art, area triggers, `GetBestMapForUnit`, positions, the user waypoint | done |
 | `C_Reputation` by faction ID, `FactionData` tables, `GetFactionIDByIndex`, `GetFactionInfoByID`, `GetFactionParentID` | done |
 | `C_UnitAuras` (its `UnitAura`, `UnitBuff`, `UnitDebuff` included): real durations and casters, the aura data tables, filling a caller's table, duration rules (with `requiredSpellID`) | done, as upstream's aura layer |
@@ -47,8 +51,8 @@ the Lua 5.1 layer and `C_Timer`, mixins and registries, attributes and the click
 scripts and tooltips. `surface.lua` counts how many of upstream's 947 functions the port answers
 and lists the rest. The aura readers' gaps are reported, not checked. Run them from the octo tools
 with `octo/ingame/run classicapi`. One session holds about 120 KB of tests and
-the whole suite is past that, so name the files in two runs: `octo/ingame/run classicapi calls.lua
-v1245.lua`, then the other eight.
+the whole suite is past that, so name the files in three runs, such as `octo/ingame/run classicapi
+units v1245 addonneeds`.
 
 ## pfUI
 

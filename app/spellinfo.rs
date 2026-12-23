@@ -36,6 +36,8 @@ pub(crate) struct ClassicapiLive<'w, 's> {
     names: Option<Res<'w, crate::names::NameCache>>,
     trade_links: super::tradelinks::TradeLinkLive<'w, 's>,
     loads: super::loads::LoadsLive<'w, 's>,
+    bonus: super::bonus::BonusLive<'w, 's>,
+    friends: super::friends::FriendNotesLive<'w>,
 }
 
 impl crate::script_calls::live::LiveFamily for ClassicapiLive<'_, '_> {
@@ -44,6 +46,8 @@ impl crate::script_calls::live::LiveFamily for ClassicapiLive<'_, '_> {
             || ask.answer(|q: &benilla_ui::script::octo_mods::classicapi::auras::AurasNow| self.auras.answer(q))
             || self.trade_links.answer(ask)
             || self.loads.answer(ask)
+            || self.bonus.answer(ask)
+            || self.friends.answer(ask)
             || ask.answer(|q: &SpellUsableNow| self.usable.answer(q))
             || ask.answer(|q: &SpellHasRangeNow| self.has_range(q.0))
             || ask.answer(|q: &SpellRadiusNow| self.radius(q.0, q.1))

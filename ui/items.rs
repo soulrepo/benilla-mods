@@ -13,6 +13,16 @@ const TRIGGER_ON_USE: u32 = 0;
 const INVTYPE_AMMO: u32 = 24;
 const INVTYPE_THROWN: u32 = 25;
 
+/// The stack count of the item object `guid`; with `sold`, 0 for one that is not in the buyback.
+pub struct StackCountNow {
+    pub guid: u64,
+    pub sold: bool,
+}
+
+impl crate::script::live::LiveQuery for StackCountNow {
+    type Answer = u32;
+}
+
 /// `C_Container.AutoStoreItem`'s crossings between the bank and the bags, `(bag, slot)` 1-based,
 /// for the app to send as `CMSG_AUTOSTORE_BANK_ITEM` (which takes its direction from the source).
 /// The character cvars (upstream's `CVar::Character::Register`), `(name, default)`: kept in the
@@ -350,6 +360,15 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, (bag, slot): (i64, u32)| {
             let model = lua.app_data_ref::<Model>().expect("model app_data");
             Ok(crate::script::held::bag_slot(lua, &model, bag, slot).and_then(|s| guid_string(s.guid)))
+        })?,
+    )?;
+    // __classicapi_stack_count(guid, sold) -> the item object's `ITEM_FIELD_STACK_COUNT`; with
+    // `sold`, only of an item in the buyback.
+    lua.globals().set(
+        "__classicapi_stack_count",
+        lua.create_function(|lua, (guid, sold): (mlua::String, bool)| {
+            let Some(guid) = parse_guid(&guid) else { return Ok(0) };
+            Ok(crate::script::live::ask(lua, &StackCountNow { guid, sold }).unwrap_or(0))
         })?,
     )?;
     // __classicapi_bag_charges(bag, slot) -> charges, count | nil: `ITEM_FIELD_SPELL_CHARGES[0]`

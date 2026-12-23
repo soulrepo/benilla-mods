@@ -1,0 +1,288 @@
+From 28f7836b6566937d00c0c74f3ccb75887790b189 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 11:57:33 +0100
+Subject: [PATCH] octo/classicapi: a texture or a string turned about a pivot
+ (SetRotation)
+
+ClassicAPI's texture/Transform.cpp. A texture's quad turns in octo_draw; a string's glyphs, and its shadow's, turn in the renderer about the box round them.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ .../benilla-app/src/ui_script/extract/mod.rs  |  1 +
+ .../benilla-app/src/ui_script/extract/text.rs | 37 +++++++++++++++++++
+ crates/benilla-ui/src/script/extract.rs       | 14 ++++++-
+ crates/benilla-ui/src/script/model.rs         |  4 ++
+ crates/benilla-ui/src/script/octo_draw.rs     | 27 +++++++++++++-
+ crates/benilla-ui/src/script/types.rs         |  4 ++
+ 6 files changed, 84 insertions(+), 3 deletions(-)
+
+diff --git a/crates/benilla-app/src/ui_script/extract/mod.rs b/crates/benilla-app/src/ui_script/extract/mod.rs
+index 9db326ad3..1b392aacf 100644
+--- a/crates/benilla-app/src/ui_script/extract/mod.rs
++++ b/crates/benilla-app/src/ui_script/extract/mod.rs
+@@ -2276,6 +2276,7 @@ fn convert_entry_whole(
+                     scale: s,
+                     font_scale: eq.scale,
+                     caret_pinned,
++                    turn: eq.turn,
+                 },
+                 out,
+                 link_spans,
+diff --git a/crates/benilla-app/src/ui_script/extract/text.rs b/crates/benilla-app/src/ui_script/extract/text.rs
+index 059b5677c..ffc3aba14 100644
+--- a/crates/benilla-app/src/ui_script/extract/text.rs
++++ b/crates/benilla-app/src/ui_script/extract/text.rs
+@@ -61,6 +61,8 @@ pub(super) struct TextHost<'a> {
+     pub font_scale: f32,
+     /// Captures pin the caret on for deterministic pixels; live, the engine's blink decides.
+     pub caret_pinned: bool,
++    /// octo/classicapi: [`benilla_ui::script::ExtractedQuad::turn`].
++    pub turn: [f32; 3],
+ }
+ 
+ /// Rasterize one Text quad into `out`, and the hyperlink spans of a text that has a link owner
+@@ -73,6 +75,7 @@ pub(super) fn emit(
+     out: &mut Vec<UiQuad>,
+     link_spans: &mut Vec<(FrameHandle, benilla_ui::layout::Rect, String, String)>,
+ ) {
++    let first = out.len();
+     let base_color = style.color.unwrap_or([1.0, 1.0, 1.0, 1.0]);
+     // The block's top snaps to the UI grid, except on a world overlay, which has its own seat.
+     let seat = if style.world_seat {
+@@ -357,6 +360,10 @@ pub(super) fn emit(
+             );
+         }
+     }
++    // octo/classicapi: the shadow's quads and then the fill's, about the fill's own box.
++    if host.turn[0] != 0.0 && ebox.is_none() {
++        turn_glyphs(&mut out[first..], &mut glyphs, host.turn, shadow_delta.unwrap_or_default());
++    }
+     out.extend(glyphs);
+     // The caret: a solid bar one line cell tall at the engine's x, pushed after the glyphs to
+     // draw on top. It is 4 script units of the box's scale wide (`0x77ba2d`-`0x77ba67`, the same
+@@ -407,6 +414,36 @@ pub(super) fn emit(
+     }
+ }
+ 
++/// octo/classicapi: `FontString:SetRotation` (ClassicAPI's `texture/Transform.cpp`): each glyph
++/// turned about the pivot in the box round the fill's glyphs, `turn` as
++/// [`benilla_ui::script::ExtractedQuad::turn`] has it; the shadow about the pivot moved by its
++/// offset. The DLL also insets each glyph's UVs half a texel against its atlas's tight cells; a
++/// cell here has a blank border of its own.
++fn turn_glyphs(shadow: &mut [UiQuad], fill: &mut [UiQuad], turn: [f32; 3], offset: (f32, f32)) {
++    let Some(ink) = fill.iter().map(|q| q.rect).reduce(|a, b| a.union(b)) else {
++        return;
++    };
++    let [angle, cx, cy] = turn;
++    let pivot = Vec2::new(
++        ink.min.x + cx * ink.width(),
++        ink.max.y - cy * ink.height(),
++    );
++    // Counter-clockwise on a y-down screen.
++    let (s, c) = angle.sin_cos();
++    let about = |q: &mut UiQuad, pivot: Vec2| {
++        let v = q.rect.center() - pivot;
++        let at = pivot + Vec2::new(v.x * c + v.y * s, v.y * c - v.x * s);
++        q.rect = Rect::from_center_size(at, q.rect.size());
++        q.rotation -= angle;
++    };
++    for q in shadow {
++        about(q, pivot + Vec2::new(offset.0, offset.1));
++    }
++    for q in fill {
++        about(q, pivot);
++    }
++}
++
+ /// An EditBox caret's width in script units: `0x77b8c0` sets it to `4.0` over `1024` times the
+ /// aspect scale `0.75·a` (`0x77ba2d`-`0x77ba67`), which is exactly what `SetWidth(4)` stores
+ /// (`0x7a1fce`-`0x7a1feb`), so it is 4 units of the box's own scale at every aspect.
+diff --git a/crates/benilla-ui/src/script/extract.rs b/crates/benilla-ui/src/script/extract.rs
+index ad47d3144..3012858fd 100644
+--- a/crates/benilla-ui/src/script/extract.rs
++++ b/crates/benilla-ui/src/script/extract.rs
+@@ -164,6 +164,7 @@ fn eval_paint_target(
+                 quad: ExtractedQuad {
+                     fade: None,
+                     tile: [0.0; 2],
++                    turn: [0.0; 3],
+                     target,
+                     z,
+                     rect,
+@@ -328,6 +329,7 @@ fn eval_paint_target(
+                     quad: ExtractedQuad {
+                         fade: None,
+                         tile: [0.0; 2],
++                        turn: [0.0; 3],
+                         target,
+                         z,
+                         rect,
+@@ -348,6 +350,7 @@ fn eval_paint_target(
+                     quad: ExtractedQuad {
+                         fade: None,
+                         tile: [0.0; 2],
++                        turn: [0.0; 3],
+                         target,
+                         z,
+                         rect,
+@@ -397,6 +400,7 @@ fn eval_paint_target(
+                     quad: ExtractedQuad {
+                         fade: None,
+                         tile: [0.0; 2],
++                        turn: [0.0; 3],
+                         target,
+                         z,
+                         rect,
+@@ -501,7 +505,7 @@ impl<'a> QuadSink<'a> {
+ 
+     /// octo/classicapi: pose what was written since the last call.
+     fn pose(&mut self, model: &Model) {
+-        if !model.octo_anim_poses.is_empty() {
++        if !model.octo_anim_poses.is_empty() || !model.octo_turns.is_empty() {
+             for q in &mut self.out[self.posed..self.len] {
+                 super::octo_draw::pose(model, q);
+             }
+@@ -559,6 +563,7 @@ impl<'a> QuadSink<'a> {
+             slot.scale = scale;
+             slot.fade = self.fade;
+             slot.tile = self.tile;
++            slot.turn = [0.0; 3];
+             if let QuadContent::Texture {
+                 path: dst_path,
+                 color: dst_color,
+@@ -601,6 +606,7 @@ impl<'a> QuadSink<'a> {
+             self.out.push(ExtractedQuad {
+                 fade: self.fade,
+                 tile: self.tile,
++                turn: [0.0; 3],
+                 target,
+                 z,
+                 rect,
+@@ -661,6 +667,7 @@ impl<'a> QuadSink<'a> {
+             slot.scale = scale;
+             slot.fade = self.fade;
+             slot.tile = self.tile;
++            slot.turn = [0.0; 3];
+             if let QuadContent::Text {
+                 text: dst_text,
+                 color: dst_color,
+@@ -724,6 +731,7 @@ impl<'a> QuadSink<'a> {
+             self.out.push(ExtractedQuad {
+                 fade: self.fade,
+                 tile: self.tile,
++                turn: [0.0; 3],
+                 target,
+                 z,
+                 rect,
+@@ -1134,6 +1142,7 @@ impl UiScript {
+                                     clip: None,
+                                     fade: None,
+                                     tile: [0.0; 2],
++                                    turn: [0.0; 3],
+                                 };
+                                 cache.dirty_indices.push(idx);
+                             }
+@@ -1247,6 +1256,7 @@ impl UiScript {
+                                         clip: None,
+                                         fade: None,
+                                         tile: [0.0; 2],
++                                        turn: [0.0; 3],
+                                     };
+                                     cache.dirty_indices.push(meta.idx);
+                                     if let Some(b) = batch {
+@@ -1551,6 +1561,7 @@ impl UiScript {
+                         sink.push_other(ExtractedQuad {
+                             fade: None,
+                             tile: [0.0; 2],
++                            turn: [0.0; 3],
+                             target,
+                             z,
+                             rect,
+@@ -1804,6 +1815,7 @@ impl UiScript {
+                             sink.push_other(ExtractedQuad {
+                                 fade: None,
+                                 tile: [0.0; 2],
++                                turn: [0.0; 3],
+                                 target,
+                                 z,
+                                 rect,
+diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
+index f83305740..a1c1369e8 100644
+--- a/crates/benilla-ui/src/script/model.rs
++++ b/crates/benilla-ui/src/script/model.rs
+@@ -473,6 +473,9 @@ pub(crate) struct Model {
+     /// octo/classicapi: textures that repeat their image (`SetHorizTile`, `SetVertTile`), as
+     /// [`super::ExtractedQuad::tile`].
+     pub(crate) octo_tiles: FastHashMap<RegionHandle, [f32; 2]>,
++    /// octo/classicapi: the turned regions (`SetRotation`): radians counter-clockwise, and the
++    /// pivot's share of the way from the left and the bottom.
++    pub(crate) octo_turns: FastHashMap<RegionHandle, [f32; 3]>,
+     /// octo/classicapi: the part of its file a texture's atlas is (`SetAtlas`), `[left, right, top,
+     /// bottom]`, with that file. It holds while the texture still shows the file.
+     pub(crate) octo_atlas_parts: FastHashMap<RegionHandle, ([f32; 4], String)>,
+@@ -1585,6 +1588,7 @@ impl Model {
+             octo_bar_fill: None,
+             octo_anim_poses: FastHashMap::default(),
+             octo_tiles: FastHashMap::default(),
++            octo_turns: FastHashMap::default(),
+             octo_atlas_parts: FastHashMap::default(),
+             octo_click_off: Default::default(),
+             octo_motion_off: Default::default(),
+diff --git a/crates/benilla-ui/src/script/octo_draw.rs b/crates/benilla-ui/src/script/octo_draw.rs
+index b95db37c8..eb8008556 100644
+--- a/crates/benilla-ui/src/script/octo_draw.rs
++++ b/crates/benilla-ui/src/script/octo_draw.rs
+@@ -65,10 +65,33 @@ impl Pose {
+     }
+ }
+ 
+-/// Move `quad` by the animations on its region, then by those on the frames around it, which a
++/// Turn `quad` as `SetRotation` left its region (ClassicAPI's `texture/Transform.cpp`): a texture's
++/// corners about the pivot in its rect; a string by its glyphs, which only the renderer has.
++fn turn(model: &Model, quad: &mut ExtractedQuad) {
++    let ZTarget::Region(rh) = quad.target else { return };
++    let Some(&[angle, cx, cy]) = model.octo_turns.get(&rh) else { return };
++    match (&mut quad.content, quad.rect) {
++        (QuadContent::Text { .. }, _) => quad.turn = [angle, cx, cy],
++        (QuadContent::Texture { rotation, .. }, Some(r)) => {
++            let (w, h) = (r.right - r.left, r.top - r.bottom);
++            let (s, c) = angle.sin_cos();
++            // The centre from the pivot, turned.
++            let (x, y) = ((0.5 - cx) * w, (0.5 - cy) * h);
++            let (dx, dy) = (x * c - y * s - x, x * s + y * c - y);
++            quad.rect = Some(Rect::new(r.bottom + dy, r.left + dx, r.top + dy, r.right + dx));
++            *rotation += angle;
++        }
++        _ => {}
++    }
++}
++
++/// Turn `quad` by its region's own rotation, then move it by the animations on its region, then by those on the frames around it, which a
+ /// frame hands to every region below it. A string is moved, and grows from its rect's low corner;
+-/// its turn is not drawn.
++/// an animation's turn of it is not drawn.
+ pub(super) fn pose(model: &Model, quad: &mut ExtractedQuad) {
++    if !model.octo_turns.is_empty() {
++        turn(model, quad);
++    }
+     if model.octo_anim_poses.is_empty() {
+         return;
+     }
+diff --git a/crates/benilla-ui/src/script/types.rs b/crates/benilla-ui/src/script/types.rs
+index 83c630196..6ac7ffbbb 100644
+--- a/crates/benilla-ui/src/script/types.rs
++++ b/crates/benilla-ui/src/script/types.rs
+@@ -404,6 +404,10 @@ pub struct ExtractedQuad {
+     /// octo/classicapi: per axis, the length in the owner's units a texture's image repeats at:
+     /// 0 does not repeat, below 0 repeats at the image's own size, one unit to a texel.
+     pub tile: [f32; 2],
++    /// octo/classicapi: a string's turn, radians counter-clockwise about a pivot in the box round
++    /// its glyphs, each axis 0 to 1 from the box's left and bottom (`FontString:SetRotation`). A
++    /// texture's is in its content's rotation.
++    pub turn: [f32; 3],
+ }
+ 
+ /// octo/classicapi: a frame's alpha gradient on the screen. What is drawn at an edge of `rect` has
+-- 
+2.56.1
+

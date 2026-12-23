@@ -82,6 +82,36 @@ do
     tm.GetHorizTile = function(self) return self.__horizTile or false end
     tm.SetVertTile = function(self, tiling) self.__vertTile = on(tiling) settle_tiles(self) end
     tm.GetVertTile = function(self) return self.__vertTile or false end
+    -- SetRotation(angle [, cx, cy]) / GetRotation() (texture/Transform.cpp): the drawn quad, or a
+    -- string's glyphs, turned counter-clockwise by radians about a pivot, each axis 0 to 1 from the
+    -- left and the bottom. A pivot stays until another is given or the turn goes back to 0. The
+    -- rect scripts and anchors read does not turn.
+    local fm = getmetatable(host:CreateFontString()).__index
+    for kind, methods in pairs({ texture = tm, fontstring = fm }) do
+        local usage = "Usage: " .. kind .. ":SetRotation(angle [, cx, cy])"
+        methods.SetRotation = function(self, angle, cx, cy)
+            angle, cx, cy = tonumber(angle), tonumber(cx), tonumber(cy)
+            if type(self) ~= "table" or not angle then error(usage, 2) end
+            if cx and cy then self.__turnX, self.__turnY = cx, cy end
+            __classicapi_turn(self, angle, self.__turnX or 0.5, self.__turnY or 0.5)
+            self.__turn = angle
+            if angle == 0 then self.__turnX, self.__turnY = nil, nil end
+        end
+        methods.GetRotation = function(self)
+            if type(self) ~= "table" or not self.GetObjectType then error("Usage: region:GetRotation()", 2) end
+            return self.__turn or 0
+        end
+    end
+    -- PlayerModel:SetDisplayInfo(displayID) (model/DisplayInfo.cpp): the pane shows that creature
+    -- display, dressed when it is a character's; no weapons, which no display names. 0 does nothing.
+    local pane = CreateFrame("PlayerModel")
+    pane:Hide()
+    getmetatable(pane).__index.SetDisplayInfo = function(self, id)
+        id = tonumber(id)
+        if not id then error("Usage: SetDisplayInfo(displayID)", 2) end
+        id = math.floor(id)
+        if id > 0 then __classicapi_show_display(self, id) end
+    end
     -- Button:Set*Atlas(atlas[, blendMode]) (frame/StateAtlas.cpp): the atlas is required; a name
     -- no atlas has changes nothing. Else the state setter takes the atlas's file, making the
     -- state texture if there is none (the highlight one with blendMode), and the atlas is set on

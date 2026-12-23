@@ -1,4 +1,4 @@
-From 0c82174a66c4a9b17c90f83f106046a84e015d15 Mon Sep 17 00:00:00 2001
+From 4edd3f1d5fe010eb9f2304edb7a88a0422f2768f Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 20:43:23 +0100
 Subject: [PATCH] octo/classicapi: bindings that click, cast, use and run

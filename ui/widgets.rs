@@ -109,7 +109,7 @@ fn is_mouse_over_settled(
     let (cx, cy) = model.layout_space().cursor(model.cursor_pos.0, model.cursor_pos.1);
     let s = f64::from(eff_s);
     let (x, y) = (cx / s, cy / s);
-    x >= l + left && x <= r + right && y >= b + bottom && y <= t + top
+    x > l + left && x < r + right && y > b + bottom && y < t + top
 }
 
 pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
@@ -444,6 +444,34 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
                 model.octo_tiles.remove(&rh).is_some()
             } else {
                 model.octo_tiles.insert(rh, [x, y]) != Some([x, y])
+            };
+            if changed {
+                repaint(&mut model, ZTarget::Region(rh));
+            }
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_show_display(pane, displayID) (model/DisplayInfo.cpp): the creature display on a
+    // character pane, as the pet stable puts one there.
+    g.set(
+        "__classicapi_show_display",
+        lua.create_function(|lua, (pane, display): (Table, u32)| {
+            let h = frame_handle_of(lua, &pane)?;
+            model_mut(lua).set_pane_display(h, display);
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_turn(region, angle, cx, cy) (texture/Transform.cpp): a texture's or a string's
+    // rotation about its pivot; an angle of 0 about the middle is none.
+    g.set(
+        "__classicapi_turn",
+        lua.create_function(|lua, (region, angle, cx, cy): (Table, f32, f32, f32)| {
+            let rh = region_handle_of(lua, &region)?;
+            let mut model = model_mut(lua);
+            let changed = if angle == 0.0 {
+                model.octo_turns.remove(&rh).is_some()
+            } else {
+                model.octo_turns.insert(rh, [angle, cx, cy]) != Some([angle, cx, cy])
             };
             if changed {
                 repaint(&mut model, ZTarget::Region(rh));

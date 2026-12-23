@@ -8,11 +8,13 @@ pub mod bindings;
 pub mod combatfile;
 pub mod creature;
 pub mod encoding;
+pub mod friends;
 pub mod group;
 pub mod links;
 pub mod loads;
 pub mod loot;
 pub mod map;
+pub mod memory;
 pub mod message_frame;
 pub mod newitems;
 pub mod player;
@@ -147,6 +149,7 @@ pub fn set_spell_bonus(bonus: [i32; 7]) {
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     crate::script::glue::octo_add_events(&[
+        "FACTION_STANDING_CHANGED", "PLAYER_LEVEL_CHANGED",
         "QUEST_DATA_LOAD_RESULT",
         "CLASSICAPI_COMBAT_LOG_RAW", "COMBAT_LOG_EVENT_UNFILTERED", "COMBAT_LOG_EVENT",
         "ACTION_RANGE_CHECK_UPDATE", "PLAYER_SWING", "PLAYER_SWING_RANGE_UPDATE", "LOOT_SCAN_COMPLETED", "SETTINGS_LOADED", "SETTINGS_PANEL_OPEN",
@@ -230,6 +233,8 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     message_frame::install(lua)?;
     loot::install(lua)?;
     encoding::install(lua)?;
+    friends::install(lua)?;
+    memory::install(lua)?;
     reputation::install(lua)?;
     soft::install(lua)?;
     combatfile::install(lua)?;
@@ -443,6 +448,47 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 Value::String(lua.create_string(&name)?),
                 Value::Table(table),
             ]))
+        })?,
+    )?;
+
+    // C_ChatBubbles.GetAllChatBubbles([includeForbidden]) (chatbubble/Info.cpp): the frames of the
+    // engine's active list, a hidden one that is still fading included.
+    let bubbles = lua.create_table()?;
+    bubbles.set(
+        "GetAllChatBubbles",
+        lua.create_function(|lua, ()| {
+            let ids: Vec<u32> = {
+                let mut model = lua.app_data_mut::<Model>().expect("model app_data");
+                let frames = crate::script::chat_bubble::octo_active_frames(&model);
+                frames.into_iter().map(|h| model.frame_id(h)).collect()
+            };
+            let t = lua.create_table()?;
+            for (i, id) in ids.into_iter().enumerate() {
+                t.raw_set(i + 1, crate::script::object::frame_wrapper(lua, id)?)?;
+            }
+            Ok(t)
+        })?,
+    )?;
+    g.set("C_ChatBubbles", bubbles)?;
+    // __classicapi_tip_spell(tooltip) -> the spell it was built from; nil for none.
+    g.set(
+        "__classicapi_tip_spell",
+        lua.create_function(|lua, tip: mlua::Table| {
+            let h = crate::script::object::frame_handle_of(lua, &tip)?;
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            Ok(model.spell_builds.get(&h).map(|b| b.spell_id))
+        })?,
+    )?;
+    // __classicapi_tip_item(tooltip) -> whether it was built from an item, and that item object's
+    // GUID string, nil for an item with no object (a link, loot, a merchant's or an auction's).
+    g.set(
+        "__classicapi_tip_item",
+        lua.create_function(|lua, tip: mlua::Table| {
+            let h = crate::script::object::frame_handle_of(lua, &tip)?;
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            let build = model.item_builds.get(&h);
+            let guid = build.and_then(|b| b.inst.as_ref()).filter(|i| i.object && i.guid != 0);
+            Ok((build.is_some(), guid.map(|i| auras::guid_string(i.guid))))
         })?,
     )?;
 

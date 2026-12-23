@@ -1,4 +1,4 @@
-From 0894ecddfb24f57be57b0120f9837d492b8df825 Mon Sep 17 00:00:00 2001
+From ead9ed9010fbea0b07019228fb360a9a9cddae32 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 21:20:29 +0100
 Subject: [PATCH] octo/classicapi: the items GetItemInfo misses go to the mod's
