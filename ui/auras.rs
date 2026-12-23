@@ -745,7 +745,7 @@ const DELTA_LISTS: [(&str, &str); 3] = [
 /// `Unit::Signal::HasListeners(UNIT_AURA_DELTA)`: whether any frame is registered for it.
 pub fn delta_listening(lua: &Lua) -> bool {
     lua.app_data_ref::<Model>()
-        .is_some_and(|m| m.event_to_frames.get("UNIT_AURA_DELTA").is_some_and(|l| !l.is_empty()))
+        .is_some_and(|m| !m.event_to_frames.of("UNIT_AURA_DELTA").is_empty())
 }
 
 /// The registry table under `key`, made on first use.

@@ -1,4 +1,4 @@
-From 1e549d94a79b7311e05a2941fccf8164a76366a3 Mon Sep 17 00:00:00 2001
+From 038fbc99177756609b3d9851f3e424f7af2b4bed Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:22:09 +0100
 Subject: [PATCH] octo/classicapi: a faded quad's run keeps its z range, so the

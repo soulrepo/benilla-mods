@@ -109,15 +109,14 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 .collect();
             let h = crate::script::object::frame_handle_of(lua, &frame)?;
             let id = lua.app_data_mut::<crate::script::Model>().expect("model").frame_id(h);
-            if let Ok(mut m) = crate::script::tick::OCTO_UNIT_EVENTS.write() {
-                let m = m.get_or_insert_with(Default::default);
-                let rows = m.entry(id).or_default();
+            crate::script::tick::octo_unit_events_mut(|events| {
+                let rows = events.entry(event.to_string_lossy().to_string()).or_default();
                 if units.is_empty() {
-                    rows.remove(&event.to_string_lossy().to_string());
+                    rows.remove(&id);
                 } else {
-                    rows.insert(event.to_string_lossy().to_string(), units);
+                    rows.insert(id, units);
                 }
-            }
+            });
             Ok(())
         })?,
     )?;
@@ -128,16 +127,10 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, event: String| {
             let mut out: Vec<String> = Vec::new();
             if let Ok(m) = crate::script::tick::OCTO_UNIT_EVENTS.read() {
-                for rows in m.iter().flat_map(|m| m.values()) {
-                    for (e, units) in rows {
-                        if !e.eq_ignore_ascii_case(&event) {
-                            continue;
-                        }
-                        for u in units {
-                            if !out.iter().any(|o| o.eq_ignore_ascii_case(u)) {
-                                out.push(u.clone());
-                            }
-                        }
+                let rows = m.iter().filter(|(e, _)| e.eq_ignore_ascii_case(&event));
+                for u in rows.flat_map(|(_, rows)| rows.values()).flatten() {
+                    if !out.iter().any(|o| o.eq_ignore_ascii_case(u)) {
+                        out.push(u.clone());
                     }
                 }
             }
@@ -153,20 +146,16 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, (frame, event): (mlua::Table, Option<String>)| {
             let h = crate::script::object::frame_handle_of(lua, &frame)?;
             let id = lua.app_data_mut::<crate::script::Model>().expect("model").frame_id(h);
-            if let Ok(mut m) = crate::script::tick::OCTO_UNIT_EVENTS.write() {
-                if let Some(m) = m.as_mut() {
-                    match event {
-                        Some(e) => {
-                            if let Some(rows) = m.get_mut(&id) {
-                                rows.remove(&e);
-                            }
-                        }
-                        None => {
-                            m.remove(&id);
-                        }
+            crate::script::tick::octo_unit_events_mut(|events| match event {
+                Some(e) => {
+                    if let Some(rows) = events.get_mut(&e) {
+                        rows.remove(&id);
                     }
                 }
-            }
+                None => events.values_mut().for_each(|rows| {
+                    rows.remove(&id);
+                }),
+            });
             Ok(())
         })?,
     )?;
@@ -424,4 +413,62 @@ pub(crate) fn install_tokens(lua: &Lua) -> mlua::Result<()> {
             Ok(mlua::MultiValue::from_iter(values))
         })?,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::script::{ScriptValue, UiScript};
+
+    /// A frame that named units hears the event for those alone, one that named none for every
+    /// unit; a filter changed by a handler counts for the rest of its walk.
+    #[test]
+    fn a_unit_event_reaches_the_frames_that_named_its_unit() {
+        const EVENT: &str = "UNIT_PET_TRAINING_POINTS";
+        let mut s = UiScript::new().expect("a VM");
+        s.run(
+            r#"
+            log = {}
+            for i, name in ipairs({ "UfAll", "UfRaid", "UfPet" }) do
+                local n = name
+                local f = CreateFrame("Frame", n)
+                f:RegisterEvent("UNIT_PET_TRAINING_POINTS")
+                f:SetScript("OnEvent", function()
+                    table.insert(log, n .. " " .. tostring(arg1))
+                    if hook then hook(n) end
+                end)
+            end
+            __classicapi_unit_event(UfRaid, "UNIT_PET_TRAINING_POINTS", "raid3", "PLAYER")
+            __classicapi_unit_event(UfPet, "UNIT_PET_TRAINING_POINTS", "pet")
+            "#,
+        )
+        .expect("fixtures");
+        let heard = |s: &mut UiScript, unit: &str| -> Vec<String> {
+            s.fire_event_str(EVENT, unit);
+            let log = s.eval("local l = log log = {} return l").expect("the log");
+            assert!(s.errors().is_empty(), "{:?}", s.errors());
+            log
+        };
+        assert_eq!(heard(&mut s, "player"), ["UfAll player", "UfRaid player"]);
+        assert_eq!(heard(&mut s, "raid3"), ["UfAll raid3", "UfRaid raid3"]);
+        assert_eq!(heard(&mut s, "raid4"), ["UfAll raid4"]);
+
+        s.run(
+            r#"hook = function(n)
+                if n == "UfAll" then
+                    __classicapi_unit_event_clear(UfRaid)
+                    __classicapi_unit_event(UfPet, "UNIT_PET_TRAINING_POINTS", "raid4")
+                end
+            end"#,
+        )
+        .expect("the hook");
+        assert_eq!(heard(&mut s, "raid4"), ["UfAll raid4", "UfRaid raid4", "UfPet raid4"]);
+        assert_eq!(heard(&mut s, "pet"), ["UfAll pet", "UfRaid pet"]);
+
+        // An event with no unit is no unit's.
+        s.fire_event(EVENT, vec![ScriptValue::Int(1)]);
+        let n: i64 = s.eval("return table.getn(log)").expect("the count");
+        assert_eq!(n, 3);
+        s.run("__classicapi_unit_event_clear(UfPet) __classicapi_unit_event_clear(UfRaid)")
+            .expect("cleared");
+    }
 }

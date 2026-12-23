@@ -190,15 +190,13 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             let Value::String(event) = event else { return Ok(mlua::MultiValue::new()) };
             let event = event.to_str()?.to_string();
             let ids: Vec<u32> = {
-                let mut model = lua.app_data_mut::<crate::script::Model>().expect("model app_data");
-                let key = model.vm.event_key(&event).map(str::to_string);
-                let frames = key.and_then(|k| model.event_to_frames.get(&k).cloned()).unwrap_or_default();
+                let model = lua.app_data_ref::<crate::script::Model>().expect("model app_data");
+                let key = model.vm.event_key(&event);
+                let frames = key.map_or(&[][..], |k| model.event_to_frames.of(k));
                 frames
-                    .into_iter()
-                    .filter(|&h| model.arena.frame(h).is_some())
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .map(|h| model.frame_id(h))
+                    .iter()
+                    .filter(|&&(h, _)| model.arena.frame(h).is_some())
+                    .map(|&(_, id)| id)
                     .collect()
             };
             ids.into_iter()

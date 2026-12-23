@@ -1,4 +1,4 @@
-From 65967c2aceda7b4f003bea4c230f6cd4544e74a1 Mon Sep 17 00:00:00 2001
+From 777155cfdfc3ff929dff493312bf4256fa6de3ca Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 20:32:35 +0100
 Subject: [PATCH] octo/classicapi: a client mod can ship addons (ClassicAPI's

@@ -1,4 +1,4 @@
-From 96b7913c370c26042827a89ff37d5112a35d19ae Mon Sep 17 00:00:00 2001
+From c3780136b36b9afe7fd4cec6002e046152dcfc84 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 21:14:36 +0100
 Subject: [PATCH] octo/classicapi: SetRaidTarget marks locally out of a group

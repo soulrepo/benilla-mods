@@ -1,65 +1,122 @@
-From 402ab2d0eda059e384ec3fa3e03384bba8e513a8 Mon Sep 17 00:00:00 2001
+From a72b48eead31f7daf5643174006f2dc385b99d9c Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
-Date: Thu, 3 Dec 2026 16:30:37 +0100
+Date: Wed, 23 Dec 2026 15:44:30 +0100
 Subject: [PATCH] octo/classicapi: a RegisterUnitEvent registration hears only
  its units
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Keyed by event, with a count of its writes, so an event no frame named units for costs its
+listeners one load each.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
 ---
- crates/benilla-ui/src/script/tick.rs | 29 ++++++++++++++++++++++++++++
- 1 file changed, 29 insertions(+)
+ crates/benilla-ui/src/script/tick.rs | 83 +++++++++++++++++++++++++++-
+ 1 file changed, 81 insertions(+), 2 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/tick.rs b/crates/benilla-ui/src/script/tick.rs
-index 6b2e97413..5cebd64cf 100644
+index 00c5449f8..c75a82107 100644
 --- a/crates/benilla-ui/src/script/tick.rs
 +++ b/crates/benilla-ui/src/script/tick.rs
-@@ -382,6 +382,14 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
-     if let Ok(name) = lua.create_string(event) {
-         let _ = globals.set("event", name);
-     }
-+    // Capture `arg1` for ClassicAPI's `RegisterUnitEvent` filter before moving `args` into Lua.
-+    let first_unit: Option<std::borrow::Cow<'_, str>> = match &args {
-+        EventArgs::OneStr(u) => Some(std::borrow::Cow::Borrowed(*u)),
-+        EventArgs::Many(v) => match v.first() {
-+            Some(ScriptValue::Str(u)) => Some(std::borrow::Cow::Owned(u.clone())),
-+            _ => None,
-+        },
-+    };
-     // Convert event arguments to Lua values ONCE per event instead of per listener (cuts
-     // tens of thousands of redundant Lua string allocations and GC pressure in 40-man raids).
-     let lua_args: LuaEventArgs = match args {
-@@ -433,6 +441,21 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
-         };
-         let id = model.frame_id(h);
-         drop(model);
-+        // A frame's `RegisterUnitEvent` hears the event only for the units it named (octo:
-+        // ClassicAPI), `arg1` compared caselessly.
-+        let filtered_out = first_unit.as_deref().is_some_and(|u| {
-+            OCTO_UNIT_EVENTS.read().ok().is_some_and(|m| {
-+                m.as_ref()
-+                    .and_then(|m| m.get(&id))
-+                    .and_then(|m| m.get(event))
-+                    .is_some_and(|units| !units.iter().any(|w| w.eq_ignore_ascii_case(u)))
-+            })
-+        });
-+        if filtered_out {
-+            at = next;
-+            hint_pos = next_pos;
-+            continue;
-+        }
-         if let Err(e) = event::fire_event_handler_values(lua, id, lua_args.as_slice()) {
-             model_mut().record_lua_error(&e);
+@@ -408,6 +408,7 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
+         },
+     };
+     let mut call = event::EventCall::new(lua, lua_args.as_slice());
++    let mut units = OctoUnitFilter::new(event, lua_args.as_slice().first());
+     let mut at = Some(first);
+     let mut place = 0usize;
+     while let Some((h, id)) = at {
+@@ -415,8 +416,10 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
+         // The successor is read before the handler runs (`0x703ee8`). A saved next the previous
+         // handler unregistered still runs, and its zeroed link ends the walk.
+         let (next, next_place) = model_mut().event_to_frames.after(slot, h, place);
+-        if let Err(e) = call.fire(id) {
+-            model_mut().record_lua_error(&e);
++        if units.hears(id) {
++            if let Err(e) = call.fire(id) {
++                model_mut().record_lua_error(&e);
++            }
          }
-@@ -808,3 +831,9 @@ mod tests {
+         at = next;
+         place = next_place;
+@@ -790,3 +793,79 @@ mod tests {
          assert_eq!(heard::take(&s), ["CURSOR_UPDATE"]);
      }
  }
 +
-+/// Frames that registered an event for some units only (ClassicAPI's `RegisterUnitEvent`): frame
-+/// id to event to its units.
-+pub static OCTO_UNIT_EVENTS: std::sync::RwLock<
-+    Option<std::collections::HashMap<u32, std::collections::HashMap<String, Vec<String>>>>,
-+> = std::sync::RwLock::new(None);
++/// The frames that registered an event for some units only (ClassicAPI's `RegisterUnitEvent`):
++/// event to frame id to its units. Written through [`octo_unit_events_mut`].
++pub static OCTO_UNIT_EVENTS: std::sync::RwLock<OctoUnitEvents> =
++    std::sync::RwLock::new(OctoUnitEvents::with_hasher(crate::fast_map::FxBuildHasher));
++
++pub type OctoUnitEvents = crate::fast_map::FastHashMap<
++    String,
++    crate::fast_map::FastHashMap<u32, Vec<String>>,
++>;
++
++/// Counts the writes to [`OCTO_UNIT_EVENTS`].
++static OCTO_UNIT_EVENTS_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
++/// Change [`OCTO_UNIT_EVENTS`]; the walks under way read it again.
++pub fn octo_unit_events_mut(change: impl FnOnce(&mut OctoUnitEvents)) {
++    if let Ok(mut events) = OCTO_UNIT_EVENTS.write() {
++        change(&mut events);
++        OCTO_UNIT_EVENTS_AT.fetch_add(1, std::sync::atomic::Ordering::Release);
++    }
++}
++
++/// One walk's `RegisterUnitEvent` filter: a frame that named units for the event hears it only for
++/// those, `arg1` compared caselessly.
++struct OctoUnitFilter<'a> {
++    event: &'a str,
++    unit: Option<&'a mlua::String>,
++    /// The write `named` was read at.
++    at: u64,
++    /// The unit's name, while any frame named units for the event.
++    named: Option<Box<[u8]>>,
++}
++
++impl<'a> OctoUnitFilter<'a> {
++    fn new(event: &'a str, arg1: Option<&'a mlua::Value>) -> Self {
++        let unit = match arg1 {
++            Some(mlua::Value::String(unit)) => Some(unit),
++            _ => None,
++        };
++        let mut filter = Self {
++            event,
++            unit,
++            at: 0,
++            named: None,
++        };
++        filter.read();
++        filter
++    }
++
++    fn read(&mut self) {
++        self.at = OCTO_UNIT_EVENTS_AT.load(std::sync::atomic::Ordering::Acquire);
++        let any = OCTO_UNIT_EVENTS
++            .read()
++            .is_ok_and(|events| events.get(self.event).is_some_and(|rows| !rows.is_empty()));
++        self.named = self.unit.filter(|_| any).map(|u| u.as_bytes()[..].into());
++    }
++
++    fn hears(&mut self, id: u32) -> bool {
++        if self.unit.is_none() {
++            return true;
++        }
++        if self.at != OCTO_UNIT_EVENTS_AT.load(std::sync::atomic::Ordering::Acquire) {
++            self.read();
++        }
++        let Some(unit) = &self.named else {
++            return true;
++        };
++        let Ok(events) = OCTO_UNIT_EVENTS.read() else {
++            return true;
++        };
++        let Some(units) = events.get(self.event).and_then(|rows| rows.get(&id)) else {
++            return true;
++        };
++        units.iter().any(|w| w.as_bytes().eq_ignore_ascii_case(unit))
++    }
++}
 -- 
 2.56.1
 

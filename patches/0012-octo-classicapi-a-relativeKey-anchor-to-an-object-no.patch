@@ -1,4 +1,4 @@
-From b648fc982b75a89e667b8c0219b79c7c690c4a86 Mon Sep 17 00:00:00 2001
+From e70e273aab4c54363632deb88abad33a0496c5ac Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 16:20:29 +0100
 Subject: [PATCH] octo/classicapi: a relativeKey anchor to an object not built

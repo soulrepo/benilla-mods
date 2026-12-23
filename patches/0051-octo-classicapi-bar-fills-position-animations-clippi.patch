@@ -1,4 +1,4 @@
-From 782b27331a3e40dcbb96eb0ca469f158b10dea8e Mon Sep 17 00:00:00 2001
+From dd94bf18c8d8624f774228261fe521288a6467f2 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 19:06:50 +0100
 Subject: [PATCH] octo/classicapi: bar fills, position animations, clipping,
@@ -976,10 +976,10 @@ index 97a85cae4..2c32c60f3 100644
          self.f32(i.extent_y);
      }
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index f75a74bcf..8dd6e184a 100644
+index d33816c56..5fef3e0fc 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
-@@ -169,6 +169,7 @@ pub use nameplate::{
+@@ -170,6 +170,7 @@ pub use nameplate::{
  mod model;
  // benilla-octo: the mods in `mods/`, built into the script host (`octo/mods_build.rs`).
  #[doc(hidden)]
@@ -987,7 +987,7 @@ index f75a74bcf..8dd6e184a 100644
  pub mod octo_mods;
  mod modelframe;
  mod mouseover;
-@@ -518,7 +519,7 @@ pub(crate) use types::{monochrome_flag, FontMask, MeasuredText, RegionData};
+@@ -519,7 +520,7 @@ pub(crate) use types::{monochrome_flag, FontMask, MeasuredText, RegionData};
  pub use types::{
      BlendMode, EditAction, EditBoxAdvanceRequest, EditBoxTextUi, EditOutcome, EditUnit,
      ExtractedQuad, FontObject, FontShadow, Gradient, JustifyH, JustifyV, LineMeasureRequest,
@@ -997,7 +997,7 @@ index f75a74bcf..8dd6e184a 100644
  pub use unit::by_name::{
      self, HeldCandidatesQuery, LiveCandidate, LiveCandidates, NameCandidate, SeatedSelection,
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index 1df1d29ff..c8e88ff3d 100644
+index 1ed13caf2..be8ec0b44 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
 @@ -463,6 +463,29 @@ pub(crate) struct Model {

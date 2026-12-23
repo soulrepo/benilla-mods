@@ -1,4 +1,4 @@
-From f3338216a03076ec3feea6931c4bfcf6319e8308 Mon Sep 17 00:00:00 2001
+From cbd52b93a39b900dd79a60e9a8b5ccef8898d733 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:24:51 +0100
 Subject: [PATCH] octo/classicapi: the colour hook on _G is passed over for a
@@ -154,10 +154,10 @@ index b096fff34..ac0e49dce 100644
 +    assert_eq!(call(&mut vm, "setmetatable(getfenv(0), nil)"), "0");
 +}
 diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
-index 561c32c1c..88250c62c 100644
+index d1fa558bb..e2f1c783c 100644
 --- a/crates/benilla-mlua/src/lib.rs
 +++ b/crates/benilla-mlua/src/lib.rs
-@@ -1573,6 +1573,16 @@ impl Lua {
+@@ -1600,6 +1600,16 @@ impl Lua {
          R::from_lua_multi(r, self)
      }
  
@@ -175,10 +175,10 @@ index 561c32c1c..88250c62c 100644
      /// paired with it, each earlier value put back after: the 1.12 script handler's convention
      /// (`Vm::call_with_globals`) in one VM call, without a handle per global read or written.
 diff --git a/crates/benilla-ui/src/script/tick.rs b/crates/benilla-ui/src/script/tick.rs
-index 5cebd64cf..7c6eb1cc6 100644
+index c75a82107..1f1e52a95 100644
 --- a/crates/benilla-ui/src/script/tick.rs
 +++ b/crates/benilla-ui/src/script/tick.rs
-@@ -378,9 +378,16 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
+@@ -375,9 +375,16 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
          return;
      }
      let globals = lua.globals();
@@ -194,9 +194,9 @@ index 5cebd64cf..7c6eb1cc6 100644
 -        let _ = globals.set("event", name);
 +        set_event(mlua::Value::String(name));
      }
-     // Capture `arg1` for ClassicAPI's `RegisterUnitEvent` filter before moving `args` into Lua.
-     let first_unit: Option<std::borrow::Cow<'_, str>> = match &args {
-@@ -402,7 +409,7 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
+     // Convert event arguments to Lua values ONCE per event instead of per listener (cuts
+     // tens of thousands of redundant Lua string allocations and GC pressure in 40-man raids).
+@@ -391,7 +398,7 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
              Err(e) => {
                  model_mut().record_lua_error(&e);
                  if let Some(saved) = saved {
@@ -205,7 +205,7 @@ index 5cebd64cf..7c6eb1cc6 100644
                  }
                  return;
              }
-@@ -412,7 +419,7 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
+@@ -401,7 +408,7 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
              Err(e) => {
                  model_mut().record_lua_error(&e);
                  if let Some(saved) = saved {
@@ -214,8 +214,8 @@ index 5cebd64cf..7c6eb1cc6 100644
                  }
                  return;
              }
-@@ -463,7 +470,7 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
-         hint_pos = next_pos;
+@@ -425,7 +432,7 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
+         place = next_place;
      }
      if let Some(saved) = saved {
 -        let _ = globals.set("event", saved);

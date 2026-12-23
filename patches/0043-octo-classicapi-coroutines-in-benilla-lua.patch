@@ -1,4 +1,4 @@
-From ac4f46bf2d2cb73787723572695e32f4e268da0d Mon Sep 17 00:00:00 2001
+From c8a74aca94ff9cf008c874b8c5f5d49ef8a5ce96 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 09:48:59 +0100
 Subject: [PATCH] octo/classicapi: coroutines in benilla-lua
@@ -22,8 +22,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  crates/benilla-lua/src/table.rs         |   1 +
  crates/benilla-lua/src/value.rs         |  19 +-
  crates/benilla-lua/src/vm.rs            | 225 ++++++++++++++++++-
- crates/benilla-mlua/src/lib.rs          |  11 +-
- 11 files changed, 668 insertions(+), 19 deletions(-)
+ crates/benilla-mlua/src/lib.rs          |   1 +
+ 11 files changed, 660 insertions(+), 17 deletions(-)
  create mode 100644 crates/benilla-lua/src/lib_coroutine.rs
 
 diff --git a/crates/benilla-lua/src/heap.rs b/crates/benilla-lua/src/heap.rs
@@ -1014,10 +1014,10 @@ index 18fad51fe..97ba75f98 100644
  /// `base` (`0x6f60ab`..`0x6f60c7`): above its arguments, or above `arg`, which `adjust_varargs`
  /// leaves past the parameters.
 diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
-index edff344b3..b8112320a 100644
+index 100d1501f..9503749ad 100644
 --- a/crates/benilla-mlua/src/lib.rs
 +++ b/crates/benilla-mlua/src/lib.rs
-@@ -620,6 +620,7 @@ impl Lua {
+@@ -643,6 +643,7 @@ impl Lua {
              V::Func(_) => Value::Function(Function(self.make_ref(v))),
              V::User(u) => Value::LightUserData(LightUserData(u.0 as usize as *mut c_void)),
              V::Light(p) => Value::LightUserData(LightUserData(p as *mut c_void)),
@@ -1025,30 +1025,6 @@ index edff344b3..b8112320a 100644
          }
      }
  
-@@ -1734,7 +1735,10 @@ impl Lua {
-         let id_i = i32::try_from(id).ok();
-         let per_v = match id_i {
-             Some(k) => vm.heap.table(scripts_t).get_int(k),
--            None => vm.heap.table(scripts_t).get(benilla_lua::Value::Num(f64::from(id))),
-+            None => vm
-+                .heap
-+                .table(scripts_t)
-+                .get(benilla_lua::Value::Num(f64::from(id))),
-         };
-         let Some(per_t) = per_v.as_table() else {
-             return Ok(UpdateCall::NoHandler);
-@@ -1746,7 +1750,10 @@ impl Lua {
-         let wrapper = match wrappers_t {
-             Some(wt) => match id_i {
-                 Some(k) => vm.heap.table(wt).get_int(k),
--                None => vm.heap.table(wt).get(benilla_lua::Value::Num(f64::from(id))),
-+                None => vm
-+                    .heap
-+                    .table(wt)
-+                    .get(benilla_lua::Value::Num(f64::from(id))),
-             },
-             None => benilla_lua::Value::Nil,
-         };
 -- 
 2.56.1
 

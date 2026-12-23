@@ -1,4 +1,4 @@
-From 34b34c44def45d939584a8c240383b813cce9b75 Mon Sep 17 00:00:00 2001
+From 191c8fbd2837b097ee860efacf347110ac4ca8c3 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 22:16:13 +0100
 Subject: [PATCH] octo/classicapi: boss1-boss5 unit tokens; the reputation
@@ -13,7 +13,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  4 files changed, 121 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index c8e88ff3d..2cb22d625 100644
+index be8ec0b44..963868713 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
 @@ -1481,6 +1481,11 @@ impl Model {

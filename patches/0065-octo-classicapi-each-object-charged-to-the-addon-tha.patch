@@ -1,4 +1,4 @@
-From d16f9ef5c0b9be6130545059685abe815b1b30f1 Mon Sep 17 00:00:00 2001
+From 30b7b51448a412df9e141f16798f6416a97dccce Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:57:33 +0100
 Subject: [PATCH] octo/classicapi: each object charged to the addon that made
@@ -259,10 +259,10 @@ index 12126ada1..c2bac1488 100644
 +    assert!(sum <= count && sum * 10 > count * 8, "{sum} of {count}");
 +}
 diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
-index b8112320a..561c32c1c 100644
+index 9503749ad..d1fa558bb 100644
 --- a/crates/benilla-mlua/src/lib.rs
 +++ b/crates/benilla-mlua/src/lib.rs
-@@ -1470,6 +1470,11 @@ impl Lua {
+@@ -1497,6 +1497,11 @@ impl Lua {
  
      // ── the collector ────────────────────────────────────────────────────────────────────────
  
