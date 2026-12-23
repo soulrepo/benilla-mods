@@ -1,4 +1,4 @@
-From 039481ae1980870b46f94c0df6c105083d94ec8e Mon Sep 17 00:00:00 2001
+From aba10056240ca01946c7d1454439847c26ed462a Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 21:56:09 +0100
 Subject: [PATCH] octo/classicapi: nameplate pool readable by guid; override
@@ -88,10 +88,10 @@ index bf649faa4..336d59594 100644
  
      /// The live table as `(command, chords)`: every declared command in registration order, then
 diff --git a/crates/benilla-ui/src/script/nameplate.rs b/crates/benilla-ui/src/script/nameplate.rs
-index ed69d2449..e1324a8a7 100644
+index ab559ded1..9b8f65fd9 100644
 --- a/crates/benilla-ui/src/script/nameplate.rs
 +++ b/crates/benilla-ui/src/script/nameplate.rs
-@@ -256,6 +256,17 @@ impl NamePlates {
+@@ -259,6 +259,17 @@ impl NamePlates {
          self.by_frame.keys().copied()
      }
  

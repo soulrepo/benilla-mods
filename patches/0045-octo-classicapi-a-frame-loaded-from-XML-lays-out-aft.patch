@@ -1,4 +1,4 @@
-From 9f1339343312cc7367c383f6833765573093c529 Mon Sep 17 00:00:00 2001
+From ae5a163ac8f34dd6b3922717150f8e5fe2eed7ab Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 14:41:14 +0100
 Subject: [PATCH] octo/classicapi: a frame loaded from XML lays out after its

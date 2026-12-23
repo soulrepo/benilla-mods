@@ -1,4 +1,4 @@
-From b8a5675dbaf3657f511c242d2156e698250ae069 Mon Sep 17 00:00:00 2001
+From c41468cad7d2f1dc2556250e9d10bf6fb74695ca Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 21:04:37 +0100
 Subject: [PATCH] octo/classicapi: intrinsic frame types and multi-template

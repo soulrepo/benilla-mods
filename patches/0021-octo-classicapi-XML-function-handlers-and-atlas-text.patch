@@ -1,4 +1,4 @@
-From d4875801cb4fa7252e954f69d3cecd045f746421 Mon Sep 17 00:00:00 2001
+From ce90af762a6aa4cd491e0b101c26d352b7e56b24 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 18:47:37 +0100
 Subject: [PATCH] octo/classicapi: XML function= handlers and atlas= textures

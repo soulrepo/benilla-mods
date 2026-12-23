@@ -1,4 +1,4 @@
-From 2cdc946ae496a2cee0d986d35d72d465b4fd9108 Mon Sep 17 00:00:00 2001
+From 8e4dce29d80b7908b4334b5a4405182ea736ffb0 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 17:15:54 +0100
 Subject: [PATCH] octo/classicapi: a combat log entry's units are answered in

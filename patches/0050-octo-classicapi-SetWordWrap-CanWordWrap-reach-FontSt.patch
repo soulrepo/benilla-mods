@@ -1,4 +1,4 @@
-From 01f61bd5d3da4031fffce0b3cc47e9ac55d6da56 Mon Sep 17 00:00:00 2001
+From 57e1ce758565fdf3f089ffdbf09eeeb9634a7e40 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 16:43:18 +0100
 Subject: [PATCH] octo/classicapi: SetWordWrap/CanWordWrap reach FontStrings

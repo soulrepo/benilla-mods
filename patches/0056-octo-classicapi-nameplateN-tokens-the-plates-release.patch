@@ -1,4 +1,4 @@
-From fb2eaba09b8bb059c8ffc397d9f486baa81263d4 Mon Sep 17 00:00:00 2001
+From 06802af11a77858bd461d8fe4495f769e8d8b286 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 17:09:02 +0100
 Subject: [PATCH] octo/classicapi: nameplateN tokens, the plates' released
@@ -224,13 +224,13 @@ index 963868713..c5df408a2 100644
          }
      }
 diff --git a/crates/benilla-ui/src/script/nameplate.rs b/crates/benilla-ui/src/script/nameplate.rs
-index e1324a8a7..1b66545af 100644
+index 9b8f65fd9..e4e177aba 100644
 --- a/crates/benilla-ui/src/script/nameplate.rs
 +++ b/crates/benilla-ui/src/script/nameplate.rs
-@@ -234,6 +234,11 @@ pub(crate) struct NamePlates {
-     levels_due: bool,
-     /// Bumped whenever `pending_paint` membership changes, invalidating [`super::extract::PaintCache`].
-     pub(super) paint_gen: u64,
+@@ -235,6 +235,11 @@ pub(crate) struct NamePlates {
+     /// The plates that joined or left `pending_paint` since [`Self::take_repaint`], to list again
+     /// with everything under them.
+     repaint: Vec<FrameHandle>,
 +    /// octo/classicapi: each `(unit, plate)` binding a retire let go of since the classicapi plate
 +    /// tick last took them, as ClassicAPI's `ReleaseNamePlate` co-hook records them
 +    /// (`nameplate/Events.cpp`): a unit released and bound again before the tick still counts as
@@ -239,7 +239,7 @@ index e1324a8a7..1b66545af 100644
  }
  
  impl NamePlates {
-@@ -256,6 +261,17 @@ impl NamePlates {
+@@ -259,6 +264,17 @@ impl NamePlates {
          self.by_frame.keys().copied()
      }
  
@@ -257,7 +257,7 @@ index e1324a8a7..1b66545af 100644
      /// octo/classicapi: each unit holding a plate, with its plate frame, in pool order.
      pub(crate) fn octo_live(&self) -> Vec<(FrameHandle, u64)> {
          let mut out: Vec<(usize, FrameHandle, u64)> = self
-@@ -1399,6 +1415,9 @@ impl Plate {
+@@ -1402,6 +1418,9 @@ impl Plate {
              model.nameplates.retired_in_batch.insert(frame);
          }
          effects.shown(frame, false);

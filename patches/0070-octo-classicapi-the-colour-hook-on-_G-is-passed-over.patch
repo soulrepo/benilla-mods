@@ -1,4 +1,4 @@
-From 568ab1adc2f2f8553b8d963624aefe8ae7bc8557 Mon Sep 17 00:00:00 2001
+From 085eba8af269d0e0f6a495de6c1031ee0b1dd50d Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:24:51 +0100
 Subject: [PATCH] octo/classicapi: the colour hook on _G is passed over for a

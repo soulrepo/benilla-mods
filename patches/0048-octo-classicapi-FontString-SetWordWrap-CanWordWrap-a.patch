@@ -1,4 +1,4 @@
-From c56867698f3d779a6669d616bd7195c0b35ca870 Mon Sep 17 00:00:00 2001
+From b3b396cfd75eb1d1e7fcfb9ced95c2700e2bd37c Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 16:38:12 +0100
 Subject: [PATCH] octo/classicapi: FontString SetWordWrap/CanWordWrap and
@@ -16,10 +16,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  7 files changed, 52 insertions(+), 4 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/extract.rs b/crates/benilla-ui/src/script/extract.rs
-index 29bdd3216..3a5e032bb 100644
+index 7436ca476..b53034ed2 100644
 --- a/crates/benilla-ui/src/script/extract.rs
 +++ b/crates/benilla-ui/src/script/extract.rs
-@@ -402,7 +402,7 @@ fn eval_paint_target(
+@@ -466,7 +466,7 @@ fn eval_paint_target(
                                  .is_some_and(|o| super::nameplate::is_world_seated(model, o)),
                              edit_line,
                              non_space_wrap: data.non_space_wrap || edit_multi_wrap,
@@ -28,7 +28,7 @@ index 29bdd3216..3a5e032bb 100644
                              link_owner: if no_simple_html {
                                  None
                              } else {
-@@ -1975,7 +1975,7 @@ impl UiScript {
+@@ -2081,7 +2081,7 @@ impl UiScript {
                                  owner.is_some_and(|o| super::nameplate::is_world_seated(&model, o)),
                                  edit_line,
                                  data.non_space_wrap || edit_multi_wrap,

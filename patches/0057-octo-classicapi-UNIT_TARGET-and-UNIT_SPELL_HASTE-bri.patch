@@ -1,4 +1,4 @@
-From 45ef472a3d5938ee36d4ffb75c9e2f64f89a0b17 Mon Sep 17 00:00:00 2001
+From 4708cce7399c05cbcc4664c6dd887432cd9c25d2 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 19:15:31 +0100
 Subject: [PATCH] octo/classicapi: UNIT_TARGET and UNIT_SPELL_HASTE bridge
