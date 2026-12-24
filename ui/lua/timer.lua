@@ -32,6 +32,10 @@ local curCb, curHandle
 local function runCurrent()
     curCb(curHandle)
 end
+local timed = __classicapi_timed
+if timed then
+    runCurrent = function() timed("C_Timer", curCb, curHandle) end
+end
 
 local function arm(seconds, callback, iterations)
     if type(callback) ~= "function" then

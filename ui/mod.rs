@@ -201,6 +201,23 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
+    // __classicapi_timed(what, f, arg): f(arg) as a span of its own in a span trace, named by the
+    // file and line that define f. There only while a trace is recorded.
+    if crate::script::span_sink::phase("lua C_Timer").is_some() {
+        g.set(
+            "__classicapi_timed",
+            lua.create_function(|_, (what, f, arg): (String, mlua::Function, Value)| {
+                let at = f.info();
+                let label = format!(
+                    "lua {what} @{}:{} {what}",
+                    at.source.unwrap_or_else(|| "?".into()),
+                    at.line_defined.unwrap_or(0),
+                );
+                let _span = crate::script::span_sink::phase(&label);
+                f.call::<()>(arg)
+            })?,
+        )?;
+    }
     // __classicapi_fire_entry(event, t, n): raise an event with t[1..n] as its arguments.
     g.set(
         "__classicapi_fire_entry",
