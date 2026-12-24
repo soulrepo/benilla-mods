@@ -1,0 +1,3 @@
+name = "datastore"
+title = "Data store"
+# Not a client mod: benilla-octo's own way for an addon to keep a large database out of Lua memory.
