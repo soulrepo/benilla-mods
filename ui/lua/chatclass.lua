@@ -12,12 +12,17 @@ local fileOf = { Warrior = "WARRIOR", Mage = "MAGE", Rogue = "ROGUE", Druid = "D
     Shaman = "SHAMAN", Priest = "PRIEST", Warlock = "WARLOCK", Paladin = "PALADIN" }
 for k, v in pairs(LOCALIZED_CLASS_NAMES_MALE or {}) do fileOf[v] = k end
 for k, v in pairs(LOCALIZED_CLASS_NAMES_FEMALE or {}) do fileOf[v] = k end
+local learned = {}   -- name -> true once a unit gave both names of its class
 local function learn(unit)
+    local name = UnitName(unit)
+    if name and learned[name] then return end
     if UnitExists(unit) and UnitIsPlayer(unit) then
-        local name = UnitName(unit)
         local loc, class = UnitClass(unit)
         if name and class then classes[name] = class end
-        if loc and class then fileOf[loc] = class end
+        if loc and class then
+            fileOf[loc] = class
+            if name and name ~= UNKNOWN then learned[name] = true end
+        end
     end
 end
 

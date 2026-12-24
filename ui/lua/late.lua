@@ -294,10 +294,14 @@ do
         cache[name] = e
     end
     local function unit(u)
+        local name = UnitName(u)
+        local e = name and cache[name]
+        -- These never change. A player out of view has no race, and reads as male.
+        if e and e[2] and (e[4] or not UnitIsVisible(u)) then return end
         if not (UnitExists(u) and UnitIsPlayer(u)) then return end
         local lc, c = UnitClass(u)
         local lr, r = UnitRace(u)
-        put(UnitName(u), lc, c, lr, r, UnitSex(u))
+        put(name, lc, c, lr, r, UnitSex(u))
     end
     local f = CreateFrame("Frame")
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT",
@@ -311,7 +315,7 @@ do
         elseif event == "PARTY_MEMBERS_CHANGED" then
             for i = 1, 4 do unit("party" .. i) end
         elseif event == "RAID_ROSTER_UPDATE" then
-            for i = 1, 40 do unit("raid" .. i) end
+            for i = 1, GetNumRaidMembers() or 0 do unit("raid" .. i) end
         elseif event == "GUILD_ROSTER_UPDATE" then
             for i = 1, GetNumGuildMembers(true) or 0 do
                 local name, _, _, _, locClass = GetGuildRosterInfo(i)
