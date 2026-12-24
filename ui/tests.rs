@@ -323,7 +323,30 @@ fn with_finds_the_records_a_loop_finds() {
         assert(table.concat(DataStore.with(DB.u.data, 'U', { 1046, 5, 5, 'x' }), ' ') == '7 9 50')
         assert(table.concat(DataStore.with(DB.u.data, 'U', { 1, 5, 8 }), ' ') == '4 7 9 50')
         assert(table.getn(DataStore.with(DB.u.data, 'U', {})) == 0)
-        assert(DataStore.with({}, 'U', 5) == nil and DataStore.ids({}) == nil)
+                assert(DataStore.with({}, 'U', 5) == nil and DataStore.ids({}) == nil)
+        "#,
+    )
+    .unwrap();
+}
+
+/// Keys written in every way a number can be, and listed values.
+#[test]
+fn with_finds_a_key_however_it_is_written() {
+    let s = script();
+    as_store(
+        &s,
+        r#"DB["u"]["data"] = { [1] = { ["U"] = { [1e3] = 1 } }, [2] = { ["U"] = { [1000.0] = 1 } },
+        [3] = { ["U"] = { [1000] = { 1, { 2 } }, ["1000"] = true } }, [4] = { ["U"] = { 7, 8, 9 } },
+        [5] = { ["U"] = { [-3] = 1, [2.5] = false } }, [6] = { ["U"] = { ["2.5"] = 1 } },
+        [7] = { ["U"] = 1000 }, [8] = "U", [9] = { [1000] = 1 }, [10] = { ["U"] = { [3000000000] = 1 } } }"#,
+    );
+    s.run(
+        r#"
+        local function has(k) return table.concat(DataStore.with(DB.u.data, 'U', k), ' ') end
+        for _, t in ipairs({ { 1000, '1 2 3' }, { 3, '4' }, { 4, '' }, { 0, '' }, { -3, '5' }, { 2.5, '5' },
+            { 3000000000, '10' }, { { 2.5, 2, 1000 }, '1 2 3 4 5' }, { 1 / 0, '' }, { 0 / 0, '' }, { '1000', '' } }) do
+            assert(has(t[1]) == t[2], tostring(t[1]) .. ': ' .. has(t[1]))
+        end
         "#,
     )
     .unwrap();

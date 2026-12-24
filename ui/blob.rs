@@ -22,6 +22,34 @@ pub enum Scalar {
     Str(u32),
 }
 
+/// The numbers [`Blob::has`] looks for.
+pub struct Keys {
+    all: Vec<f64>,
+    /// Those a [`DECIMAL`] without places can hold, as it holds them.
+    whole: Vec<u32>,
+}
+
+impl Keys {
+    pub fn new(mut all: Vec<f64>) -> Keys {
+        all.retain(|k| !k.is_nan());
+        // No -0, which equals 0 and sorts before it.
+        all.iter_mut().for_each(|k| *k += 0.0);
+        all.sort_by(f64::total_cmp);
+        all.dedup();
+        let mut whole: Vec<u32> = all
+            .iter()
+            .filter(|k| f64::from(**k as i32) == **k)
+            .map(|k| zigzag(*k as i32))
+            .collect();
+        whole.sort_unstable();
+        Keys { all, whole }
+    }
+
+    pub fn all(&self) -> &[f64] {
+        &self.all
+    }
+}
+
 /// One data file's records, by the place each starts at.
 #[derive(Debug)]
 pub struct Blob {
@@ -88,9 +116,8 @@ impl Blob {
         Value::Table(t)
     }
 
-    /// Whether the record at `at` has a table under the string `field` that holds one of `keys`,
-    /// which are in order.
-    pub fn has(&self, mut at: usize, field: u32, keys: &[f64]) -> bool {
+    /// Whether the record at `at` has a table under the string `field` that holds one of `keys`.
+    pub fn has(&self, mut at: usize, field: u32, keys: &Keys) -> bool {
         let at = &mut at;
         if self.data[*at] != TABLE {
             return false;
@@ -109,11 +136,15 @@ impl Blob {
             *at += 1;
             let (nh, na) = (self.varint(at), self.varint(at));
             found = keys
+                .all
                 .iter()
                 .any(|k| k.fract() == 0.0 && *k >= 1.0 && *k <= f64::from(na));
             for _ in 0..nh {
-                if let Scalar::Num(n) = self.scalar(at) {
-                    found |= keys.binary_search_by(|k| k.total_cmp(&n)).is_ok();
+                if self.data[*at] == DECIMAL {
+                    *at += 1;
+                    found |= keys.whole.binary_search(&self.varint(at)).is_ok();
+                } else if let Scalar::Num(n) = self.scalar(at) {
+                    found |= keys.all.binary_search_by(|k| k.total_cmp(&n)).is_ok();
                 }
                 self.skip(at);
             }
@@ -125,14 +156,23 @@ impl Blob {
     }
 
     fn skip(&self, at: &mut usize) {
-        if self.data[*at] != TABLE {
-            self.scalar(at);
-            return;
-        }
+        let tag = self.data[*at];
         *at += 1;
-        let (nh, na) = (self.varint(at), self.varint(at));
-        for _ in 0..u64::from(nh) * 2 + u64::from(na) {
-            self.skip(at);
+        match tag {
+            FALSE | TRUE => {}
+            DOUBLE => *at += 8,
+            TABLE => {
+                let (nh, na) = (self.varint(at), self.varint(at));
+                for _ in 0..u64::from(nh) * 2 + u64::from(na) {
+                    self.skip(at);
+                }
+            }
+            _ => {
+                while self.data[*at] & 0x80 != 0 {
+                    *at += 1;
+                }
+                *at += 1;
+            }
         }
     }
 
@@ -180,6 +220,10 @@ fn array_hint(n: usize) -> usize {
     x << m
 }
 
+fn zigzag(m: i32) -> u32 {
+    ((m << 1) ^ (m >> 31)) as u32
+}
+
 pub fn put_varint(out: &mut Vec<u8>, mut v: u32) {
     while v >= 0x80 {
         out.push(v as u8 | 0x80);
@@ -192,7 +236,7 @@ pub fn put_varint(out: &mut Vec<u8>, mut v: u32) {
 /// Both are exact in a double, so their quotient is the number nearest the decimal.
 pub fn put_decimal(out: &mut Vec<u8>, m: i32, places: usize) {
     out.push(DECIMAL + places as u8);
-    put_varint(out, ((m << 1) ^ (m >> 31)) as u32);
+    put_varint(out, zigzag(m));
 }
 
 pub fn put_scalar(out: &mut Vec<u8>, s: Scalar) {

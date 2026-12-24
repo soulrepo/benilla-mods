@@ -12,7 +12,7 @@ use mlua::benilla_lua::value::TableRef;
 use mlua::benilla_lua::{Value as Raw, Vm};
 use mlua::{Error, Function, Lua, Table, Value};
 
-use super::blob::Blob;
+use super::blob::{Blob, Keys};
 use super::{id_of, parse};
 
 /// The value that deletes a record in a file merged over another.
@@ -212,8 +212,8 @@ impl Stores {
         Ok(())
     }
 
-    /// The ids of the records that hold one of `keys`, which are in order, in their table `field`.
-    fn with(&self, vm: &mut Vm, store: usize, field: &[u8], keys: &[f64]) -> BTreeSet<i32> {
+    /// The ids of the records that hold one of `keys` in their table `field`.
+    fn with(&self, vm: &mut Vm, store: usize, field: &[u8], keys: &Keys) -> BTreeSet<i32> {
         let store = &self.all[store];
         let names: Vec<Option<u32>> = store.blobs.iter().map(|b| b.string(field)).collect();
         let mut found: BTreeSet<i32> = store
@@ -232,7 +232,8 @@ impl Stores {
                 .as_table()
                 .and_then(|r| vm.heap.table(r).get(name).as_table());
             let has = |t| {
-                keys.iter()
+                keys.all()
+                    .iter()
                     .any(|&n| !vm.heap.table(t).get(Raw::Num(n)).is_nil())
             };
             if t.is_some_and(has) {
@@ -378,17 +379,13 @@ pub fn install(lua: &Lua, api: &Table) -> mlua::Result<()> {
                 .map(|s| vm.heap.str(s).to_vec())
                 .ok_or_else(|| Error::runtime("bad argument #2 (string expected)"))?;
             let key = vm.arg(nargs, 2);
-            let mut keys: Vec<f64> = match key.as_table() {
+            let keys = Keys::new(match key.as_table() {
                 Some(t) => pairs_of(vm, t)
                     .iter()
                     .filter_map(|(_, v)| v.as_num())
                     .collect(),
                 None => key.as_num().into_iter().collect(),
-            };
-            keys.retain(|k| !k.is_nan());
-            // No -0, which equals 0 and sorts before it.
-            keys.iter_mut().for_each(|k| *k += 0.0);
-            keys.sort_by(f64::total_cmp);
+            });
             let ids = stores.with(vm, i, &field, &keys);
             push_list(vm, ids.into_iter().map(|id| Raw::Num(f64::from(id))))
         })?,
