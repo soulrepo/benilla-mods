@@ -1,0 +1,37 @@
+From ba2ccf502f40d1d33d4c8e73d69c26773e8fac0f Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 20:48:07 +0100
+Subject: [PATCH] octo/datastore: the files a mod reads as data are not
+ compiled ahead
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_script/addons.rs | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/ui_script/addons.rs b/crates/benilla-app/src/ui_script/addons.rs
+index 60fe1d56d..59f67c5d8 100644
+--- a/crates/benilla-app/src/ui_script/addons.rs
++++ b/crates/benilla-app/src/ui_script/addons.rs
+@@ -116,7 +116,17 @@ impl Addon {
+ 
+     /// List the script files [`Addon::load`] will run to `plan`.
+     fn plan(&self, plan: &Plan) {
+-        let mut add = |name: &str, chunk: &[u8]| plan.file(name, chunk);
++        // octo/datastore: the files the mod reads as data are not compiled.
++        let data = self.toc.later_client_directive("X-DataStore").unwrap_or("");
++        let data: Vec<String> = data
++            .split(',')
++            .map(|f| self.chunk_name(f, &format!("{}/{}", self.prefix(), f.trim())))
++            .collect();
++        let mut add = |name: &str, chunk: &[u8]| {
++            if !data.iter().any(|d| d.eq_ignore_ascii_case(name)) {
++                plan.file(name, chunk)
++            }
++        };
+         for file in &self.toc.files {
+             if plan.is_over() {
+                 return;
+-- 
+2.98.0
+
