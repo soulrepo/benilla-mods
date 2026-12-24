@@ -1,0 +1,43 @@
+From eab0f83f7e7243f4ae42a185ab6c9c95e3506804 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 16:01:35 +0100
+Subject: [PATCH] octo/datastore: a mod may take a script file before it is
+ compiled
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/stdlib.rs | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/crates/benilla-ui/src/script/stdlib.rs b/crates/benilla-ui/src/script/stdlib.rs
+index cc6e1b569..53c437e91 100644
+--- a/crates/benilla-ui/src/script/stdlib.rs
++++ b/crates/benilla-ui/src/script/stdlib.rs
+@@ -341,6 +341,11 @@ pub(crate) fn execute_buffer(
+     execute_buffer_reported(lua, src, name, prepare).map_err(|(e, _)| e)
+ }
+ 
++/// A mod's say over a script file before it is compiled (octo: datastore, which keeps an addon's
++/// data files out of the VM): true when it took the file, which then does not run.
++pub static OCTO_CHUNK_HOOK: std::sync::RwLock<Option<fn(&Lua, &[u8], &str) -> bool>> =
++    std::sync::RwLock::new(None);
++
+ /// [`execute_buffer`], its error paired with the text `0x704ae0` reports into a load status as
+ /// `%s` at severity 2: the compiler's message (`0x704b31`), or what the error function left on
+ /// the stack after the failed run (`0x704b8d`), read with `lua_tostring` (`0x6f3690`).
+@@ -350,6 +355,12 @@ pub(crate) fn execute_buffer_reported(
+     name: impl AsRef<[u8]>,
+     prepare: impl FnOnce(&mlua::Function),
+ ) -> Result<(), (mlua::Error, Vec<u8>)> {
++    let hook = OCTO_CHUNK_HOOK.read().ok().and_then(|h| *h);
++    if let (Some(take), Ok(name)) = (hook, std::str::from_utf8(name.as_ref())) {
++        if take(lua, src, name) {
++            return Ok(());
++        }
++    }
+     let compiled = lua
+         .load(src)
+         .set_name(name)
+-- 
+2.98.0
+
