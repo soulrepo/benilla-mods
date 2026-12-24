@@ -29,8 +29,8 @@ fn script() -> UiScript {
 }
 
 fn as_store(s: &UiScript, src: &str) {
-    let (path, blob) = parse::file(src.as_bytes()).unwrap();
-    assert!(store::assign(s.lua(), &path, blob).unwrap());
+    let file = parse::file(src.as_bytes()).unwrap();
+    assert!(store::assign(s.lua(), file).unwrap());
 }
 
 fn all(s: &UiScript, table: &str) -> String {
@@ -88,6 +88,8 @@ fn anything_but_constants_is_refused() {
         "DB = { [1] = 1e999 }",
         "DB = { [1] = 1.2.3 }",
         "DB = { [1] = - }",
+        "DB = { [1] = -0 }",
+        "DB = { [1] = -.0e3 }",
         "DB = { 1, 2 }",
         "DB = { [1] = { 1, [2] = 3 } }",
         "DB = { [\"a\"] = 1 }",
@@ -110,6 +112,79 @@ fn anything_but_constants_is_refused() {
     assert!(parse::file(deep(16).as_bytes()).is_ok());
     assert!(parse::file(deep(17).as_bytes()).is_err());
     assert!(parse::file(deep(1_000_000).as_bytes()).is_err());
+}
+
+/// Each way to write a number gives the double the script gives.
+#[test]
+fn a_number_reads_as_the_script_reads_it() {
+    let s = script();
+    let mut texts: Vec<String> = [
+        "0",
+        "00",
+        "007",
+        "1.",
+        ".5",
+        "-.5",
+        "- 5",
+        "0.0001",
+        "0.00001",
+        "999999999",
+        "1000000000",
+        "2147483648",
+        "99999.9999",
+        "123456.7891",
+        "1e3",
+        "1E-3",
+        "-2.5e+2",
+        "0.1234567890123456789",
+        "4.35",
+        "1.005",
+    ]
+    .map(String::from)
+    .to_vec();
+    let mut n: i64 = 1;
+    for i in 0..60_000 {
+        n = (n * 48_271) % 2_147_483_647;
+        let digits = (n % 10_i64.pow(1 + i % 9)).to_string();
+        let digits = format!("{digits:0>5}");
+        let point = digits.len() - (i as usize / 9) % 5;
+        texts.push(format!("{}.{}", &digits[..point], &digits[point..]));
+    }
+    let list = texts.join(", ");
+    s.run(&format!("RUN = {{ {list} }}")).unwrap();
+    as_store(
+        &s,
+        &format!("DB[\"u\"][\"data\"] = {{ [1] = {{ {list} }} }}"),
+    );
+    s.run(
+        "local l = DB.u.data[1] assert(table.getn(l) == table.getn(RUN) and table.getn(l) > 60000) \
+         for i, v in ipairs(RUN) do if l[i] ~= v or 1 / l[i] ~= 1 / v then error(i .. ' ' .. 1 / v .. ' ' .. 1 / l[i]) end end",
+    )
+    .unwrap();
+}
+
+/// A sealed store holds the last records it built, and lets go of the ones before.
+#[test]
+fn a_sealed_store_holds_a_bounded_number_of_records() {
+    let s = script();
+    let mut src = String::from("DB[\"u\"][\"data\"] = {");
+    for id in 1..=20_000 {
+        src += &format!("[{id}] = {{ {} }},", "7, ".repeat(50));
+    }
+    as_store(&s, &(src + "}"));
+    s.run(
+        r#"
+        local t = DB.u.data
+        DataStore.seal(t)
+        local seen = setmetatable({}, { __mode = 'k' })
+        for id = 1, 20000 do assert(table.getn(t[id]) == 50) seen[t[id]] = id end
+        collectgarbage()
+        local n, low = 0, 20000
+        for _, id in pairs(seen) do n = n + 1 low = math.min(low, id) end
+        assert(n > 2000 and n < 6000 and low == 20001 - n, n .. ' from ' .. low)
+        "#,
+    )
+    .unwrap();
 }
 
 /// Damaged files: none panics, and each that is still taken reads as the script would.
@@ -144,11 +219,11 @@ fn a_damaged_file_is_refused_or_reads_as_the_script_does() {
                 _ => b[at] ^= 1 << roll(8),
             }
         }
-        let Ok((path, blob)) = parse::file(&b) else {
+        let Ok(file) = parse::file(&b) else {
             refused += 1;
             continue;
         };
-        if path != [&b"DB"[..], b"u", b"data"] {
+        if file.path != [&b"DB"[..], b"u", b"data"] {
             continue;
         }
         taken += 1;
@@ -157,7 +232,7 @@ fn a_damaged_file_is_refused_or_reads_as_the_script_does() {
             .unwrap_or_else(|e| panic!("taken, but Lua says {e}: {}", String::from_utf8_lossy(&b)));
         let ran = all(&s, "DB.u.data");
         s.run("NEW()").unwrap();
-        assert!(store::assign(s.lua(), &path, blob).unwrap());
+        assert!(store::assign(s.lua(), file).unwrap());
         assert_eq!(all(&s, "DB.u.data"), ran, "{}", String::from_utf8_lossy(&b));
     }
     assert!(
@@ -179,7 +254,7 @@ fn a_store_keeps_what_is_written_and_forgets_what_is_only_read() {
         t[4] = 'back' assert(t[4] == 'back') t[4] = nil assert(t[4] == nil)
         t[100] = nil assert(t[100] == nil)
         DataStore.seal(t)
-        assert(t[9] == t[9]) t[9].fac = 'H' collectgarbage() assert(t[9].fac == 'AH')
+        assert(t[9] == t[9] and t[9].fac == 'AH')
         t[9] = { fac = 'H' } collectgarbage() assert(t[9].fac == 'H')
         assert(t[3].lvl == '60')
         assert(not pcall(function() t[nil] = 1 end))
@@ -245,6 +320,9 @@ fn with_finds_the_records_a_loop_finds() {
             assert(table.concat(loop, ' ') == table.concat(DataStore.with(DB.u.data, 'U', key), ' '), key)
         end
         assert(table.concat(DataStore.with(DB.u.data, 'U', 5), ' ') == '7 9 50')
+        assert(table.concat(DataStore.with(DB.u.data, 'U', { 1046, 5, 5, 'x' }), ' ') == '7 9 50')
+        assert(table.concat(DataStore.with(DB.u.data, 'U', { 1, 5, 8 }), ' ') == '4 7 9 50')
+        assert(table.getn(DataStore.with(DB.u.data, 'U', {})) == 0)
         assert(DataStore.with({}, 'U', 5) == nil and DataStore.ids({}) == nil)
         "#,
     )
@@ -323,13 +401,13 @@ fn pfquests_own_files_read_as_the_script_makes_them() {
             crate::script::execute_buffer(plain.lua(), &src, "@x", |_| {}).unwrap();
             let ran = at.elapsed();
             let at = std::time::Instant::now();
-            let (path, blob) = parse::file(&src).unwrap();
+            let file = parse::file(&src).unwrap();
             println!(
                 "{db}: run {ran:?}, read {:?}, {} KB kept",
                 at.elapsed(),
-                blob.bytes() / 1024
+                file.blob.bytes() / 1024
             );
-            assert!(store::assign(stores.lua(), &path, blob).unwrap());
+            assert!(store::assign(stores.lua(), file).unwrap());
         }
         for t in ["data", "data-turtle"] {
             let t = format!("pfDB['{db}']['{t}']");

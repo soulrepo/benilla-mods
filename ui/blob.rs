@@ -1,4 +1,4 @@
-//! One data file's records, each encoded in a few bytes and built as a Lua table on request.
+//! Records encoded in a few bytes each and built as Lua tables on request.
 
 use mlua::benilla_lua::heap::Heap;
 use mlua::benilla_lua::Value;
@@ -8,9 +8,10 @@ const TRUE: u8 = 1;
 const DOUBLE: u8 = 2;
 const STRING: u8 = 3;
 const TABLE: u8 = 4;
-/// `DECIMAL + n`: a whole number over `10^n`, as a zigzag varint.
+/// `DECIMAL + n`: a whole number over `10^n`, as a zigzag varint; `n` is at most [`PLACES`].
 const DECIMAL: u8 = 5;
-const TENS: [f64; 5] = [1.0, 10.0, 100.0, 1000.0, 10000.0];
+pub const PLACES: usize = 4;
+const TENS: [f64; PLACES + 1] = [1.0, 10.0, 100.0, 1000.0, 10000.0];
 
 /// A constant other than a table.
 #[derive(Clone, Copy, Debug)]
@@ -21,47 +22,29 @@ pub enum Scalar {
     Str(u32),
 }
 
-/// The records by id, in id order.
-#[derive(Debug, Default)]
+/// One data file's records, by the place each starts at.
+#[derive(Debug)]
 pub struct Blob {
-    index: Vec<(i32, u32)>,
     data: Vec<u8>,
     strings: Vec<Box<[u8]>>,
 }
 
 impl Blob {
-    /// `records` in file order: of two with one id the later stands, as in a constructor.
-    pub fn new(mut records: Vec<(i32, u32)>, mut data: Vec<u8>, strings: Vec<Box<[u8]>>) -> Blob {
-        records.sort_by_key(|&(id, _)| id);
-        let mut index: Vec<(i32, u32)> = Vec::with_capacity(records.len());
-        for r in records {
-            match index.last_mut() {
-                Some(last) if last.0 == r.0 => *last = r,
-                _ => index.push(r),
-            }
-        }
-        index.shrink_to_fit();
+    pub fn new(mut data: Vec<u8>, strings: Vec<Box<[u8]>>) -> Blob {
         data.shrink_to_fit();
-        Blob {
-            index,
-            data,
-            strings,
-        }
-    }
-
-    pub fn ids(&self) -> impl Iterator<Item = i32> + '_ {
-        self.index.iter().map(|&(id, _)| id)
+        Blob { data, strings }
     }
 
     pub fn bytes(&self) -> usize {
-        self.index.capacity() * 8
-            + self.data.capacity()
-            + self.strings.iter().map(|s| s.len() + 16).sum::<usize>()
+        self.data.capacity() + self.strings.iter().map(|s| s.len() + 16).sum::<usize>()
     }
 
-    pub fn find(&self, id: i32) -> Option<usize> {
-        let i = self.index.binary_search_by_key(&id, |&(id, _)| id).ok()?;
-        Some(self.index[i].1 as usize)
+    /// The string `s` as the records name it, if any does.
+    pub fn string(&self, s: &[u8]) -> Option<u32> {
+        self.strings
+            .iter()
+            .position(|t| **t == *s)
+            .map(|i| i as u32)
     }
 
     /// Whether the value at `at` is the string `s`.
@@ -72,9 +55,12 @@ impl Blob {
         }
     }
 
-    /// The value at `at`, its tables laid out as a constructor in the file would lay them out.
-    pub fn build(&self, heap: &mut Heap, mut at: usize) -> Value {
-        self.value(heap, &mut at)
+    /// The value at `at`, its tables laid out as a constructor in the file would lay them out,
+    /// and the bytes it takes here.
+    pub fn build(&self, heap: &mut Heap, at: usize) -> (Value, usize) {
+        let mut end = at;
+        let v = self.value(heap, &mut end);
+        (v, end - at)
     }
 
     fn value(&self, heap: &mut Heap, at: &mut usize) -> Value {
@@ -102,19 +88,18 @@ impl Blob {
         Value::Table(t)
     }
 
-    /// Whether the record at `at` has a table under `field` that holds `key`.
-    pub fn has(&self, mut at: usize, field: &[u8], key: f64) -> bool {
+    /// Whether the record at `at` has a table under the string `field` that holds one of `keys`,
+    /// which are in order.
+    pub fn has(&self, mut at: usize, field: u32, keys: &[f64]) -> bool {
         let at = &mut at;
         if self.data[*at] != TABLE {
             return false;
         }
         *at += 1;
-        let (nh, na) = (self.varint(at), self.varint(at));
-        let _ = na;
+        let (nh, _) = (self.varint(at), self.varint(at));
         let mut found = false;
         for _ in 0..nh {
-            let ours =
-                matches!(self.scalar(at), Scalar::Str(s) if &*self.strings[s as usize] == field);
+            let ours = matches!(self.scalar(at), Scalar::Str(s) if s == field);
             if !ours || self.data[*at] != TABLE {
                 self.skip(at);
                 // A later entry of one name replaces the earlier.
@@ -123,9 +108,13 @@ impl Blob {
             }
             *at += 1;
             let (nh, na) = (self.varint(at), self.varint(at));
-            found = key.fract() == 0.0 && key >= 1.0 && key <= f64::from(na);
+            found = keys
+                .iter()
+                .any(|k| k.fract() == 0.0 && *k >= 1.0 && *k <= f64::from(na));
             for _ in 0..nh {
-                found |= matches!(self.scalar(at), Scalar::Num(n) if n == key);
+                if let Scalar::Num(n) = self.scalar(at) {
+                    found |= keys.binary_search_by(|k| k.total_cmp(&n)).is_ok();
+                }
                 self.skip(at);
             }
             for _ in 0..na {
@@ -199,6 +188,13 @@ pub fn put_varint(out: &mut Vec<u8>, mut v: u32) {
     out.push(v as u8);
 }
 
+/// `m / 10^places`, a decimal as the file writes it: at most nine digits, four of them places.
+/// Both are exact in a double, so their quotient is the number nearest the decimal.
+pub fn put_decimal(out: &mut Vec<u8>, m: i32, places: usize) {
+    out.push(DECIMAL + places as u8);
+    put_varint(out, ((m << 1) ^ (m >> 31)) as u32);
+}
+
 pub fn put_scalar(out: &mut Vec<u8>, s: Scalar) {
     match s {
         Scalar::Bool(b) => out.push(if b { TRUE } else { FALSE }),
@@ -207,16 +203,6 @@ pub fn put_scalar(out: &mut Vec<u8>, s: Scalar) {
             put_varint(out, i);
         }
         Scalar::Num(n) => {
-            for (i, ten) in TENS.iter().enumerate() {
-                let m = (n * ten).round();
-                if m.abs() < f64::from(1 << 30)
-                    && (f64::from(m as i32) / ten).to_bits() == n.to_bits()
-                {
-                    out.push(DECIMAL + i as u8);
-                    let m = m as i32;
-                    return put_varint(out, ((m << 1) ^ (m >> 31)) as u32);
-                }
-            }
             out.push(DOUBLE);
             out.extend_from_slice(&n.to_le_bytes());
         }

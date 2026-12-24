@@ -64,7 +64,7 @@ fn take_file(lua: &Lua, src: &[u8], name: &str) -> bool {
         return false;
     }
     match parse::file(src) {
-        Ok((path, blob)) => store::assign(lua, &path, blob).unwrap_or(false),
+        Ok(file) => store::assign(lua, file).unwrap_or(false),
         Err(why) => {
             eprintln!("datastore: {name} runs as a script: {why}");
             false

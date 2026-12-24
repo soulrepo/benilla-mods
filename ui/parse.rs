@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use super::blob::{put_scalar, put_table, Blob, Scalar};
+use super::blob::{put_decimal, put_scalar, put_table, Blob, Scalar, PLACES};
 
 /// The largest file read, and the deepest table in one.
 const MAX_BYTES: usize = 64 << 20;
@@ -12,8 +12,16 @@ const MAX_DEPTH: usize = 16;
 
 type R<T> = Result<T, String>;
 
-/// Where the file assigns, and what.
-pub fn file(src: &[u8]) -> R<(Vec<Vec<u8>>, Blob)> {
+/// What a data file holds.
+pub struct File {
+    /// The variable it assigns, a global's name and then the keys from there.
+    pub path: Vec<Vec<u8>>,
+    /// Each record's id and place in `blob`, in id order.
+    pub records: Vec<(i32, u32)>,
+    pub blob: Blob,
+}
+
+pub fn file(src: &[u8]) -> R<File> {
     if src.len() > MAX_BYTES {
         return Err(format!("{} bytes, more than {MAX_BYTES}", src.len()));
     }
@@ -47,7 +55,11 @@ pub fn file(src: &[u8]) -> R<(Vec<Vec<u8>>, Blob)> {
     while !p.closes()? {
         p.expect(b'[')?;
         p.blank()?;
-        let id = p.number()?;
+        let id = match p.decimal() {
+            Some((m, 0)) => f64::from(m),
+            Some(_) => return Err(p.error("an id that is no whole number")),
+            None => p.number()?,
+        };
         let id = mlua::benilla_lua::table::num_to_int(id)
             .ok_or_else(|| p.error("an id that is no whole number"))?;
         p.expect(b']')?;
@@ -67,7 +79,15 @@ pub fn file(src: &[u8]) -> R<(Vec<Vec<u8>>, Blob)> {
     if p.at != src.len() {
         return Err(p.error("more than one assignment"));
     }
-    Ok((path, Blob::new(records, data, p.strings)))
+    // Of two records with one id the later stands, as in a constructor.
+    records.reverse();
+    records.sort_by_key(|&(id, _)| id);
+    records.dedup_by_key(|&mut (id, _)| id);
+    Ok(File {
+        path,
+        records,
+        blob: Blob::new(data, p.strings),
+    })
 }
 
 struct Parser<'a> {
@@ -175,6 +195,33 @@ impl<'a> Parser<'a> {
         Ok(&self.src[from..self.at - 1])
     }
 
+    /// Past a decimal of at most nine digits, four of them places: its digits and its places.
+    /// `None`, and nothing passed, for any other number.
+    fn decimal(&mut self) -> Option<(i32, usize)> {
+        let rest = &self.src[self.at..];
+        let minus = rest.first() == Some(&b'-');
+        let (mut m, mut digits, mut point) = (0i32, 0, None);
+        let mut i = usize::from(minus);
+        loop {
+            match rest.get(i) {
+                Some(c @ b'0'..=b'9') if digits < 9 => {
+                    m = m * 10 + i32::from(c - b'0');
+                    digits += 1;
+                }
+                Some(b'.') if point.is_none() => point = Some(digits),
+                Some(b' ' | b',' | b';' | b'}' | b']' | b'\t' | b'\r' | b'\n') => break,
+                _ => return None,
+            }
+            i += 1;
+        }
+        let places = digits - point.unwrap_or(digits);
+        if digits == 0 || places > PLACES || (minus && m == 0) {
+            return None;
+        }
+        self.at += i;
+        Some((if minus { -m } else { m }, places))
+    }
+
     /// A decimal numeral, read as the client's Lua reads it (`strtod`, `0x741e39`).
     fn number(&mut self) -> R<f64> {
         let minus = self.peek() == Some(b'-');
@@ -199,6 +246,10 @@ impl<'a> Parser<'a> {
         if text.is_empty() || read.end != text.len() || read.erange || more {
             return Err(self.error("not a constant"));
         }
+        // 0 and -0 are one constant in Lua, the first the file has.
+        if minus && read.value == 0.0 {
+            return Err(self.error("a negative zero"));
+        }
         Ok(if minus { -read.value } else { read.value })
     }
 
@@ -222,12 +273,21 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn put(&mut self, out: &mut Vec<u8>) -> R<()> {
+        match self.decimal() {
+            Some((m, places)) => put_decimal(out, m, places),
+            None => {
+                let s = self.scalar()?;
+                put_scalar(out, s);
+            }
+        }
+        Ok(())
+    }
+
     fn value(&mut self, out: &mut Vec<u8>, depth: usize) -> R<()> {
         self.blank()?;
         if self.peek() != Some(b'{') {
-            let s = self.scalar()?;
-            put_scalar(out, s);
-            return Ok(());
+            return self.put(out);
         }
         if depth >= MAX_DEPTH {
             return Err(self.error("tables nested too deep"));
@@ -238,10 +298,9 @@ impl<'a> Parser<'a> {
             if self.peek() == Some(b'[') {
                 self.at += 1;
                 self.blank()?;
-                let key = self.scalar()?;
+                self.put(&mut keyed)?;
                 self.expect(b']')?;
                 self.expect(b'=')?;
-                put_scalar(&mut keyed, key);
                 self.value(&mut keyed, depth + 1)?;
                 nh += 1;
             } else {

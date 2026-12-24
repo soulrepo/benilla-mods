@@ -2,10 +2,10 @@
 //!
 //! A store's table is always empty itself, so every read and write comes here. A record is built
 //! when asked for and then kept, so a change to it stays, until the addon seals the store: from
-//! then on a newly built record lives as long as the addon holds it. What the addon writes is
-//! kept as it is, sealed or not.
+//! then on a newly built record lives as long as the addon holds it or it is among the last built.
+//! What the addon writes is kept as it is, sealed or not.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use mlua::benilla_lua::value::TableRef;
@@ -13,29 +13,37 @@ use mlua::benilla_lua::{Value as Raw, Vm};
 use mlua::{Error, Function, Lua, Table, Value};
 
 use super::blob::Blob;
-use super::id_of;
+use super::{id_of, parse};
 
 /// The value that deletes a record in a file merged over another.
 const DELETED: &[u8] = b"_";
 
-#[derive(Clone)]
-struct Layer {
-    blob: Rc<Blob>,
-    /// Merged over the layers under it: a [`DELETED`] record hides theirs.
-    patch: bool,
-    /// Records deleted from it before it was merged, which leaves the ones under it showing.
-    hide: HashSet<i32>,
+/// The records a sealed store holds on to: the last built, one to two times this much as encoded,
+/// some six times that in Lua.
+const HELD: usize = 256 << 10;
+
+/// Where a record is read from.
+#[derive(Clone, Copy)]
+struct Place {
+    id: i32,
+    blob: u32,
+    at: u32,
 }
 
 struct Store {
-    /// The table's metatable, by which it is known; rooted, as the next two are.
+    /// The table's metatable, by which it is known; rooted, as the next three are.
     meta: TableRef,
     /// What the addon wrote, and what it read before the seal.
     kept: TableRef,
     /// What it read since, held weakly.
     recent: TableRef,
-    layers: Vec<Layer>,
-    gone: HashSet<i32>,
+    /// Two lists of what it read last, the newer first, which hold it strongly.
+    held: TableRef,
+    /// Records in the newer list, and their size as encoded.
+    newer: (usize, usize),
+    /// The files' records in id order, without those the addon has written or deleted.
+    places: Vec<Place>,
+    blobs: Vec<Rc<Blob>>,
     sealed: bool,
 }
 
@@ -43,60 +51,93 @@ struct Store {
 pub struct Stores {
     all: Vec<Store>,
     /// The file being assigned, for `adopt`.
-    pending: Option<Blob>,
+    pending: Option<parse::File>,
 }
 
 impl Store {
-    /// The layer and place record `id` is read from.
-    fn find(&self, id: i32) -> Option<(&Blob, usize)> {
-        if self.gone.contains(&id) {
-            return None;
-        }
-        let (layer, at) = self
-            .layers
-            .iter()
-            .rev()
-            .filter(|l| !l.hide.contains(&id))
-            .find_map(|l| Some((l, l.blob.find(id)?)))?;
-        (!layer.patch || !layer.blob.is_string(at, DELETED)).then_some((&layer.blob, at))
+    fn place(&self, id: i32) -> Result<usize, usize> {
+        self.places.binary_search_by_key(&id, |p| p.id)
     }
 
-    fn ids(&self) -> BTreeSet<i32> {
-        let mut ids: BTreeSet<i32> = self.layers.iter().flat_map(|l| l.blob.ids()).collect();
-        ids.retain(|&id| self.find(id).is_some());
-        ids
-    }
-
-    fn get(&self, vm: &mut Vm, key: Raw) -> Raw {
-        let kept = vm.heap.table(self.kept).get(key);
-        if !kept.is_nil() {
-            return kept;
+    fn get(&mut self, vm: &mut Vm, key: Raw) -> mlua::Result<Raw> {
+        for t in [self.kept, self.recent] {
+            let had = vm.heap.table(t).get(key);
+            if !had.is_nil() {
+                return Ok(had);
+            }
         }
-        let Some((blob, at)) = id_of(key).and_then(|id| self.find(id)) else {
-            return Raw::Nil;
+        let Some(Ok(i)) = id_of(key).map(|id| self.place(id)) else {
+            return Ok(Raw::Nil);
         };
-        let recent = vm.heap.table(self.recent).get(key);
-        if !recent.is_nil() {
-            return recent;
+        let p = self.places[i];
+        let (v, size) = self.blobs[p.blob as usize].build(&mut vm.heap, p.at as usize);
+        if v.as_table().is_none() {
+            return Ok(v);
         }
-        let v = blob.build(&mut vm.heap, at);
-        if v.as_table().is_some() {
-            let into = if self.sealed { self.recent } else { self.kept };
-            // The key found a record, so it is a number.
-            let _ = vm.heap.table_mut(into).set(key, v);
+        if !self.sealed {
+            put(vm, self.kept, key, v)?;
+            return Ok(v);
         }
-        v
+        put(vm, self.recent, key, v)?;
+        let (one, two) = (Raw::Num(1.0), Raw::Num(2.0));
+        let mut newer = vm.heap.table(self.held).get(one);
+        if self.newer.1 > HELD || newer.is_nil() {
+            put(vm, self.held, two, newer)?;
+            newer = Raw::Table(vm.heap.new_table(0, 0));
+            put(vm, self.held, one, newer)?;
+            self.newer = (0, 0);
+        }
+        self.newer = (self.newer.0 + 1, self.newer.1 + size);
+        if let Some(list) = newer.as_table() {
+            put(vm, list, Raw::Num(self.newer.0 as f64), v)?;
+        }
+        Ok(v)
     }
 
     fn set(&mut self, vm: &mut Vm, key: Raw, v: Raw) -> mlua::Result<()> {
-        let id = id_of(key);
-        if v.is_nil() {
-            self.gone.extend(id);
-            if vm.heap.table(self.kept).get(key).is_nil() {
-                return Ok(());
+        if let Some(Ok(i)) = id_of(key).map(|id| self.place(id)) {
+            self.places.remove(i);
+        }
+        for (t, v) in [(self.recent, Raw::Nil), (self.kept, v)] {
+            if !v.is_nil() || !vm.heap.table(t).get(key).is_nil() {
+                put(vm, t, key, v)?;
             }
         }
-        put(vm, self.kept, key, v)
+        Ok(())
+    }
+
+    fn is_deleted(&self, p: Place) -> bool {
+        self.blobs[p.blob as usize].is_string(p.at as usize, DELETED)
+    }
+
+    /// The files' records of `over` in place of this one's.
+    fn lay_over(&mut self, vm: &mut Vm, over: &[Place], blobs: &[Rc<Blob>]) -> mlua::Result<()> {
+        for t in [self.kept, self.recent] {
+            for (k, _) in pairs_of(vm, t) {
+                let covered =
+                    id_of(k).is_some_and(|id| over.binary_search_by_key(&id, |p| p.id).is_ok());
+                if covered {
+                    put(vm, t, k, Raw::Nil)?;
+                }
+            }
+        }
+        let first = self.blobs.len() as u32;
+        self.blobs.extend_from_slice(blobs);
+        let mut all: Vec<Place> = over
+            .iter()
+            .map(|p| Place {
+                blob: p.blob + first,
+                ..*p
+            })
+            .collect();
+        all.append(&mut self.places);
+        // Stable: of two with one id, over's comes first and stays.
+        all.sort_by_key(|p| p.id);
+        all.dedup_by_key(|p| p.id);
+        all.retain(|&p| p.blob < first || !self.is_deleted(p));
+        all.shrink_to_fit();
+        self.places = all;
+        Ok(())
     }
 }
 
@@ -146,33 +187,17 @@ impl Stores {
         let mut written = over;
         if let Some(o) = o {
             written = self.all[o].kept;
+            let places = self.all[o].places.clone();
             if let Some(b) = b {
-                let mut layers = self.all[o].layers.clone();
-                for l in &mut layers {
-                    l.patch = true;
-                    l.hide.extend(&self.all[o].gone);
-                }
-                let store = &mut self.all[b];
-                let lands = |id: i32| {
-                    layers
-                        .iter()
-                        .any(|l| !l.hide.contains(&id) && l.blob.find(id).is_some())
-                };
-                store.gone.retain(|&id| !lands(id));
-                for (k, _) in pairs_of(vm, store.kept) {
-                    if id_of(k).is_some_and(lands) {
-                        put(vm, store.kept, k, Raw::Nil)?;
-                    }
-                }
-                store.layers.extend(layers);
-                for (k, _) in pairs_of(vm, store.recent) {
-                    put(vm, store.recent, k, Raw::Nil)?;
-                }
+                let blobs = self.all[o].blobs.clone();
+                self.all[b].lay_over(vm, &places, &blobs)?;
             } else {
-                for id in self.all[o].ids() {
-                    let key = Raw::Num(f64::from(id));
-                    let v = self.all[o].get(vm, key);
-                    let v = if is_deleted(vm, v) { Raw::Nil } else { v };
+                for p in places {
+                    let key = Raw::Num(f64::from(p.id));
+                    let v = match self.all[o].is_deleted(p) {
+                        true => Raw::Nil,
+                        false => self.all[o].get(vm, key)?,
+                    };
                     put(vm, base, key, v)?;
                 }
             }
@@ -187,32 +212,30 @@ impl Stores {
         Ok(())
     }
 
-    /// The ids of the records that hold `key` in their table `field`.
-    fn with(&self, vm: &mut Vm, store: usize, field: &[u8], key: Raw) -> BTreeSet<i32> {
+    /// The ids of the records that hold one of `keys`, which are in order, in their table `field`.
+    fn with(&self, vm: &mut Vm, store: usize, field: &[u8], keys: &[f64]) -> BTreeSet<i32> {
         let store = &self.all[store];
+        let names: Vec<Option<u32>> = store.blobs.iter().map(|b| b.string(field)).collect();
+        let mut found: BTreeSet<i32> = store
+            .places
+            .iter()
+            .filter(|p| {
+                names[p.blob as usize]
+                    .is_some_and(|name| store.blobs[p.blob as usize].has(p.at as usize, name, keys))
+            })
+            .map(|p| p.id)
+            .collect();
         let name = vm.str(field);
-        let mut found = BTreeSet::new();
-        if let Some(n) = key.as_num() {
-            for (i, l) in store.layers.iter().enumerate() {
-                for id in l.blob.ids() {
-                    let Some(at) = l.blob.find(id).filter(|&at| l.blob.has(at, field, n)) else {
-                        continue;
-                    };
-                    let covered = store.layers[i + 1..]
-                        .iter()
-                        .any(|u| !u.hide.contains(&id) && u.blob.find(id).is_some());
-                    if !covered && store.find(id).is_some_and(|(_, seen)| seen == at) {
-                        found.insert(id);
-                    }
-                }
-            }
-        }
         for (k, v) in pairs_of(vm, store.kept) {
             let Some(id) = id_of(k) else { continue };
             let t = v
                 .as_table()
                 .and_then(|r| vm.heap.table(r).get(name).as_table());
-            if t.is_some_and(|t| !vm.heap.table(t).get(key).is_nil()) {
+            let has = |t| {
+                keys.iter()
+                    .any(|&n| !vm.heap.table(t).get(Raw::Num(n)).is_nil())
+            };
+            if t.is_some_and(has) {
                 found.insert(id);
             } else {
                 found.remove(&id);
@@ -245,7 +268,7 @@ pub fn install(lua: &Lua, api: &Table) -> mlua::Result<()> {
     lua.set_named_registry_value(
         INDEX,
         lua.create_app_function_mut::<Stores, _>("DataStore.index", |stores, vm, nargs| {
-            let v = stores.own(vm, nargs)?.get(vm, vm.arg(nargs, 1));
+            let v = stores.own(vm, nargs)?.get(vm, vm.arg(nargs, 1))?;
             vm.push(v);
             Ok(1)
         })?,
@@ -261,28 +284,31 @@ pub fn install(lua: &Lua, api: &Table) -> mlua::Result<()> {
     lua.set_named_registry_value(
         ADOPT,
         lua.create_app_function_mut::<Stores, _>("DataStore.adopt", |stores, vm, nargs| {
-            let blob = stores
+            let file = stores
                 .pending
                 .take()
                 .ok_or_else(|| Error::runtime("no data"))?;
-            let [meta, kept, recent] = [
+            let [meta, kept, recent, held] = [
                 table_arg(vm, nargs, 0)?,
                 table_arg(vm, nargs, 1)?,
                 table_arg(vm, nargs, 2)?,
+                table_arg(vm, nargs, 3)?,
             ];
-            for t in [meta, kept, recent] {
+            for t in [meta, kept, recent, held] {
                 vm.root(Raw::Table(t));
             }
             stores.all.push(Store {
                 meta,
                 kept,
                 recent,
-                layers: vec![Layer {
-                    blob: Rc::new(blob),
-                    patch: false,
-                    hide: HashSet::new(),
-                }],
-                gone: HashSet::new(),
+                held,
+                newer: (0, 0),
+                places: file
+                    .records
+                    .iter()
+                    .map(|&(id, at)| Place { id, blob: 0, at })
+                    .collect(),
+                blobs: vec![Rc::new(file.blob)],
                 sealed: false,
             });
             Ok(0)
@@ -298,7 +324,7 @@ pub fn install(lua: &Lua, api: &Table) -> mlua::Result<()> {
                 vm.push(Raw::Nil);
                 return Ok(1);
             };
-            let mut ids = stores.all[i].ids();
+            let mut ids: BTreeSet<i32> = stores.all[i].places.iter().map(|p| p.id).collect();
             let mut others = Vec::new();
             for (k, _) in pairs_of(vm, stores.all[i].kept) {
                 match id_of(k) {
@@ -336,8 +362,8 @@ pub fn install(lua: &Lua, api: &Table) -> mlua::Result<()> {
             Ok(0)
         })?,
     )?;
-    // with(t, field, key): the ids of a store's records where record[field][key] is set, in
-    // order; nil for any other table.
+    // with(t, field, key): the ids of a store's records where record[field][key] is set, for one
+    // key or any of a list, in order; nil for any other table.
     api.raw_set(
         "with",
         lua.create_app_function_mut::<Stores, _>("DataStore.with", |stores, vm, nargs| {
@@ -351,7 +377,19 @@ pub fn install(lua: &Lua, api: &Table) -> mlua::Result<()> {
                 .as_str()
                 .map(|s| vm.heap.str(s).to_vec())
                 .ok_or_else(|| Error::runtime("bad argument #2 (string expected)"))?;
-            let ids = stores.with(vm, i, &field, vm.arg(nargs, 2));
+            let key = vm.arg(nargs, 2);
+            let mut keys: Vec<f64> = match key.as_table() {
+                Some(t) => pairs_of(vm, t)
+                    .iter()
+                    .filter_map(|(_, v)| v.as_num())
+                    .collect(),
+                None => key.as_num().into_iter().collect(),
+            };
+            keys.retain(|k| !k.is_nan());
+            // No -0, which equals 0 and sorts before it.
+            keys.iter_mut().for_each(|k| *k += 0.0);
+            keys.sort_by(f64::total_cmp);
+            let ids = stores.with(vm, i, &field, &keys);
             push_list(vm, ids.into_iter().map(|id| Raw::Num(f64::from(id))))
         })?,
     )?;
@@ -360,12 +398,14 @@ pub fn install(lua: &Lua, api: &Table) -> mlua::Result<()> {
         "usage",
         lua.create_app_function_mut::<Stores, _>("DataStore.usage", |stores, vm, _| {
             let mut blobs: Vec<&Rc<Blob>> = Vec::new();
-            for l in stores.all.iter().flat_map(|s| &s.layers) {
-                if !blobs.iter().any(|b| Rc::ptr_eq(b, &l.blob)) {
-                    blobs.push(&l.blob);
+            for l in stores.all.iter().flat_map(|s| &s.blobs) {
+                if !blobs.iter().any(|b| Rc::ptr_eq(b, l)) {
+                    blobs.push(l);
                 }
             }
-            let bytes: usize = blobs.iter().map(|b| b.bytes()).sum();
+            let places: usize = stores.all.iter().map(|s| s.places.capacity()).sum();
+            let bytes =
+                places * size_of::<Place>() + blobs.iter().map(|b| b.bytes()).sum::<usize>();
             vm.push(Raw::Num(blobs.len() as f64));
             vm.push(Raw::Num((bytes / 1024) as f64));
             Ok(2)
@@ -374,10 +414,10 @@ pub fn install(lua: &Lua, api: &Table) -> mlua::Result<()> {
     Ok(())
 }
 
-/// Assign a store over `blob` to the variable `path` names; `false`, nothing done, when a table on
+/// Assign a store over the file's records to the variable it names; `false`, nothing done, when a table on
 /// the way to it is not there.
-pub fn assign(lua: &Lua, path: &[Vec<u8>], blob: Blob) -> mlua::Result<bool> {
-    let Some((last, way)) = path.split_last() else {
+pub fn assign(lua: &Lua, file: parse::File) -> mlua::Result<bool> {
+    let Some((last, way)) = file.path.split_last() else {
         return Ok(false);
     };
     let mut into = lua.globals();
@@ -388,11 +428,8 @@ pub fn assign(lua: &Lua, path: &[Vec<u8>], blob: Blob) -> mlua::Result<bool> {
         }
     }
     let (table, meta) = (lua.create_table()?, lua.create_table()?);
-    let (kept, recent, weak) = (
-        lua.create_table()?,
-        lua.create_table()?,
-        lua.create_table()?,
-    );
+    let (kept, recent) = (lua.create_table()?, lua.create_table()?);
+    let (weak, held) = (lua.create_table()?, lua.create_table()?);
     weak.raw_set("__mode", "v")?;
     recent.set_metatable(Some(weak))?;
     meta.raw_set("__index", lua.named_registry_value::<Function>(INDEX)?)?;
@@ -401,12 +438,13 @@ pub fn assign(lua: &Lua, path: &[Vec<u8>], blob: Blob) -> mlua::Result<bool> {
         lua.named_registry_value::<Function>(NEWINDEX)?,
     )?;
     meta.raw_set("__metatable", false)?;
+    let last = lua.create_string(last)?;
     lua.app_data_mut::<Stores>()
         .ok_or_else(|| Error::runtime("no data stores"))?
-        .pending = Some(blob);
+        .pending = Some(file);
     lua.named_registry_value::<Function>(ADOPT)?
-        .call::<()>((meta.clone(), kept, recent))?;
+        .call::<()>((meta.clone(), kept, recent, held))?;
     table.set_metatable(Some(meta))?;
-    into.set(lua.create_string(last)?, table)?;
+    into.set(last, table)?;
     Ok(true)
 }
