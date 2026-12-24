@@ -26,6 +26,8 @@ struct CharCvars {
     applied: Option<(sections::Identity, Vec<String>)>,
     /// The reader waits for the section to settle.
     held: bool,
+    /// A cvar changed since the live values were last compared with the applied ones.
+    stale: bool,
 }
 
 pub(crate) fn build(app: &mut App) {
@@ -74,14 +76,17 @@ fn apply(cvars: &mut crate::cvars::Cvars, id: &sections::Identity) -> Vec<String
 }
 
 fn step(
-    mut state: ResMut<CharCvars>,
+    state: ResMut<CharCvars>,
     mut cvars: Option<ResMut<crate::cvars::Cvars>>,
     data: Option<Res<AccountData>>,
     roster: Option<Res<crate::glue_session::roster::Roster>>,
 ) {
-    let (Some(cvars), Some(data)) = (cvars.as_deref_mut(), data) else {
+    // Not `as_deref_mut`, which marks the table changed for every reader each frame.
+    let (Some(cvars), Some(data)) = (cvars.as_mut(), data) else {
         return;
     };
+    let state = state.into_inner();
+    state.stale |= cvars.is_changed();
     if !state.owned {
         for (name, _) in CHAR_CVARS {
             cvars.own_for_session(name, None);
@@ -106,7 +111,7 @@ fn step(
         state.held = false;
         state.applied = Some((id.clone(), apply(cvars, &id)));
     }
-    if state.held || data.pending(SECTION) {
+    if !state.stale || state.held || data.pending(SECTION) {
         return;
     }
     let Some((for_id, last)) = state.applied.as_mut() else {
@@ -116,6 +121,7 @@ fn step(
         return;
     }
     let now = live(cvars);
+    state.stale = false;
     if now == *last {
         return;
     }
