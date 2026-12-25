@@ -1,4 +1,4 @@
-From b4a9d0872c9308a31112bb6f06530c084c92e1cb Mon Sep 17 00:00:00 2001
+From ed1eb524e975eabe3e6fbe36642c8d247c52535f Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 12:02:11 +0100
 Subject: [PATCH] octo/classicapi: Lua 5.1's hex number literals (0x1F)
@@ -41,10 +41,10 @@ index 8846442b7..db7ce8be5 100644
          if self.ch() == b'.' as i32 {
              self.buff.push(b'.');
 diff --git a/crates/benilla-lua/src/lib.rs b/crates/benilla-lua/src/lib.rs
-index 7588ac194..ae5850848 100644
+index fab962315..255f7549a 100644
 --- a/crates/benilla-lua/src/lib.rs
 +++ b/crates/benilla-lua/src/lib.rs
-@@ -261,7 +261,8 @@ mod tests {
+@@ -263,7 +263,8 @@ mod tests {
          assert!(check(b"--[==[ x = 1 ]==]", b"=t").is_ok());
          assert!(check(b"--[[ a [[ b ]] c ]] x = 1", b"=t").is_ok());
          assert!(check(b"x = 'a\rb'", b"=t").is_ok());
@@ -55,5 +55,5 @@ index 7588ac194..ae5850848 100644
          assert_eq!(err("x = 1\ry = +"), "t:1: unexpected symbol near `+'");
          assert_eq!(err("x = 1\r\ny = +"), "t:2: unexpected symbol near `+'");
 -- 
-2.56.1
+2.98.0
 

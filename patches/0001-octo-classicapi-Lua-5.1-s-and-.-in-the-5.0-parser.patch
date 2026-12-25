@@ -1,4 +1,4 @@
-From 1a99b3d2685ae72cd6a5991a96b426a08ff88afe Mon Sep 17 00:00:00 2001
+From 76928e85212af7e653914cf04df5edeb31e1c847 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 10:26:32 +0100
 Subject: [PATCH] octo/classicapi: Lua 5.1's # and ... in the 5.0 parser
@@ -86,5 +86,5 @@ index 1e9f611e9..7be00bf14 100644
          let mut op = getbinopr(self.tok());
          while let Some(o) = op {
 -- 
-2.56.1
+2.98.0
 

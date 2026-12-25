@@ -1,4 +1,4 @@
-From ce90af762a6aa4cd491e0b101c26d352b7e56b24 Mon Sep 17 00:00:00 2001
+From 34e0cfb1e3cf446a45b0df2f67ed123fc5d31658 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 18:47:37 +0100
 Subject: [PATCH] octo/classicapi: XML function= handlers and atlas= textures
@@ -53,5 +53,5 @@ index 37a975073..595b28368 100644
              if let Err(e) = crate::script::load_blend_mode(self.lua, wrapper, mode) {
                  self.report.fault(format!("{dbg}: region alphaMode: {e}"));
 -- 
-2.56.1
+2.98.0
 

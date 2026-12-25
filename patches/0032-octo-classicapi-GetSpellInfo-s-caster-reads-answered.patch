@@ -1,4 +1,4 @@
-From 81e7f7afda29bb09f25f2b16ec89ccef708fb9f5 Mon Sep 17 00:00:00 2001
+From b6dd3aa45efb634574694439cf8b20317d4b0f7c Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 7 Dec 2026 12:26:36 +0100
 Subject: [PATCH] octo/classicapi: GetSpellInfo's caster reads, answered at the
@@ -24,5 +24,5 @@ index 3a8e2cf16..ed1228248 100644
          battlefield: crate::ui_battlefield::BattlefieldLive<'static, 'static>,
          /// A unit's position for the world map, as `GetPlayerMapPosition` reads it, and the
 -- 
-2.56.1
+2.98.0
 

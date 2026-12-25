@@ -1,4 +1,4 @@
-From 09fc5a91868bcc572c6222cb7f22caf351e6319f Mon Sep 17 00:00:00 2001
+From 332d738e0155e0ebb5bd675094f2fc5590b21156 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 18:40:01 +0100
 Subject: [PATCH] octo/classicapi: the world cursor's classifier is
@@ -32,5 +32,5 @@ index d7157f755..33476d0e3 100644
      hovered: &Hovered,
      hovered_object: &HoveredObject,
 -- 
-2.56.1
+2.98.0
 

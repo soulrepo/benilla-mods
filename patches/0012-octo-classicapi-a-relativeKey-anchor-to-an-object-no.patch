@@ -1,4 +1,4 @@
-From ca2ec049da3cee50b4d78ef15a9c905a22babca1 Mon Sep 17 00:00:00 2001
+From 614acd8e420ed5082d28cdf637d0211da9dff417 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 16:20:29 +0100
 Subject: [PATCH] octo/classicapi: a relativeKey anchor to an object not built
@@ -43,7 +43,7 @@ index 696a1e126..b07ba60c6 100644
          }
      }
 diff --git a/crates/benilla-ui/src/loader/mod.rs b/crates/benilla-ui/src/loader/mod.rs
-index 23f240909..33647c5e3 100644
+index b57c46d43..e68a67ddd 100644
 --- a/crates/benilla-ui/src/loader/mod.rs
 +++ b/crates/benilla-ui/src/loader/mod.rs
 @@ -107,6 +107,7 @@ pub fn load_into_under(
@@ -62,7 +62,7 @@ index 23f240909..33647c5e3 100644
      };
  
      let (own_name, parent_name) = loader.frame_names(wrapper);
-@@ -263,6 +265,10 @@ struct Loader<'a> {
+@@ -314,6 +316,10 @@ struct Loader<'a> {
      pub(super) report: LoadReport,
      /// Warn-once keys.
      pub(super) warned: HashSet<String>,
@@ -73,7 +73,7 @@ index 23f240909..33647c5e3 100644
  }
  
  /// The nodes an element's `LoadXML` reads, in the order it reads them: the reference merges no
-@@ -953,6 +959,9 @@ impl Loader<'_> {
+@@ -1004,6 +1010,9 @@ impl Loader<'_> {
              }
          }
  
@@ -83,7 +83,7 @@ index 23f240909..33647c5e3 100644
          // 4 · this frame's OnLoad, now that its subtree is complete (bottom-up).
          if let Some(func) = onload {
              self.fire_onload(wrapper, &func, dbg_name);
-@@ -1017,6 +1026,21 @@ impl Loader<'_> {
+@@ -1068,6 +1077,21 @@ impl Loader<'_> {
      /// `0x76c700`), so a target not yet built is a miss, logged as spelled (`0x878440`, at
      /// `0x76796d`), and the anchor dropped (`0x76797b`); the object itself (`0x878420`,
      /// `0x76797d`) is logged and skipped too. Nothing retries it.
@@ -106,5 +106,5 @@ index 23f240909..33647c5e3 100644
          let rel: Value = match (&d.rel_obj, d.args.1.as_deref()) {
              (Some(obj), _) => Value::Table(obj.clone()),
 -- 
-2.56.1
+2.98.0
 

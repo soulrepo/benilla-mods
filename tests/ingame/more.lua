@@ -1,0 +1,122 @@
+-- The ClassicAPI functions no installed addon calls: colours, dates, coins, hex, CVars, spell
+-- facts, the spell book's tabs, the quest log, units, creature tables.
+
+listen("CHAT_MSG_SYSTEM")
+
+local function raises(label, usage, f, a)
+    local ok, err = pcall(f, a)
+    check(label, not ok and string.find(tostring(err), usage, 1, true), err)
+end
+
+test("C_DateAndTime: the calendar", {
+    function()
+        local D = C_DateAndTime
+        local d = { year = 2024, month = 2, monthDay = 28, weekday = 4, hour = 23, minute = 30 }
+        local n = D.AdjustTimeByDays(d, 2)
+        check_eq("leap day passed", n.month .. "/" .. n.monthDay, "3/1")
+        n = D.AdjustTimeByMinutes(d, 45)
+        check_eq("over midnight", n.monthDay .. " " .. n.hour .. ":" .. n.minute, "29 0:15")
+        check_eq("earlier first", D.CompareCalendarTime(d, n), 1)
+        check_eq("same", D.CompareCalendarTime(d, d), 0)
+        local now = D.GetCurrentCalendarTime()
+        local h, m = GetGameTime()
+        check("the realm clock", now.hour == h and math.abs(now.minute - m) <= 1, now, h, m)
+        local s = D.GetSecondsUntilDailyReset()
+        check("reset within a day", s and s >= 0 and s <= 86400, s)
+    end,
+})
+
+test("colours, coins, hex, edit distance", {
+    function()
+        check_eq("hex", C_EncodingUtil.EncodeHex("Az"), "417a")
+        check_eq("back", C_EncodingUtil.DecodeHex("417a"), "Az")
+        check_eq("distance", CalculateStringEditDistance("kitten", "sitting"), 3)
+        info("coins", GetCoinText(12345, ", "))
+        check("coins", string.find(GetCoinText(12345, ", "), "45"), GetCoinText(12345, ", "))
+        check_eq("wrapped", C_ColorUtil.WrapTextInColorCode("a", "ff112233"), "|cff112233a|r")
+    end,
+})
+
+test("C_CVar.GetCVarInfo", {
+    function()
+        local v, d, account = C_CVar.GetCVarInfo("MasterVolume")
+        check("a value and a default", type(v) == "string" and type(d) == "string", v, d)
+        check_eq("account", account, false)
+        check_eq("none", C_CVar.GetCVarInfo("noSuchCVar"), nil)
+        check_eq("exists", C_CVar.DoesCVarExist("MasterVolume"), true)
+        check_eq("does not", C_CVar.DoesCVarExist("noSuchCVar"), false)
+        check_eq("loaded", C_CVar.AreCVarsLoaded(), true)
+        raises("usage", "Usage: C_CVar.GetCVarInfo", C_CVar.GetCVarInfo)
+    end,
+})
+
+test("SendSystemMessage", {
+    mark(),
+    function() SendSystemMessage("octo system line") end,
+    expect("said", "CHAT_MSG_SYSTEM", function(e) return e[1] == "octo system line" end, 3),
+})
+
+test("spell facts and the spell book", {
+    function()
+        check_eq("self buff", C_Spell.IsSelfBuff(168), true)        -- Frost Armor
+        check_eq("not one", C_Spell.IsSelfBuff(133), false)
+        check_eq("wand", C_Spell.IsRangedAutoAttackSpell(5019), true)
+        check_eq("no reagent", C_Spell.GetSpellCastCount(133), 0)
+        local tabs = C_SpellBook.GetNumSpellBookSkillLines()
+        check_eq("tabs", tabs, GetNumSpellTabs())
+        for i = 1, tabs do
+            local t = C_SpellBook.GetSpellBookSkillLineInfo(i)
+            local name, _, offset, count = GetSpellTabInfo(i)
+            check_eq("name " .. i, t.name, name)
+            if count > 0 then
+                check_eq("line of its first", C_SpellBook.GetSpellBookItemSkillLineIndex(offset + 1), i)
+            end
+        end
+        check_eq("no such tab", C_SpellBook.GetSpellBookSkillLineInfo(tabs + 1), nil)
+    end,
+})
+
+test("the quest log rows", {
+    function()
+        check_eq("past the end", C_QuestLog.GetInfo(GetNumQuestLogEntries() + 1), nil)
+        check_eq("not held", C_QuestLog.GetLogIndexForQuestID(1), nil)
+        raises("usage", "Usage: GetLogIndexForQuestID(questID)", C_QuestLog.GetLogIndexForQuestID)
+        for i = 1, GetNumQuestLogEntries() do
+            local q = C_QuestLog.GetInfo(i)
+            if not q.isHeader then check_eq("found " .. i, C_QuestLog.GetLogIndexForQuestID(q.questID), i) end
+        end
+    end,
+})
+
+test("creature tables", {
+    function()
+        check_eq("wolf", C_CreatureInfo.GetCreatureFamilyInfo(1).name, "Wolf")
+        check_eq("beast", C_CreatureInfo.GetCreatureTypeInfo(1).name, "Beast")
+        check("ids", table.getn(C_CreatureInfo.GetCreatureTypeIDs()) >= 10)
+        check("families", table.getn(C_CreatureInfo.GetCreatureFamilyIDs()) >= 20)
+        check_eq("none", C_CreatureInfo.GetCreatureFamilyInfo(9999), nil)
+    end,
+})
+
+test("units", {
+    target_mob(),
+    function()
+        local f = UnitFacing("player")
+        check("facing", f and f >= 0 and f < 6.2832, f)
+        check_eq("not a pet", UnitIsPet("target"), false)
+        check_eq("not a minion", UnitIsMinion("target"), false)
+        check_eq("no owner", UnitOwnerGUID("target"), nil)
+        check_eq("targetable", IsUnitUntargetable("target"), false)
+        info("family", UnitCreatureFamilyID("target"))
+        raises("usage", 'Usage: UnitFacing("unit")', UnitFacing)
+        local _, guid = UnitExists("target")
+        local entry = guid and tonumber(string.sub(guid, 7, 12), 16)
+        if entry then
+            local x, y, d = ClosestUnitPosition(entry)
+            check("the nearest of its kind", x and y and d < 100, entry, x, y, d)
+            local c = C_CreatureInfo.GetCreatureInfoByID(entry)
+            check_eq("its record", c and c.name, UnitName("target"))
+        end
+        check_eq("none held", ClosestUnitPosition(16777214), nil)
+    end,
+})

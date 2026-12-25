@@ -1,4 +1,4 @@
-From a4f45d485145a1a1f127754015a7cad98f1827c0 Mon Sep 17 00:00:00 2001
+From 4e3f02319f7a4081df85a36d9a88ef762ffbd02b Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 20:37:23 +0100
 Subject: [PATCH] octo/classicapi: the motion chain settles before the
@@ -141,5 +141,5 @@ index 6aa1ff61b..c4279a55d 100644
  
      /// `SetMouseFocus` (`0x764dc0`) with the `WorldFrame`, which the freelook entry calls after
 -- 
-2.56.1
+2.98.0
 

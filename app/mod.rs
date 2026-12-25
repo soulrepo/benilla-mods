@@ -14,6 +14,7 @@ mod combatfile;
 mod combatlog;
 mod loads;
 mod loot;
+mod more;
 mod options;
 mod plates;
 mod player;
@@ -101,6 +102,8 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
                 range: spells.ranges.get(d.range_index).map(|r| (r.min, r.max)),
                 reagents: d.reagents.iter().filter(|r| r.0 != 0).copied().collect(),
                 attributes: d.attributes,
+                attributes_ex2: d.attributes_ex2,
+                dispel: d.dispel,
                 school_mask: 1 << d.school.min(6),
                 power: (d.power_type, d.mana_cost, d.mana_cost_pct),
                 active_icon: d.active_icon.clone(),

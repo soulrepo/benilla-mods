@@ -1,4 +1,4 @@
-From 085eba8af269d0e0f6a495de6c1031ee0b1dd50d Mon Sep 17 00:00:00 2001
+From c950e117476f4eb0217b3f50636f409633841790 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:24:51 +0100
 Subject: [PATCH] octo/classicapi: the colour hook on _G is passed over for a
@@ -17,7 +17,7 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>
  4 files changed, 95 insertions(+), 8 deletions(-)
 
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index 97ba75f98..58170979c 100644
+index 918632a94..1fc234b98 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
 @@ -215,6 +215,9 @@ pub struct Vm {
@@ -38,7 +38,7 @@ index 97ba75f98..58170979c 100644
              globals,
              registry,
              names,
-@@ -777,6 +781,31 @@ impl Vm {
+@@ -787,6 +791,31 @@ impl Vm {
          }
      }
  
@@ -70,7 +70,7 @@ index 97ba75f98..58170979c 100644
      /// Call `f`, protected and with no arguments, while each global in `globals` holds the value
      /// paired with it, read and written through the globals table's metamethods as
      /// `lua_getglobal` and `lua_setglobal` do; each one's earlier value is put back after the
-@@ -805,14 +834,14 @@ impl Vm {
+@@ -815,14 +844,14 @@ impl Vm {
          let base = self.top;
          let n = globals.len();
          let g = Value::Table(self.globals);
@@ -88,7 +88,7 @@ index 97ba75f98..58170979c 100644
              // for O(1) restore, cutting `_G` hash probes from 3N to N.
              for (i, &(k, v)) in globals.iter().enumerate() {
                  let gtbl = self.heap.table_mut(self.globals);
-@@ -866,7 +895,7 @@ impl Vm {
+@@ -876,7 +905,7 @@ impl Vm {
              }
          });
          let mut restored = Ok(());
@@ -97,7 +97,7 @@ index 97ba75f98..58170979c 100644
          if raw_restore {
              for (i, &(k, _)) in globals.iter().enumerate() {
                  let old = self.stack[base + n + i];
-@@ -2523,6 +2552,11 @@ impl Vm {
+@@ -2533,6 +2562,11 @@ impl Vm {
          // a new function took would step a table without calling that function.
          roots.push(self.builtin_next);
          roots.push(self.builtin_ipairs);
@@ -154,7 +154,7 @@ index b096fff34..ac0e49dce 100644
 +    assert_eq!(call(&mut vm, "setmetatable(getfenv(0), nil)"), "0");
 +}
 diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
-index d1fa558bb..e2f1c783c 100644
+index f7c9c37c1..7e8f312aa 100644
 --- a/crates/benilla-mlua/src/lib.rs
 +++ b/crates/benilla-mlua/src/lib.rs
 @@ -1600,6 +1600,16 @@ impl Lua {
@@ -224,5 +224,5 @@ index c75a82107..1f1e52a95 100644
  }
  
 -- 
-2.56.1
+2.98.0
 

@@ -1,4 +1,4 @@
-From afaf35ca224fc105eb9dfdd94a810da01dc2bff2 Mon Sep 17 00:00:00 2001
+From 4155791bad97d9fa524fe2fafcbd68a0299ff06f Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 21:36:12 +0100
 Subject: [PATCH] octo/classicapi: mouse motion propagates
@@ -11,10 +11,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 63 insertions(+)
 
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index 5ab34bfbf..1ed13caf2 100644
+index c34303bb7..77ddcfa09 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
-@@ -459,6 +459,10 @@ pub(crate) struct Model {
+@@ -460,6 +460,10 @@ pub(crate) struct Model {
  
      /// The mouse-enabled frame under the cursor, for the next move's `OnLeave`/`OnEnter`.
      pub(crate) mouseover: Option<FrameHandle>,
@@ -25,7 +25,7 @@ index 5ab34bfbf..1ed13caf2 100644
      /// The hovered frame hid, or a mouse-enabled frame showed, so the tick re-runs the hover walk
      /// at the saved position and a newly exposed frame gets `OnEnter` without a mouse move: the
      /// reference's `[root+0x1100]` flag (set at `0x764cbb`/`0x764b8d`, pumped at `0x7657a1` into
-@@ -1539,6 +1543,8 @@ impl Model {
+@@ -1541,6 +1545,8 @@ impl Model {
              alt_down: false,
              key_consumers: HashMap::new(),
              mouseover: None,
@@ -106,5 +106,5 @@ index 36936a8d3..6aa1ff61b 100644
      /// the world frame's own half (`0x50fe30` → `0x493070` → `0x493085`). The hover moves to the
      /// world frame (`0x764dd6`): the old one's leave (`vtbl+0x50`, `0x764ddf`), then the world
 -- 
-2.56.1
+2.98.0
 

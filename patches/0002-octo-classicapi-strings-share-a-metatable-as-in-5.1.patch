@@ -1,4 +1,4 @@
-From ae27f0dce7491dc52bbb8ae77547689f774a3eec Mon Sep 17 00:00:00 2001
+From 143ac6d2db0afa30b55672e11a8497b5a7c99eab Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 10:48:15 +0100
 Subject: [PATCH] octo/classicapi: strings share a metatable, as in 5.1
@@ -15,10 +15,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 20 insertions(+)
 
 diff --git a/crates/benilla-lua/src/heap.rs b/crates/benilla-lua/src/heap.rs
-index 47914f1c4..20ae790d9 100644
+index 64943a05a..6d792d0b1 100644
 --- a/crates/benilla-lua/src/heap.rs
 +++ b/crates/benilla-lua/src/heap.rs
-@@ -463,6 +463,9 @@ pub struct Heap {
+@@ -510,6 +510,9 @@ pub struct Heap {
      /// grown to each concatenation's length, 32 at least (`luaZ_openspace`, `0x6fb5d1`), and
      /// halved by a collection while over 64 (`checkSizes`, `0x6f73a1`..`0x6f73cf`).
      concat50: usize,
@@ -28,7 +28,7 @@ index 47914f1c4..20ae790d9 100644
      /// Where the client's allocator keeps the concatenation buffer, which `luaZ_resizebuffer`
      /// reallocates (`0x6fb5d1`, `0x6f73c1`).
      concat_block: Block,
-@@ -598,6 +601,7 @@ impl Default for Heap {
+@@ -645,6 +648,7 @@ impl Default for Heap {
              strt: vec![STRT_EMPTY; 128],
              strt_buckets: STRT_FIRST,
              concat50: 0,
@@ -36,7 +36,7 @@ index 47914f1c4..20ae790d9 100644
              concat_block: Block::None,
              tables: Tables {
                  arena: Arena::new(),
-@@ -1015,6 +1019,7 @@ impl Heap {
+@@ -1068,6 +1072,7 @@ impl Heap {
          match v.unpack() {
              V::Table(t) => self.table(t).meta,
              V::User(u) => self.user(u).meta,
@@ -75,10 +75,10 @@ index 6fa7c60b3..1493628e2 100644
      let mt = vm.arg(nargs, 1);
      let t = vm.check_table(nargs, 1)?;
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index a67a3955a..c14878046 100644
+index 43d9f307a..215120f71 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
-@@ -2493,6 +2493,9 @@ impl Vm {
+@@ -2503,6 +2503,9 @@ impl Vm {
          // a new function took would step a table without calling that function.
          roots.push(self.builtin_next);
          roots.push(self.builtin_ipairs);
@@ -89,5 +89,5 @@ index a67a3955a..c14878046 100644
          // Names live forever: the VM reads them by id, so a freed one would come back under
          // another.
 -- 
-2.56.1
+2.98.0
 

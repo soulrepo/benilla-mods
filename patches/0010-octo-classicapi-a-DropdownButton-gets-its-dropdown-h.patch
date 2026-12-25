@@ -1,4 +1,4 @@
-From 3522523f9210d4602ab2733caf4723ad999acc2a Mon Sep 17 00:00:00 2001
+From 1b3788ebd2e55845b81c411f88b83783d48beeb5 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:11:08 +0100
 Subject: [PATCH] octo/classicapi: a DropdownButton gets its dropdown half
@@ -10,10 +10,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 9 insertions(+)
 
 diff --git a/crates/benilla-ui/src/loader/mod.rs b/crates/benilla-ui/src/loader/mod.rs
-index 218c42b60..23f240909 100644
+index 610ebd301..b57c46d43 100644
 --- a/crates/benilla-ui/src/loader/mod.rs
 +++ b/crates/benilla-ui/src/loader/mod.rs
-@@ -889,6 +889,15 @@ impl Loader<'_> {
+@@ -940,6 +940,15 @@ impl Loader<'_> {
              parent_name,
              &dbg_name,
          );
@@ -30,5 +30,5 @@ index 218c42b60..23f240909 100644
      }
  
 -- 
-2.56.1
+2.98.0
 

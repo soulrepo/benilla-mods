@@ -1,4 +1,4 @@
-From cc5c43d3e642a2497aee3504feb747ccab5f0695 Mon Sep 17 00:00:00 2001
+From 551551d3c2f9f8270f30a5644432595245fb24fc Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 15:43:50 +0100
 Subject: [PATCH] octo/classicapi: a dimension with x alone reads as later
@@ -58,10 +58,10 @@ index 95deeceeb..bb5994330 100644
  
  /// `<HitRectInsets>`, `<ResizeBounds>` (the frame's child loop, `0x769b27`-`0x769d22`), an
 diff --git a/crates/benilla-ui/src/loader/mod.rs b/crates/benilla-ui/src/loader/mod.rs
-index 743357e6d..85dee95a2 100644
+index 95d51a27f..559928a0b 100644
 --- a/crates/benilla-ui/src/loader/mod.rs
 +++ b/crates/benilla-ui/src/loader/mod.rs
-@@ -1245,6 +1245,13 @@ impl Loader<'_> {
+@@ -1296,6 +1296,13 @@ impl Loader<'_> {
      /// `<PushedTextOffset>` or a resize bound, gated on `y` (`0x8714e8`).
      pub(super) fn dimension(&mut self, el: &Element) -> XmlLength<2> {
          let missing = r#"No "x" or "y" attributes in element: "#;
@@ -76,5 +76,5 @@ index 743357e6d..85dee95a2 100644
              el,
              ["x", "y"],
 -- 
-2.56.1
+2.98.0
 

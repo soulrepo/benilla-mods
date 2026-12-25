@@ -1,4 +1,4 @@
-From d4d72fdd358fd9e44ae8eb33f32bcfd2e5dc23cd Mon Sep 17 00:00:00 2001
+From f0a2f107c412d1917b297962117a7b7bcc937bfc Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 19:06:50 +0100
 Subject: [PATCH] octo/classicapi: bar fills, position animations, clipping,
@@ -423,7 +423,7 @@ index f6f56cec9..f25f3abb0 100644
          dst.extent_y = src.extent_y;
      }
 diff --git a/crates/benilla-ui/src/loader/mod.rs b/crates/benilla-ui/src/loader/mod.rs
-index 85dee95a2..b9cb9f9ac 100644
+index 559928a0b..cd485f4c8 100644
 --- a/crates/benilla-ui/src/loader/mod.rs
 +++ b/crates/benilla-ui/src/loader/mod.rs
 @@ -155,7 +155,8 @@ pub fn apply_template(lua: &mlua::Lua, wrapper: &Table, kind: &str, template: &s
@@ -436,7 +436,7 @@ index 85dee95a2..b9cb9f9ac 100644
              let Some(el) = templates.get(name) else {
                  continue;
              };
-@@ -1067,6 +1068,7 @@ impl Loader<'_> {
+@@ -1118,6 +1119,7 @@ impl Loader<'_> {
              }
          }
          self.typed_level(level, kind, wrapper, self_name, dbg);
@@ -962,10 +962,10 @@ index b53034ed2..735bacd98 100644
              // Each layer batch's End sorts its quads by texture (`0x7731a0`).
              layer_batch::sort_batches(out, &sc.batch_quads, &mut sc.sort);
 diff --git a/crates/benilla-ui/src/script/layout.rs b/crates/benilla-ui/src/script/layout.rs
-index 97a85cae4..2c32c60f3 100644
+index 10d140a32..aaa35695a 100644
 --- a/crates/benilla-ui/src/script/layout.rs
 +++ b/crates/benilla-ui/src/script/layout.rs
-@@ -99,6 +99,9 @@ impl InputFingerprint {
+@@ -150,6 +150,9 @@ impl InputFingerprint {
          self.feed(i.height.bits());
          self.f32(i.scale);
          self.feed(u64::from(i.clamp));
@@ -976,10 +976,10 @@ index 97a85cae4..2c32c60f3 100644
          self.f32(i.extent_y);
      }
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index 0c56f2e10..1c3151526 100644
+index e0d515fa5..2219d7682 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
-@@ -171,6 +171,7 @@ pub use nameplate::{
+@@ -172,6 +172,7 @@ pub use nameplate::{
  mod model;
  // benilla-octo: the mods in `mods/`, built into the script host (`octo/mods_build.rs`).
  #[doc(hidden)]
@@ -987,7 +987,7 @@ index 0c56f2e10..1c3151526 100644
  pub mod octo_mods;
  mod modelframe;
  mod mouseover;
-@@ -520,7 +521,7 @@ pub(crate) use types::{monochrome_flag, FontMask, MeasuredText, RegionData};
+@@ -521,7 +522,7 @@ pub(crate) use types::{monochrome_flag, FontMask, MeasuredText, RegionData};
  pub use types::{
      BlendMode, EditAction, EditBoxAdvanceRequest, EditBoxTextUi, EditOutcome, EditUnit,
      ExtractedQuad, FontObject, FontShadow, Gradient, JustifyH, JustifyV, LineMeasureRequest,
@@ -997,10 +997,10 @@ index 0c56f2e10..1c3151526 100644
  pub use unit::by_name::{
      self, HeldCandidatesQuery, LiveCandidate, LiveCandidates, NameCandidate, SeatedSelection,
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index 1ed13caf2..be8ec0b44 100644
+index 77ddcfa09..dfb741afa 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
-@@ -463,6 +463,29 @@ pub(crate) struct Model {
+@@ -464,6 +464,29 @@ pub(crate) struct Model {
      /// frames under [`Self::mouseover`] that the motion reached, which also hold the hover.
      pub(crate) octo_propagate_motion: std::collections::HashSet<FrameHandle>,
      pub(crate) octo_motion_foci: Vec<FrameHandle>,
@@ -1030,7 +1030,7 @@ index 1ed13caf2..be8ec0b44 100644
      /// The hovered frame hid, or a mouse-enabled frame showed, so the tick re-runs the hover walk
      /// at the saved position and a newly exposed frame gets `OnEnter` without a mouse move: the
      /// reference's `[root+0x1100]` flag (set at `0x764cbb`/`0x764b8d`, pumped at `0x7657a1` into
-@@ -1545,6 +1568,15 @@ impl Model {
+@@ -1547,6 +1570,15 @@ impl Model {
              mouseover: None,
              octo_propagate_motion: Default::default(),
              octo_motion_foci: Vec::new(),
@@ -1572,5 +1572,5 @@ index 5189163cb..40a8bd9b0 100644
          if !(self.fill_dirty && self.bar.is_some() && self.range_valid && self.has_value) {
              return None;
 -- 
-2.56.1
+2.98.0
 

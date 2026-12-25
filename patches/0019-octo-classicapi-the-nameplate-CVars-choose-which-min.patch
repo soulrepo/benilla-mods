@@ -1,4 +1,4 @@
-From 0affa74ed9d6ca2a5e93c39a55e4099dcbb6fe45 Mon Sep 17 00:00:00 2001
+From 88ba5420a748514981ad10508b26de6f5221d8c7 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 18:32:56 +0100
 Subject: [PATCH] octo/classicapi: the nameplate CVars choose which minions,
@@ -129,5 +129,5 @@ index a7af89b3d..4b1baf9c5 100644
          }
          Some(self.rank(guid, store))
 -- 
-2.56.1
+2.98.0
 

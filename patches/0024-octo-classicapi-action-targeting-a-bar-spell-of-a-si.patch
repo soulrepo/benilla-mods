@@ -1,4 +1,4 @@
-From 82fa93b7934137f8b308235d6bec97e1cd89bc06 Mon Sep 17 00:00:00 2001
+From 0fa6d70b79a6514562ec9cb6edc0d7d225962de3 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 20:50:19 +0100
 Subject: [PATCH] octo/classicapi: action targeting, a bar spell of a side with
@@ -112,5 +112,5 @@ index 31a7f16f2..70e387901 100644
          // An item action names an entry, so the click finds a copy. A miss only logs, with no
          // red error line: nothing was attempted.
 -- 
-2.56.1
+2.98.0
 

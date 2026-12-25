@@ -1,4 +1,4 @@
-From 57e1ce758565fdf3f089ffdbf09eeeb9634a7e40 Mon Sep 17 00:00:00 2001
+From db9754ad3964bb63a6094f8c72377831be3eada4 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 16:43:18 +0100
 Subject: [PATCH] octo/classicapi: SetWordWrap/CanWordWrap reach FontStrings
@@ -10,7 +10,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 9 insertions(+)
 
 diff --git a/crates/benilla-ui/src/script/region.rs b/crates/benilla-ui/src/script/region.rs
-index 5057dcdee..5dac63761 100644
+index 54642537e..6a549b759 100644
 --- a/crates/benilla-ui/src/script/region.rs
 +++ b/crates/benilla-ui/src/script/region.rs
 @@ -768,6 +768,13 @@ fn install_region_methods(lua: &Lua) -> mlua::Result<()> {
@@ -41,5 +41,5 @@ index 4be50005d..4cc2fceeb 100644
      let mut orphans: Vec<String> = Vec::new();
      for pair in full.pairs::<String, mlua::Value>() {
 -- 
-2.56.1
+2.98.0
 

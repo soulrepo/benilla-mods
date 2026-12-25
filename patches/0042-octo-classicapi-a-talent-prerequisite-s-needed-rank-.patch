@@ -1,4 +1,4 @@
-From 85acc35539e5b973fa478ea116ff33bd41d88ea4 Mon Sep 17 00:00:00 2001
+From 53f5f7a1152cbbb9c29084526c3dd7f3b2f8410c Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 09:20:57 +0100
 Subject: [PATCH] octo/classicapi: a talent prerequisite's needed rank, and
@@ -88,5 +88,5 @@ index c54c52a79..a5f602886 100644
      s.set_talents(state);
      s.run(
 -- 
-2.56.1
+2.98.0
 

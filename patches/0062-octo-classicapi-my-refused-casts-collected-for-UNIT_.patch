@@ -1,4 +1,4 @@
-From 80bb00358d6c46367c21c7871001fce972588d22 Mon Sep 17 00:00:00 2001
+From 001cfa345215c04ffd29d10f3d398c3ffab0fe03 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 10:37:37 +0100
 Subject: [PATCH] octo/classicapi: my refused casts collected for
@@ -65,5 +65,5 @@ index 23adf5294..362c6d896 100644
  /// clears all points (`0x767ed0` at `0x52fec2`) but `ANCHOR_NONE` without `clear`: the sizer
  /// passes 0 (`0x530a45`), the SetOwner core 1 (`0x53002d`); modes 0..5 then set one point
 -- 
-2.56.1
+2.98.0
 

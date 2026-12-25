@@ -16,6 +16,7 @@ pub mod loot;
 pub mod map;
 pub mod memory;
 pub mod message_frame;
+pub mod more;
 pub mod newitems;
 pub mod player;
 pub mod reputation;
@@ -122,6 +123,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("tradelinks.lua", include_str!("lua/tradelinks.lua")),
     ("calls.lua", include_str!("lua/calls.lua")),
     ("capi_natives.lua", include_str!("lua/capi_natives.lua")),
+    ("more.lua", include_str!("lua/more.lua")),
 ];
 
 static SPELL_BONUS: std::sync::RwLock<[i32; 7]> = std::sync::RwLock::new([0; 7]);
@@ -272,6 +274,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     map::install(lua)?;
     newitems::install(lua)?;
     group::install(lua)?;
+    more::install(lua)?;
     // __classicapi_item_class(itemID) -> classID, subClassID, inventoryType, itemLevel, maxCount,
     // quality, off the item template cache; asks
     // for an uncached one, as GetItemInfo does.

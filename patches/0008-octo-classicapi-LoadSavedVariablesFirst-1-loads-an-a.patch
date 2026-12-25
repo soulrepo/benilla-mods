@@ -1,4 +1,4 @@
-From 7c570e5e5aaa6628b92011036677322c3ff4b18c Mon Sep 17 00:00:00 2001
+From 6e6913aa34e31fbb7a3ca98daa92d8ba313e4608 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 12:28:34 +0100
 Subject: [PATCH] octo/classicapi: ## LoadSavedVariablesFirst: 1 loads an
@@ -11,10 +11,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 18 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-app/src/ui_script/addons.rs b/crates/benilla-app/src/ui_script/addons.rs
-index 374067ade..7c3ec4e47 100644
+index 86522a7e6..540027e03 100644
 --- a/crates/benilla-app/src/ui_script/addons.rs
 +++ b/crates/benilla-app/src/ui_script/addons.rs
-@@ -886,6 +886,12 @@ impl benilla_ui::script::AddonLoad for Walk<'_> {
+@@ -950,6 +950,12 @@ impl benilla_ui::script::AddonLoad for Walk<'_> {
              &addon.name,
              script.addon_is_secure(&addon.name),
          ));
@@ -27,7 +27,7 @@ index 374067ade..7c3ec4e47 100644
          self.failures.extend(addon.load(script, &mut toc));
          let mut own = Status::default();
          let toc_path = status::addon_toc_path(&addon.name);
-@@ -909,7 +915,9 @@ impl benilla_ui::script::AddonLoad for Walk<'_> {
+@@ -973,7 +979,9 @@ impl benilla_ui::script::AddonLoad for Walk<'_> {
          }
          // The saved variables, account then per-character (`0x51f4b5`, `0x51f53b`): after the
          // files set their defaults, before `ADDON_LOADED`.
@@ -59,5 +59,5 @@ index 145fe8585..f479465e0 100644
      pub fn metadata_value(&self, folder: &str, key: &str, locale: usize) -> Option<String> {
          self.metadata(folder, locale)
 -- 
-2.56.1
+2.98.0
 

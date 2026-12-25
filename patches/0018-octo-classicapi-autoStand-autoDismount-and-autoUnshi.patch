@@ -1,4 +1,4 @@
-From 51d8f76a5e1a9883e12633c217bac7b4e977334d Mon Sep 17 00:00:00 2001
+From 233b8a4f7de8eb44360cd527cc2823d1f960fcc4 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 22:15:07 +0100
 Subject: [PATCH] octo/classicapi: autoStand, autoDismount and autoUnshift pass
@@ -141,5 +141,5 @@ index 976e83a1a..4f1b5af84 100644
      if attributes & ATTR_ONLY_STEALTHED != 0 && !fields.unit_is_stealthed() {
          return Some(CasterRefusal::of(0x57));
 -- 
-2.56.1
+2.98.0
 

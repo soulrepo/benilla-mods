@@ -1,4 +1,4 @@
-From 7bea40497ecdca2e13e225059f74aeb2ddaf1afc Mon Sep 17 00:00:00 2001
+From e086f200ec3d3aa632e41cf0b1b9840963328b6a Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:55:01 +0100
 Subject: [PATCH] octo/classicapi: an observer of sent world packets, for
@@ -45,5 +45,5 @@ index 20f08ce42..d7f02ef0a 100644
 +/// cache reads `CMSG_CAST_SPELL` through). Set once.
 +pub static OCTO_SENT: std::sync::OnceLock<fn(u16, &[u8])> = std::sync::OnceLock::new();
 -- 
-2.56.1
+2.98.0
 

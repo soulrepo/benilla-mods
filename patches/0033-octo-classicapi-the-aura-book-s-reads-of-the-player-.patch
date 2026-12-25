@@ -1,4 +1,4 @@
-From 0f84e169b57d24962e1f8d0eb468cb87d411f909 Mon Sep 17 00:00:00 2001
+From 7729f392b620571479d5889c2da03c3e5d4c6ec7 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:55:01 +0100
 Subject: [PATCH] octo/classicapi: the aura book's reads of the player aura
@@ -108,5 +108,5 @@ index 95c626f34..e0b34e9d2 100644
      match step.at.checked_duration_since(at) {
          Some(behind) => now - behind.as_secs_f64(),
 -- 
-2.56.1
+2.98.0
 

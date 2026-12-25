@@ -1,4 +1,4 @@
-From 50033260c26564d8ce2c52e516f9661ed6b282a2 Mon Sep 17 00:00:00 2001
+From 8c82c25156a0e4d6c228bf63ce42294796512199 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 12:24:30 +0100
 Subject: [PATCH] octo/classicapi: a rename's test lists the friend notes file
@@ -22,5 +22,5 @@ index 563dec8ea..fa91be116 100644
              .map(Option::unwrap)
          };
 -- 
-2.56.1
+2.98.0
 

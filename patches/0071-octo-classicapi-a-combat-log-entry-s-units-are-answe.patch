@@ -1,4 +1,4 @@
-From 8e4dce29d80b7908b4334b5a4405182ea736ffb0 Mon Sep 17 00:00:00 2001
+From d2461a319ac87a863135713bafb5d677f1841dc5 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 17:15:54 +0100
 Subject: [PATCH] octo/classicapi: a combat log entry's units are answered in
@@ -133,5 +133,5 @@ index 1f1e52a95..66916891a 100644
              Ok(s) => LuaEventArgs::One([mlua::Value::String(s)]),
              Err(e) => {
 -- 
-2.56.1
+2.98.0
 

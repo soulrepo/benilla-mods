@@ -53,6 +53,10 @@ pub struct SpellRow {
     pub effect_info: [EffectInfo; 3],
     /// `Mechanic`: the spell's own, which an effect with none takes.
     pub mechanic: u32,
+    /// `AttributesEx2`: 0x20 auto-repeats.
+    pub attributes_ex2: u32,
+    /// `Dispel`: 1 magic, 2 curse, 3 disease, 4 poison.
+    pub dispel: u32,
 }
 
 /// One effect of a `Spell.dbc` row, unmodified (`spell/EffectInfo.cpp`).

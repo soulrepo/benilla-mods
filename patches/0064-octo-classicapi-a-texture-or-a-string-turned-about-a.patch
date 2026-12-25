@@ -1,4 +1,4 @@
-From 25b5fb5b5a0815373dc13e584318612fb0f87107 Mon Sep 17 00:00:00 2001
+From 7d318d3a28641519335ec747caa70a9e7fbdb710 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:57:33 +0100
 Subject: [PATCH] octo/classicapi: a texture or a string turned about a pivot
@@ -207,10 +207,10 @@ index 735bacd98..4382bbc69 100644
                                  z,
                                  rect,
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index c5df408a2..8b0ac38f4 100644
+index 0234e2329..2069d017b 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
-@@ -473,6 +473,9 @@ pub(crate) struct Model {
+@@ -474,6 +474,9 @@ pub(crate) struct Model {
      /// octo/classicapi: textures that repeat their image (`SetHorizTile`, `SetVertTile`), as
      /// [`super::ExtractedQuad::tile`].
      pub(crate) octo_tiles: FastHashMap<RegionHandle, [f32; 2]>,
@@ -220,7 +220,7 @@ index c5df408a2..8b0ac38f4 100644
      /// octo/classicapi: the part of its file a texture's atlas is (`SetAtlas`), `[left, right, top,
      /// bottom]`, with that file. It holds while the texture still shows the file.
      pub(crate) octo_atlas_parts: FastHashMap<RegionHandle, ([f32; 4], String)>,
-@@ -1583,6 +1586,7 @@ impl Model {
+@@ -1585,6 +1588,7 @@ impl Model {
              octo_bar_fill: None,
              octo_anim_poses: FastHashMap::default(),
              octo_tiles: FastHashMap::default(),
@@ -284,5 +284,5 @@ index 07dfa7ac6..94cad5333 100644
  
  /// octo/classicapi: a frame's alpha gradient on the screen. What is drawn at an edge of `rect` has
 -- 
-2.56.1
+2.98.0
 

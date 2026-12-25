@@ -1,0 +1,37 @@
+From 8e88fff5d7cd2cd0c64f670e16dac49f9e864c6c Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 13:11:46 +0100
+Subject: [PATCH] octo/classicapi: the realm clock as unix seconds
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/net/game_time.rs | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/crates/benilla-app/src/net/game_time.rs b/crates/benilla-app/src/net/game_time.rs
+index 704db770e..ebd0dabb1 100644
+--- a/crates/benilla-app/src/net/game_time.rs
++++ b/crates/benilla-app/src/net/game_time.rs
+@@ -80,6 +80,19 @@ impl GameTime {
+         self.time.minute
+     }
+ 
++    /// benilla-octo: the clock's digits read as UTC, in unix seconds (ClassicAPI's
++    /// `RealmClockEpoch`), the seconds built from the minute's fraction; `None` until the server
++    /// has set it.
++    pub(crate) fn octo_epoch(&self) -> Option<i64> {
++        let t = &self.time;
++        if !self.live || t.year <= 0 || t.month < 0 || t.day < 0 {
++            return None;
++        }
++        let days = days_from_civil(2000 + t.year % 100, t.month, t.day);
++        let seconds = ((self.fraction * 60.0) as i64).clamp(0, 59);
++        Some(days * 86_400 + i64::from(t.hour.max(0)) * 3600 + i64::from(t.minute.max(0)) * 60 + seconds)
++    }
++
+     /// The date and time of day as the clock holds them.
+     #[cfg(test)]
+     pub(crate) fn time(&self) -> WowTime {
+-- 
+2.98.0
+

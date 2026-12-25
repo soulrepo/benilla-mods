@@ -1,4 +1,4 @@
-From 3e9032b4b1728875e8ece5d74574612c86402238 Mon Sep 17 00:00:00 2001
+From 66d9ee6eacbae02733accf3b641d28fca0799a11 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 16:17:57 +0100
 Subject: [PATCH] octo/classicapi: a macro's # lines are directives and never
@@ -57,5 +57,5 @@ index 2f38ee04e..2955ec7a4 100644
 +    assert!(!super::run_macro(&mut s, 1), "a body of directives runs nothing");
 +}
 -- 
-2.56.1
+2.98.0
 

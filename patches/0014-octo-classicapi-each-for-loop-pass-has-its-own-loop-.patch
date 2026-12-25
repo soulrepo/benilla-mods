@@ -1,4 +1,4 @@
-From 4be471046c5bfd6f3aea77489672e8fc2a1ebd79 Mon Sep 17 00:00:00 2001
+From dab594fe44ddc01e16bf6150b19d663c667eb390 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 18:18:06 +0100
 Subject: [PATCH] octo/classicapi: each for-loop pass has its own loop
@@ -86,5 +86,5 @@ index 5451e8354..f456b3c46 100644
      // The upvalue is closed when the loop ends: the slot's later use does not reach it.
      assert_eq!(
 -- 
-2.56.1
+2.98.0
 

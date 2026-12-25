@@ -1,4 +1,4 @@
-From 2914e0c191308dea47386bf4d0f361f345771bf3 Mon Sep 17 00:00:00 2001
+From 6a4be423512c3a89158e6ff1c3ca0915f6d8679b Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 14:59:37 +0100
 Subject: [PATCH] octo/classicapi: the later clients' XML: parentKey,
@@ -66,7 +66,7 @@ index 7f628706a..696a1e126 100644
              self.apply_anchor(d);
          }
 diff --git a/crates/benilla-ui/src/loader/mod.rs b/crates/benilla-ui/src/loader/mod.rs
-index e711e91b1..218c42b60 100644
+index d2676b992..610ebd301 100644
 --- a/crates/benilla-ui/src/loader/mod.rs
 +++ b/crates/benilla-ui/src/loader/mod.rs
 @@ -20,6 +20,8 @@ use crate::status;
@@ -78,7 +78,7 @@ index e711e91b1..218c42b60 100644
  mod regions;
  mod scripts;
  mod widgets;
-@@ -314,6 +316,8 @@ pub(super) struct XmlAnchor {
+@@ -365,6 +367,8 @@ pub(super) struct XmlAnchor {
      /// `0x767984`).
      pub(super) rel_raw: String,
      pub(super) dbg: String,
@@ -87,7 +87,7 @@ index e711e91b1..218c42b60 100644
  }
  
  impl Loader<'_> {
-@@ -750,6 +754,15 @@ impl Loader<'_> {
+@@ -801,6 +805,15 @@ impl Loader<'_> {
          parent_name: &str,
      ) -> Option<Table> {
          let el = raw;
@@ -103,7 +103,7 @@ index e711e91b1..218c42b60 100644
          // Only creation lives here: everything after `CreateFrame` is `decorate`, which
          // `apply_template` enters for a frame that already exists.
  
-@@ -847,6 +860,9 @@ impl Loader<'_> {
+@@ -898,6 +911,9 @@ impl Loader<'_> {
              }
          };
          self.report.frames += 1;
@@ -113,7 +113,7 @@ index e711e91b1..218c42b60 100644
  
          let dbg_name = resolved_name
              .clone()
-@@ -893,6 +909,10 @@ impl Loader<'_> {
+@@ -944,6 +960,10 @@ impl Loader<'_> {
          // 1 · the pre-load hook (`0x769770`): the own node's `id`, then the frame's load window
          //      opens (`0x7697c2`): until the post-load hook, its own OnShow and OnHide fire nothing.
          self.apply_preload_id(levels.own, wrapper, dbg_name);
@@ -124,7 +124,7 @@ index e711e91b1..218c42b60 100644
          crate::script::visibility::set_load_window(self.lua(), wrapper, true);
          // 2 · each level's load, the template first (`0x76985c`): its base load (`0x769820`),
          //     then its type's part, so a Slider's or StatusBar's first SetValue fires
-@@ -976,6 +996,9 @@ impl Loader<'_> {
+@@ -1027,6 +1047,9 @@ impl Loader<'_> {
                  self.apply_layers(child, wrapper, self_name, dbg);
              } else if is("Scripts") {
                  self.apply_scripts(child, wrapper, dbg, onload);
@@ -134,7 +134,7 @@ index e711e91b1..218c42b60 100644
              }
          }
          self.typed_level(level, kind, wrapper, self_name, dbg);
-@@ -986,7 +1009,9 @@ impl Loader<'_> {
+@@ -1037,7 +1060,9 @@ impl Loader<'_> {
      /// `0x76796d`), and the anchor dropped (`0x76797b`); the object itself (`0x878420`,
      /// `0x76797d`) is logged and skipped too. Nothing retries it.
      pub(super) fn apply_anchor(&mut self, d: XmlAnchor) {
@@ -145,7 +145,7 @@ index e711e91b1..218c42b60 100644
              Some(name) => {
                  match crate::script::object::anchor_args::resolve_xml_relative_to(self.lua(), name)
                  {
-@@ -1017,6 +1042,7 @@ impl Loader<'_> {
+@@ -1068,6 +1093,7 @@ impl Loader<'_> {
                  Some(t) => Value::Table(t),
                  None => Value::Nil,
              },
@@ -378,5 +378,5 @@ index 4a002c9ef..c33920ffc 100644
  
          s.run(
 -- 
-2.56.1
+2.98.0
 

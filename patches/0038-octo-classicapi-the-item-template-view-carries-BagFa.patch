@@ -1,4 +1,4 @@
-From 86fa0a39cfcdbd5d17d79147335dc84e9dd97cfa Mon Sep 17 00:00:00 2001
+From 92eb3ab904ebd4c83b709ad35f4761ea669e4ca8 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 18:25:35 +0100
 Subject: [PATCH] octo/classicapi: the item template view carries BagFamily
@@ -39,5 +39,5 @@ index 4c61b76b3..0f21204ec 100644
      pub stats: Vec<(u32, i32)>,
      /// `(min, max, school)` in wire order.
 -- 
-2.56.1
+2.98.0
 

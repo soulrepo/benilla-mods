@@ -1,4 +1,4 @@
-From 5a43f6fc1bbb9dbe5b3213451788de37adb5e459 Mon Sep 17 00:00:00 2001
+From ec2819e395e1d6a90e2648ef37e09c087a6cfe83 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 20:43:23 +0100
 Subject: [PATCH] octo/classicapi: bindings that click, cast, use and run
@@ -515,5 +515,5 @@ index 336d59594..f0dff4d72 100644
              let name = model
                  .keybinds
 -- 
-2.56.1
+2.98.0
 

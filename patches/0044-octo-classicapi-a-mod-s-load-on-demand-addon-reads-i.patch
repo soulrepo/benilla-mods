@@ -1,4 +1,4 @@
-From e1730263032702b40023148dba1339b36fe55e6e Mon Sep 17 00:00:00 2001
+From 11cc593050ef2d91a7911df6baf17709bef0ab56 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 14:28:44 +0100
 Subject: [PATCH] octo/classicapi: a mod's load-on-demand addon reads its files
@@ -15,10 +15,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 11 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-app/src/ui_script/addons.rs b/crates/benilla-app/src/ui_script/addons.rs
-index 6e94def2e..ee4715d66 100644
+index 9cb54db48..60fe1d56d 100644
 --- a/crates/benilla-app/src/ui_script/addons.rs
 +++ b/crates/benilla-app/src/ui_script/addons.rs
-@@ -478,6 +478,12 @@ fn manifest_in(dir: &Path, name: &str) -> Option<String> {
+@@ -500,6 +500,12 @@ fn manifest_in(dir: &Path, name: &str) -> Option<String> {
  fn info_for(addon: &Addon) -> benilla_ui::script::AddOnInfo {
      let mut info = info_from_toc(&addon.name, &addon.toc, addon.is_chain());
      info.url = secure_url(&addon.name, &addon.toc, |req| addon.read(req));
@@ -31,7 +31,7 @@ index 6e94def2e..ee4715d66 100644
      info
  }
  
-@@ -562,6 +568,7 @@ pub(crate) fn info_from_toc(name: &str, toc: &Toc, chain: bool) -> benilla_ui::s
+@@ -584,6 +590,7 @@ pub(crate) fn info_from_toc(name: &str, toc: &Toc, chain: bool) -> benilla_ui::s
          dependents: Vec::new(), // filled by `register_addons`
          directives: toc.metadata(name, locale),
          files: toc.files.clone(),
@@ -63,5 +63,5 @@ index fdff4d7e5..5e6546cd1 100644
          }
      }
 -- 
-2.56.1
+2.98.0
 

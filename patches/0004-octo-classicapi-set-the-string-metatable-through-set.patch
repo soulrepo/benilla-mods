@@ -1,4 +1,4 @@
-From 3ffad80c0ab9b98bc0176c6525e5b10cf1575f31 Mon Sep 17 00:00:00 2001
+From 389f7dfb9ebb2951a405d6b0249b54426c473c40 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:14:52 +0100
 Subject: [PATCH] octo/classicapi: set the string metatable through
@@ -54,5 +54,5 @@ index 1493628e2..bffa69891 100644
      let t = vm.check_table(nargs, 1)?;
      let mt = match mt.unpack() {
 -- 
-2.56.1
+2.98.0
 

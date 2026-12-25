@@ -1,4 +1,4 @@
-From 81361278d846ef2cae1a244b7fd55966dcd68aa9 Mon Sep 17 00:00:00 2001
+From 480272f3e0d7aacdc84138a10b36acaafb76470e Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 22:16:13 +0100
 Subject: [PATCH] octo/classicapi: boss1-boss5 unit tokens; the reputation
@@ -13,10 +13,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  4 files changed, 121 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index be8ec0b44..963868713 100644
+index dfb741afa..6f61ebe4d 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
-@@ -1481,6 +1481,11 @@ impl Model {
+@@ -1482,6 +1482,11 @@ impl Model {
                  let guid = self.unit_guids.resolve_unit(base, hops)?;
                  self.units_by_guid.get(&guid)
              }
@@ -210,5 +210,5 @@ index 30e44ed08..3747a3c23 100644
      if bytes.is_empty() {
          return UnitTokenParse::Nobody;
 -- 
-2.56.1
+2.98.0
 

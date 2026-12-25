@@ -38,6 +38,7 @@ pub(crate) struct ClassicapiLive<'w, 's> {
     loads: super::loads::LoadsLive<'w, 's>,
     bonus: super::bonus::BonusLive<'w, 's>,
     friends: super::friends::FriendNotesLive<'w>,
+    more: super::more::MoreLive<'w, 's>,
 }
 
 impl crate::script_calls::live::LiveFamily for ClassicapiLive<'_, '_> {
@@ -48,6 +49,7 @@ impl crate::script_calls::live::LiveFamily for ClassicapiLive<'_, '_> {
             || self.loads.answer(ask)
             || self.bonus.answer(ask)
             || self.friends.answer(ask)
+            || self.more.answer(ask)
             || ask.answer(|q: &SpellUsableNow| self.usable.answer(q))
             || ask.answer(|q: &SpellHasRangeNow| self.has_range(q.0))
             || ask.answer(|q: &SpellRadiusNow| self.radius(q.0, q.1))

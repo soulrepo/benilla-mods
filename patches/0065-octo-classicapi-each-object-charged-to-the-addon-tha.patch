@@ -1,4 +1,4 @@
-From 04a05545ad7e29e325da234a63520c71daf62d58 Mon Sep 17 00:00:00 2001
+From e99dc5c7ec07cb137472b53366a6fd629e1410d1 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:57:33 +0100
 Subject: [PATCH] octo/classicapi: each object charged to the addon that made
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>
  5 files changed, 137 insertions(+), 9 deletions(-)
 
 diff --git a/crates/benilla-lua/src/heap.rs b/crates/benilla-lua/src/heap.rs
-index 2b051e905..96b4d8763 100644
+index 036d8de1f..b363c451e 100644
 --- a/crates/benilla-lua/src/heap.rs
 +++ b/crates/benilla-lua/src/heap.rs
 @@ -34,11 +34,13 @@ enum StrData {
@@ -52,7 +52,7 @@ index 2b051e905..96b4d8763 100644
      pub(crate) saved: Saved,
  }
  
-@@ -339,6 +343,7 @@ impl Dead for StrObj {
+@@ -351,6 +355,7 @@ impl Dead for StrObj {
          StrObj {
              data: StrData::Inline(0, [0; INLINE]),
              hash: 0,
@@ -60,7 +60,7 @@ index 2b051e905..96b4d8763 100644
          }
      }
  }
-@@ -371,6 +376,7 @@ impl Dead for ThreadObj {
+@@ -383,6 +388,7 @@ impl Dead for ThreadObj {
      fn dead() -> Self {
          ThreadObj {
              state: CoState::Dead,
@@ -68,7 +68,7 @@ index 2b051e905..96b4d8763 100644
              saved: Saved::default(),
          }
      }
-@@ -544,6 +550,9 @@ pub struct Heap {
+@@ -591,6 +597,9 @@ pub struct Heap {
      source_ids: std::collections::HashMap<crate::proto::Bytes, u32>,
      /// The chunk whose code runs now; a new table is charged to it.
      pub cur_source: u32,
@@ -78,7 +78,7 @@ index 2b051e905..96b4d8763 100644
      /// `intern_with`'s buffer.
      scratch: Vec<u8>,
      /// A string could not be made: no id was left, or no memory. [`Heap::intern`] answered
-@@ -670,6 +679,7 @@ impl Default for Heap {
+@@ -717,6 +726,7 @@ impl Default for Heap {
                  ..Default::default()
              }),
              cur_source: 0,
@@ -86,7 +86,7 @@ index 2b051e905..96b4d8763 100644
              scratch: Vec::new(),
              oom: false,
              oom_str: StrRef { id: 0, hash: 0 },
-@@ -729,7 +739,7 @@ impl Heap {
+@@ -776,7 +786,7 @@ impl Heap {
          if s.len() > crate::api::MAX_STRING {
              return self.out_of_memory();
          }
@@ -95,7 +95,7 @@ index 2b051e905..96b4d8763 100644
              return self.out_of_memory();
          };
          let size = str_bytes(s);
-@@ -865,7 +875,7 @@ impl Heap {
+@@ -918,7 +928,7 @@ impl Heap {
          let book = &mut *self.src;
          book.next_seq += 1;
          let seq = book.next_seq;
@@ -104,7 +104,7 @@ index 2b051e905..96b4d8763 100644
          let parent = (cur, book.seq.get(cur as usize).copied().unwrap_or(0));
          let id = match book.free.pop() {
              Some(id) => {
-@@ -896,14 +906,23 @@ impl Heap {
+@@ -949,14 +959,23 @@ impl Heap {
          let mut live = vec![false; self.sources.len()];
          live[0] = true;
          live[self.cur_source as usize] = true;
@@ -128,7 +128,7 @@ index 2b051e905..96b4d8763 100644
          let mut kept = 0;
          for (id, live) in live.iter().enumerate() {
              if *live {
-@@ -972,11 +991,84 @@ impl Heap {
+@@ -1025,11 +1044,84 @@ impl Heap {
          out
      }
  
@@ -214,7 +214,7 @@ index 2b051e905..96b4d8763 100644
          t.growth = Growth(Some(self.tables.acct.clone()));
          self.bytes += t.bytes();
          // `luaH_new` (`0x6fa4f0`): the table, then its array part, then its node vector.
-@@ -1053,8 +1145,10 @@ impl Heap {
+@@ -1106,8 +1198,10 @@ impl Heap {
              self.bytes += n;
              self.pools().alloc(n);
          }
@@ -259,7 +259,7 @@ index 12126ada1..c2bac1488 100644
 +    assert!(sum <= count && sum * 10 > count * 8, "{sum} of {count}");
 +}
 diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
-index 9503749ad..d1fa558bb 100644
+index 801e42eb3..f7c9c37c1 100644
 --- a/crates/benilla-mlua/src/lib.rs
 +++ b/crates/benilla-mlua/src/lib.rs
 @@ -1497,6 +1497,11 @@ impl Lua {
@@ -330,5 +330,5 @@ index a7a44fd7d..aa67ad290 100644
      let rest = path.strip_prefix("Interface\\AddOns\\")?;
      let folder = rest.split_once('\\')?.0;
 -- 
-2.56.1
+2.98.0
 

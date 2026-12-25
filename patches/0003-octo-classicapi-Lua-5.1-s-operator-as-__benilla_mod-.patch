@@ -1,4 +1,4 @@
-From 1405e752221e064f5c279e44fcf0b4bc91c62874 Mon Sep 17 00:00:00 2001
+From 59bf09ae56e500e7ede576ed2a510bff7ecac241 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:08:05 +0100
 Subject: [PATCH] octo/classicapi: Lua 5.1's % operator, as __benilla_mod(a, b)
@@ -13,10 +13,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 42 insertions(+), 12 deletions(-)
 
 diff --git a/crates/benilla-lua/src/lib.rs b/crates/benilla-lua/src/lib.rs
-index 0000c930b..7588ac194 100644
+index 8bd2db216..fab962315 100644
 --- a/crates/benilla-lua/src/lib.rs
 +++ b/crates/benilla-lua/src/lib.rs
-@@ -204,13 +204,10 @@ mod tests {
+@@ -206,13 +206,10 @@ mod tests {
      fn syntax_errors_are_the_script_hosts() {
          assert_eq!(err("x = 1 +"), "t:1: unexpected symbol near `<eof>'");
          assert_eq!(err("local function"), "t:1: `<name>' expected near `<eof>'");
@@ -105,5 +105,5 @@ index 7be00bf14..ec933bf4d 100644
  
      fn expr(&mut self) -> R<Exp> {
 -- 
-2.56.1
+2.98.0
 

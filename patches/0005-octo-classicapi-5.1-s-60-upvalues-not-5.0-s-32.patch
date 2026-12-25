@@ -1,4 +1,4 @@
-From 22c4d82e44429dc6e889a96398e7872043693a46 Mon Sep 17 00:00:00 2001
+From 816867d3615e52239e6ff58a9f481bcd4532030d Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:14:52 +0100
 Subject: [PATCH] octo/classicapi: 5.1's 60 upvalues, not 5.0's 32
@@ -47,5 +47,5 @@ index cf5eef69f..5451e8354 100644
      let params = |pre: &str, n: usize, post: &str| {
          compile_error(&format!("function {pre}({}{post}) end", names(n)))
 -- 
-2.56.1
+2.98.0
 

@@ -1,4 +1,4 @@
-From 8a9bc31ecc826e78cf9e5a781ccee8734f2d5905 Mon Sep 17 00:00:00 2001
+From 38c0e5479b2807da1a7adf9ffbc02fece16517ec Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 16:21:50 +0100
 Subject: [PATCH] octo/classicapi: check SetMacroDisplay and SetMacroItem in
@@ -30,5 +30,5 @@ index cbf1eb504..5cf6f0831 100644
  if IsAddOnLoaded("pfUI") then
      check("pfUI config button", function() return GameMenuButtonPFUI ~= nil end)
 -- 
-2.56.1
+2.98.0
 

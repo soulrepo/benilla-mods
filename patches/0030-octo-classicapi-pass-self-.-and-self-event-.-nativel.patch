@@ -1,4 +1,4 @@
-From 22b24b686836dfa0aa51f89dc8164d5bddade49e Mon Sep 17 00:00:00 2001
+From 121ff248e8b20bd3d81b725dfb3b15eb80397ec9 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 14:03:57 +0100
 Subject: [PATCH] octo/classicapi: pass (self, ...) and (self, event, ...)
@@ -11,10 +11,10 @@ Subject: [PATCH] octo/classicapi: pass (self, ...) and (self, event, ...)
  3 files changed, 117 insertions(+), 30 deletions(-)
 
 diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
-index c14878046..18fad51fe 100644
+index 215120f71..4d36196ec 100644
 --- a/crates/benilla-lua/src/vm.rs
 +++ b/crates/benilla-lua/src/vm.rs
-@@ -778,6 +778,16 @@ impl Vm {
+@@ -788,6 +788,16 @@ impl Vm {
          f: Value,
          globals: &[(StrRef, Value)],
          handler: Option<Value>,
@@ -31,7 +31,7 @@ index c14878046..18fad51fe 100644
      ) -> Result<(), Value> {
          let base = self.top;
          let n = globals.len();
-@@ -834,7 +844,10 @@ impl Vm {
+@@ -844,7 +854,10 @@ impl Vm {
          let called = set.and_then(|()| {
              let func_idx = self.top;
              self.push(f);
@@ -44,7 +44,7 @@ index c14878046..18fad51fe 100644
                  Err(e) => Err(e.value),
              }
 diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
-index da946f717..100d1501f 100644
+index 11ac00f74..e6df4434b 100644
 --- a/crates/benilla-mlua/src/lib.rs
 +++ b/crates/benilla-mlua/src/lib.rs
 @@ -64,6 +64,7 @@ struct UpdateKeys {
@@ -331,5 +331,5 @@ index a5a891e09..196cfd795 100644
      })
  }
 -- 
-2.56.1
+2.98.0
 

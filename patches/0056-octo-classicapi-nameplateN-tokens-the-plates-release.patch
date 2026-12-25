@@ -1,4 +1,4 @@
-From 06802af11a77858bd461d8fe4495f769e8d8b286 Mon Sep 17 00:00:00 2001
+From c3fdd2cc0c77e3009507cc6623590ff909f412e5 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 17:09:02 +0100
 Subject: [PATCH] octo/classicapi: nameplateN tokens, the plates' released
@@ -208,10 +208,10 @@ index b70ae23ff..26b121e38 100644
 +    tokens
 +}
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index 963868713..c5df408a2 100644
+index 6f61ebe4d..0234e2329 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
-@@ -1486,6 +1486,11 @@ impl Model {
+@@ -1487,6 +1487,11 @@ impl Model {
                  let guid = self.unit_guids.resolve_unit(base, hops)?;
                  self.units_by_guid.get(&guid)
              }
@@ -385,5 +385,5 @@ index 3747a3c23..3f4808209 100644
      if bytes.is_empty() {
          return UnitTokenParse::Nobody;
 -- 
-2.56.1
+2.98.0
 

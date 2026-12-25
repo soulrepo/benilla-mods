@@ -1,4 +1,4 @@
-From f458cedb9109858ef65c4c076ccb21cad7846910 Mon Sep 17 00:00:00 2001
+From d54561a5b59a2ce8f87016f3f920d7098149c5be Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 10:17:00 +0100
 Subject: [PATCH] octo/classicapi: the reactive list's usable spells handed to
@@ -46,5 +46,5 @@ index 42acd576c..f15ecdebe 100644
      }
  }
 -- 
-2.56.1
+2.98.0
 

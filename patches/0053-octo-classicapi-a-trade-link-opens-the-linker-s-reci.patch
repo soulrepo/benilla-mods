@@ -1,4 +1,4 @@
-From 8bb687942764a674259bd3bcc00ff9f9efd3c519 Mon Sep 17 00:00:00 2001
+From 1dfaeed7ad689194191db9c13aca9f283fa1f2bd Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 20:59:31 +0100
 Subject: [PATCH] octo/classicapi: a trade: link opens the linker's recipes in
@@ -726,10 +726,10 @@ index 3169a90f6..6c6fb3781 100644
  }
  
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index 1c3151526..3b9d39ebf 100644
+index 2219d7682..1119eb9ea 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
-@@ -508,7 +508,7 @@ pub use trade::{
+@@ -509,7 +509,7 @@ pub use trade::{
      TradeSlotQuery, TradeState, TRADE_SLOTS,
  };
  pub use tradeskill::{
@@ -774,5 +774,5 @@ index a4346d204..0b71302bf 100644
  
  /// Hand `call` to the host, which applies it before this returns ([`super::calls::submit`]).
 -- 
-2.56.1
+2.98.0
 

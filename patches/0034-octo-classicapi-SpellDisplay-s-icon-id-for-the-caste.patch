@@ -1,4 +1,4 @@
-From 0d8137e8e73889eb7be5e92caf029ede7e69f577 Mon Sep 17 00:00:00 2001
+From fe9f32b240e6d478ac8b37234fcf2669cda3a87f Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:55:01 +0100
 Subject: [PATCH] octo/classicapi: SpellDisplay's icon id, for the caster
@@ -45,5 +45,5 @@ index 027b87305..f03acb2af 100644
                      .filter(|&i| i != 0)
                      .and_then(|i| icons.get(&i).cloned()),
 -- 
-2.56.1
+2.98.0
 

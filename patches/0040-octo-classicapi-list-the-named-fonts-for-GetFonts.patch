@@ -1,4 +1,4 @@
-From a8d3e70df6a0389443da16fdcecf04806d46445d Mon Sep 17 00:00:00 2001
+From d9e85ec20e815a3e1c1c01ad757e33d005fb34b9 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 21:36:09 +0100
 Subject: [PATCH] octo/classicapi: list the named fonts for GetFonts
@@ -32,5 +32,5 @@ index f778e80e9..068a6174b 100644
      pub(crate) fn block_of(&self, name: &str) -> Option<&FontObject> {
          self.id(name).map(|id| &self.get(id).block)
 -- 
-2.56.1
+2.98.0
 
