@@ -16,6 +16,7 @@ pub mod loot;
 pub mod map;
 pub mod memory;
 pub mod message_frame;
+pub mod modelpane;
 pub mod more;
 pub mod newitems;
 pub mod player;
@@ -110,6 +111,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("loothistory.lua", include_str!("lua/loothistory.lua")),
     ("dressup.lua", include_str!("lua/dressup.lua")),
     ("apis.lua", include_str!("lua/apis.lua")),
+    ("curves.lua", include_str!("lua/curves.lua")),
     ("maps.lua", include_str!("lua/maps.lua")),
     ("sort.lua", include_str!("lua/sort.lua")),
     ("soft.lua", include_str!("lua/soft.lua")),
@@ -128,6 +130,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("more.lua", include_str!("lua/more.lua")),
     ("more2.lua", include_str!("lua/more2.lua")),
     ("widgets3.lua", include_str!("lua/widgets3.lua")),
+    ("modelpane.lua", include_str!("lua/modelpane.lua")),
     ("regions.lua", include_str!("lua/regions.lua")),
     ("shapes.lua", include_str!("lua/shapes.lua")),
 ];
@@ -324,6 +327,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     widgets::install(lua)?;
     widgets3::install(lua)?;
     shapes::install(lua)?;
+    modelpane::install(lua)?;
     // __classicapi_propagate_motion(frame, on): the core's motion propagation set.
     g.set(
         "__classicapi_propagate_motion",

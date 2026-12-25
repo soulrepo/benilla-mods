@@ -66,8 +66,16 @@ local m = getmetatable(host).__index
 local stock = { Dress = m.Dress, Undress = m.Undress, TryOn = m.TryOn, SetUnit = m.SetUnit,
     RefreshUnit = m.RefreshUnit }
 
-local function rebuilt(self)
+local bareUnits = setmetatable({}, { __mode = "k" })   -- SetAutoDress(false)
+
+local function rebuilt(self, dressing)
     local was = worn[self] or {}
+    if bareUnits[self] and not dressing then
+        -- Its unit's equipment stays off, with no OnDressModel.
+        stock.Undress(self)
+        worn[self] = {}
+        return
+    end
     local now = from_player()
     worn[self] = now
     steps(self, was, now)
@@ -75,7 +83,7 @@ end
 
 m.Dress = function(self, ...)
     local r = stock.Dress(self, unpack(arg))
-    rebuilt(self)
+    rebuilt(self, true)
     return r
 end
 if stock.SetUnit then
@@ -99,8 +107,22 @@ m.Undress = function(self, ...)
     steps(self, was, {})
     return r
 end
+-- What a try-on of this item comes to (TryOnResult).
+local ARMOR = { [1] = 1, [3] = 1, [4] = 1, [5] = 1, [6] = 1, [7] = 1, [8] = 1, [9] = 1, [10] = 1,
+    [16] = 1, [19] = 1, [20] = 1 }
+local HELD = { [13] = 1, [14] = 1, [15] = 1, [17] = 1, [21] = 1, [22] = 1, [23] = 1, [25] = 1, [26] = 1 }
+local function result(self, id)
+    local R = Enum.ItemTryOnReason
+    local record = id and __classicapi_item_record(id)
+    if not record then return R.DataPending end
+    local _, _, stands = __classicapi_pane(self)
+    if not stands then return R.NotEquippable end
+    if ARMOR[record.inventoryType] or HELD[record.inventoryType] then return R.Success end
+    return R.NotEquippable
+end
+
 m.TryOn = function(self, item, ...)
-    local r = stock.TryOn(self, item, unpack(arg))
+    stock.TryOn(self, item, unpack(arg))
     local id = item_id(item)
     local loc
     if id then _, _, _, loc = C_Item.GetItemInfoInstant(id) end
@@ -117,8 +139,64 @@ m.TryOn = function(self, item, ...)
             dressed(self)
         end
     end
-    return r
+    if not id then return Enum.ItemTryOnReason.NotEquippable end
+    return result(self, id)
 end
+
+-- SetItemTransmogInfo(info[, slot, ignoreChildItems]) -> Enum.ItemTryOnReason: a try-on that
+-- shows no error. The hand the slot names is the core's own choice here, and an illusion is not
+-- drawn.
+m.SetItemTransmogInfo = function(self, info)
+    if type(info) ~= "table" then
+        error("Usage: local result = self:SetItemTransmogInfo(itemTransmogInfo [, inventorySlot, ignoreChildItems])", 2)
+    end
+    local id = tonumber(info.appearanceID) or 0
+    if id <= 0 then return Enum.ItemTryOnReason.NotEquippable end
+    local record = __classicapi_item_record(id, true)
+    if record and not (ARMOR[record.inventoryType] or HELD[record.inventoryType]) then
+        return Enum.ItemTryOnReason.NotEquippable
+    end
+    return self:TryOn(id)
+end
+
+-- IsSlotAllowed(slot), IsSlotVisible(slot): with a model, a slot the model shows something in.
+local SHOWN = { [1] = 1, [3] = 1, [4] = 1, [5] = 1, [6] = 1, [7] = 1, [8] = 1, [9] = 1, [10] = 1,
+    [15] = 1, [16] = 1, [17] = 1, [19] = 1 }
+for _, name in ipairs({ "IsSlotAllowed", "IsSlotVisible" }) do
+    local n = name
+    m[n] = function(self, slot)
+        slot = tonumber(slot)
+        if not slot then error("Usage: " .. (self:GetName() or "<unnamed>") .. ":" .. n .. "(slot)", 2) end
+        local _, _, stands = __classicapi_pane(self)
+        return stands and SHOWN[math.floor(slot)] ~= nil
+    end
+end
+
+function m.IsGeoReady(self)
+    local _, _, stands = __classicapi_pane(self)
+    return stands
+end
+
+function m.SetAutoDress(self, on)
+    bareUnits[self] = (on == nil or on == false) or nil
+end
+function m.GetAutoDress(self) return not bareUnits[self] end
+
+-- SetSheathed(sheathed[, hideWeapons]): the weapons in the hands, at their sheaths, or away. The
+-- core's dressing room is one room, so its panes share the weapons' place.
+local sheathed = setmetatable({}, { __mode = "k" })
+function m.SetSheathed(self, on, hide)
+    on, hide = on ~= nil and on ~= false, hide ~= nil and hide ~= false
+    local was = sheathed[self] or { false, false }
+    sheathed[self] = { on, hide }
+    __classicapi_pane_weapons(on, hide)
+    local _, _, stands = __classicapi_pane(self)
+    if stands and (was[1] ~= on or was[2] ~= hide) then
+        local t = worn[self] or from_player()
+        for _ = 1, 2 + (t[16] and 1 or 0) + (t[17] and 1 or 0) do dressed(self) end
+    end
+end
+function m.GetSheathed(self) return sheathed[self] ~= nil and sheathed[self][1] end
 
 -- UndressSlot(slot): that slot off, the rest kept.
 m.UndressSlot = function(self, slot)

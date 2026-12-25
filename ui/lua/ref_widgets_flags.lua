@@ -162,22 +162,6 @@ return function(W)
         pair(b, "GetMotionScriptsWhileDisabled", "SetMotionScriptsWhileDisabled", false)
     end)
 
-    -- ── Model ────────────────────────────────────────────────────────────────────────────────
-    each({ W.Model, W.PlayerModel, W.DressUpModel, W.TabardModel }, function(model)
-        pair(model, "GetDoBlend", "SetDoBlend", false, true)
-        pair(model, "GetKeepModelOnHide", "SetKeepModelOnHide", false, true)
-    end)
-
-    local dress = W.DressUpModel
-    pair(dress, "GetAutoDress", "SetAutoDress", true, true)
-    local sheathed = kept()
-    function dress.SetSheathed(self, value, hideWeapons)
-        sheathed[self] = (value ~= nil and value ~= false)
-    end
-    function dress.GetSheathed(self)
-        return sheathed[self] or false
-    end
-
     -- ── EditBox ──────────────────────────────────────────────────────────────────────────────
     pair(W.EditBox, "IsCountInvisibleLetters", "SetCountInvisibleLetters", false, true)
 

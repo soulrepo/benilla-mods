@@ -2,10 +2,9 @@
 -- The Cooldown frame type: a Frame that counts one cooldown down, shows its time left as a
 -- shade and as numbers, runs `OnCooldownDone` when it ends and hides itself after the flash.
 --
--- What is drawn: the shade is one solid-colour texture that covers the share of the frame still
--- to go, from the bottom edge up, in place of the radial sweep; the edge line and the flash are
--- not drawn, so their flags, colours, textures and the start angle are kept and read back only.
--- The countdown numbers are a real font string.
+-- What is drawn, after ClassicAPI's frame/Cooldown.cpp: the swipe, a fan over what is left; the
+-- edge, a line that turns with it; and the flash at the end. The countdown numbers are a real
+-- font string.
 --
 -- A cooldown that is running has a child frame with an `OnUpdate`; one that is idle, paused or
 -- hidden has none, so a cooldown costs nothing until it is started.
@@ -98,41 +97,112 @@ return function(W)
         if not s.text then
             local text = self:CreateFontString(nil, "OVERLAY")
             text:SetFont("Fonts\\FRIZQT__.TTF", 16, "OUTLINE")
-            text:SetPoint("CENTER", self, "CENTER", 0, 0)
+            text:SetPoint("CENTER", self, "CENTER", 0, -1)
             s.text = text
         end
         return s.text
     end
 
-    -- Put the shade and the numbers where `now` has them. Both are written only when what they
-    -- show changes: the shade by whole units of height, the numbers by their text.
-    local function draw(self, s, now, phase)
-        local share = 0
-        if phase == "sweep" then
-            local gone = (now - s.start) / s.duration
-            if gone < 0 then gone = 0 elseif gone > 1 then gone = 1 end
-            share = s.reverse and gone or 1 - gone
-        elseif phase == "flash" and s.reverse then
-            share = 1
+    -- The flash's seven keys, a sixth of its time apart.
+    local FLASH_SCALE = { 1, 0.6993007, 0.5405405, 0.6289308, 0.7518797, 0.625, 0.8695652 }
+    local FLASH_ALPHA = { 0, 0.5, 1, 0.75, 0.5, 0.25, 0 }
+    local FLASH_TURN = { 0, -0.1303761, -0.25918141, -0.39269909, -0.51836282, -0.6518805, -0.78539819 }
+    local LAYERS = { swipe = "ARTWORK", edge = "OVERLAY", bling = "ARTWORK" }
+    local FILES = { swipe = "Interface\\Cooldown\\star4", edge = "Interface\\Cooldown\\edge",
+        bling = "Interface\\Cooldown\\star4" }
+
+    -- One of the three textures, made when it is first drawn. No file is a solid colour.
+    local function part(self, s, slot)
+        local t = s.parts[slot]
+        if not t then
+            t = self:CreateTexture(nil, LAYERS[slot])
+            t:SetAllPoints(self)
+            t:Hide()
+            s.parts[slot] = t
+            s.stale[slot] = true
+            if slot == "bling" then t:SetBlendMode("ADD") end
         end
-        local height = s.drawSwipe and floor(share * (self:GetHeight() or 0) + 0.5) or 0
-        if height ~= s.shadeHeight then
-            s.shadeHeight = height
-            local shade = s.shade
-            if height > 0 then
-                if not shade then
-                    shade = self:CreateTexture(nil, "ARTWORK")
-                    shade:SetPoint("BOTTOMLEFT", self, "BOTTOMLEFT", 0, 0)
-                    shade:SetPoint("BOTTOMRIGHT", self, "BOTTOMRIGHT", 0, 0)
-                    local c = s.swipeColor
-                    shade:SetTexture(c[1], c[2], c[3], c[4])
-                    s.shade = shade
-                end
-                shade:SetHeight(height)
-                shade:Show()
-            elseif shade then
-                shade:Hide()
+        if s.stale[slot] then
+            s.stale[slot] = nil
+            local file, c = s[slot .. "Texture"] or FILES[slot], s[slot .. "Color"]
+            if file == "" then
+                t:SetTexture(1, 1, 1, 1)
+            else
+                t:SetTexture(file)
             end
+            t:SetVertexColor(c[1], c[2], c[3], c[4])
+        end
+        return t
+    end
+    local function hidePart(s, slot)
+        local t = s.parts[slot]
+        if t then t:Hide() end
+    end
+
+    -- RotateQuadTexCoords, in SetTexCoord's order: upper left, lower left, upper right, lower right.
+    local function turnCoords(t, angle, scale)
+        local c, n = math.cos(angle) * 0.5 * scale, math.sin(angle) * 0.5 * scale
+        t:SetTexCoord(0.5 - c + n, 0.5 - n - c, 0.5 - c - n, 0.5 - n + c,
+            0.5 + c + n, 0.5 + n - c, 0.5 + c - n, 0.5 + n + c)
+    end
+
+    local function edgeFactor(self, s)
+        return s.edgeFactor or self:GetEffectiveScale()
+    end
+
+    -- Put the pieces and the numbers where `now` has them. Each is written only when what it shows
+    -- changes: the sweep by half units of the frame's outline, the numbers by their text.
+    local function draw(self, s, now, phase)
+        if phase == "sweep" then
+            local done = (now - s.start) / s.duration
+            if done < 0 then done = 0 elseif done > 1 then done = 1 end
+            local steps = 4 * ((self:GetWidth() or 0) + (self:GetHeight() or 0))
+            if steps < 1 then steps = 1 end
+            local at = floor(done * steps)
+            if at ~= s.shownAt or s.moved then
+                s.shownAt, s.moved = at, false
+                hidePart(s, "bling")
+                if s.drawSwipe then
+                    local t, from = part(self, s, "swipe"), s.rotation / (2 * math.pi)
+                    if s.reverse then
+                        __classicapi_sweep(t, from, from + done)
+                    else
+                        __classicapi_sweep(t, from + done, from + 1)
+                    end
+                    t:Show()
+                else
+                    hidePart(s, "swipe")
+                end
+                if s.drawEdge then
+                    local t = part(self, s, "edge")
+                    turnCoords(t, done * -2 * math.pi - s.rotation, edgeFactor(self, s))
+                    t:Show()
+                else
+                    hidePart(s, "edge")
+                end
+            end
+        elseif phase == "flash" then
+            s.shownAt = nil
+            hidePart(s, "edge")
+            -- A reverse frame stays covered under its flash.
+            if s.reverse and s.drawSwipe then
+                local t, from = part(self, s, "swipe"), s.rotation / (2 * math.pi)
+                __classicapi_sweep(t, from, from + 1)
+                t:Show()
+            else
+                hidePart(s, "swipe")
+            end
+            local at = (now - s.start - s.duration) / s.modRate * 6
+            if at < 0 then at = 0 elseif at > 6 then at = 6 end
+            local k = at < 5 and floor(at) or 5
+            local function key(of) return of[k + 1] + (of[k + 2] - of[k + 1]) * (at - k) end
+            local t, c = part(self, s, "bling"), s.blingColor
+            turnCoords(t, key(FLASH_TURN), key(FLASH_SCALE))
+            t:SetVertexColor(c[1], c[2], c[3], c[4] * key(FLASH_ALPHA))
+            t:Show()
+        else
+            s.shownAt = nil
+            for slot in pairs(s.parts) do hidePart(s, slot) end
         end
 
         local wantNumbers = phase == "sweep" and not s.hideNumbers
@@ -302,6 +372,7 @@ return function(W)
     local function pair(name, field)
         C["Set" .. name] = function(self, value)
             state[self][field] = flag(value)
+            state[self].moved = true
         end
         C["Get" .. name] = function(self) return state[self][field] end
     end
@@ -319,6 +390,7 @@ return function(W)
             end
             state[self][field] = value
             state[self].textBucket = nil
+            state[self].moved = true
         end
         C["Get" .. name] = function(self) return state[self][field] end
     end
@@ -335,23 +407,36 @@ return function(W)
         into[1], into[2], into[3], into[4] = r, g, b, num(a) or 1
     end
 
-    local function repaint(s)
-        if s.shade then
-            local c = s.swipeColor
-            s.shade:SetTexture(c[1], c[2], c[3], c[4])
-        end
+    local function repaint(s, slot)
+        s.stale[slot], s.moved = true, true
+    end
+
+    -- The edge's size against the frame, kept as the factor on its coordinates.
+    function C.SetEdgeScale(self, scale)
+        scale = num(scale)
+        if not scale then error("Usage: " .. label(self) .. ":SetEdgeScale(scale)", 2) end
+        local s = state[self]
+        s.edgeFactor, s.moved = 1 / math.max(scale, 0.001), true
+    end
+    function C.GetEdgeScale(self)
+        return 1 / math.max(edgeFactor(self, state[self]), 0.001)
+    end
+    function C.SetUseCircularEdge(self, on)
+        local s = state[self]
+        s.edgeFactor, s.moved = flag(on) and 1 or 0.70710677, true
     end
 
     function C.SetSwipeColor(self, r, g, b, a)
         local s = state[self]
         colour(self, "SetSwipeColor", s.swipeColor, r, g, b, a)
-        repaint(s)
+        repaint(s, "swipe")
     end
     function C.SetEdgeColor(self, r, g, b, a)
         colour(self, "SetEdgeColor", state[self].edgeColor, r, g, b, a)
+        repaint(state[self], "edge")
     end
 
-    local function texture(method, fileField, colourField, after)
+    local function texture(method, fileField, colourField, slot)
         C[method] = function(self, file, r, g, b, a)
             local s = state[self]
             if type(file) ~= "string" then
@@ -361,12 +446,12 @@ return function(W)
             if r ~= nil or g ~= nil or b ~= nil then
                 colour(self, method, s[colourField], r, g, b, a)
             end
-            if after then after(s) end
+            repaint(s, slot)
         end
     end
-    texture("SetSwipeTexture", "swipeTexture", "swipeColor", repaint)
-    texture("SetEdgeTexture", "edgeTexture", "edgeColor")
-    texture("SetBlingTexture", "blingTexture", "blingColor")
+    texture("SetSwipeTexture", "swipeTexture", "swipeColor", "swipe")
+    texture("SetEdgeTexture", "edgeTexture", "edgeColor", "edge")
+    texture("SetBlingTexture", "blingTexture", "blingColor", "bling")
 
     function C.GetCountdownFontString(self)
         return countdownString(self, state[self])
@@ -397,9 +482,9 @@ return function(W)
                 paused = false, reverse = false, drawEdge = false, drawSwipe = true,
                 drawBling = true, hideNumbers = false, rotation = 0,
                 abbrevThreshold = 120, millisecondsThreshold = 0, minimumDuration = 2000,
-                swipeColor = { 0, 0, 0, 0.63 }, edgeColor = { 1, 1, 1, 1 },
+                swipeColor = { 0, 0, 0, 160 / 255 }, edgeColor = { 1, 1, 1, 1 },
                 blingColor = { 0.3, 0.6, 1, 1 },
-                shadeHeight = 0, shownText = "",
+                parts = {}, stale = {}, moved = true, shownText = "",
             }
             state[frame] = s
             for name, method in pairs(C) do frame[name] = method end

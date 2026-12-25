@@ -35,7 +35,7 @@ fn repaint(model: &mut Model, target: ZTarget) {
 }
 
 /// `ops` as `ref_animation.lua` writes them, flat: 1, x, y; 2, point, x, y, scale x, scale y;
-/// 3, point, x, y, radians. Parses into a stack buffer for the common `<= 8` ops case, avoiding
+/// 3, point, x, y, radians; 4 and 5 are 1 and 2 along a line. Parses into a stack buffer for the common `<= 8` ops case, avoiding
 /// heap allocation when the pose is unchanged.
 fn read_ops_into(flat: &[f32], stack: &mut [AnimOp; 8], spill: &mut Vec<AnimOp>) -> usize {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -56,6 +56,14 @@ fn read_ops_into(flat: &[f32], stack: &mut [AnimOp; 8], spill: &mut Vec<AnimOp>)
             [k, p, x, y, radians, ref rest @ ..] if k == 3.0 => {
                 at = rest;
                 AnimOp::Turn(point(p), [x, y], radians)
+            }
+            [k, x, y, ref rest @ ..] if k == 4.0 => {
+                at = rest;
+                AnimOp::LineMove(x, y)
+            }
+            [k, p, x, y, sx, sy, ref rest @ ..] if k == 5.0 => {
+                at = rest;
+                AnimOp::LineScale(point(p), [x, y], [sx, sy])
             }
             _ => return len,
         };

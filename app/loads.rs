@@ -13,6 +13,7 @@ use benilla_ui::script::octo_mods::classicapi::loads::{
     item_held, CreatureDisplayNow, Kind, LoadedNow, MapNow, MyBodyNow, WANT,
 };
 use benilla_ui::script::octo_mods::classicapi::map::{UnitWorld, UnitZone};
+use benilla_ui::script::octo_mods::classicapi::modelpane::{ItemModelNow, ObjectNow, UnitDisplayNow};
 use benilla_ui::script::ScriptValue as V;
 
 use crate::net::{NetCommands, ObjectStore, SelfPlayer};
@@ -255,6 +256,8 @@ pub(crate) struct LoadsLive<'w, 's> {
     transforms: Query<'w, 's, &'static Transform, With<crate::net::Guid>>,
     player: Option<Res<'w, crate::player::Player>>,
     self_guid: Option<Res<'w, crate::net::SelfGuid>>,
+    stores: Query<'w, 's, &'static ObjectStore>,
+    items: Option<Res<'w, crate::entities::ItemDisplays>>,
 }
 
 impl LoadsLive<'_, '_> {
@@ -287,6 +290,29 @@ impl LoadsLive<'_, '_> {
                 })
             })
             || ask.answer(|q: &UnitWorld| Some(self.world_position(q.0)))
+            || ask.answer(|q: &UnitDisplayNow| {
+                Some(self.held(q.0).and_then(|s| Some(s.0.unit_displayid()?.max(0) as u32)))
+            })
+            || ask.answer(|q: &ObjectNow| {
+                Some(self.held(q.0).and_then(|s| {
+                    let entry = s.0.object_entry()?;
+                    let name = self.records.objects.as_deref().and_then(|o| o.name(entry));
+                    Some((name.unwrap_or("").to_string(), entry))
+                }))
+            })
+            || ask.answer(|q: &ItemModelNow| Some(self.item_model(q.0)))
+    }
+
+    /// The stored fields of an object the client holds.
+    fn held(&self, guid: u64) -> Option<&ObjectStore> {
+        self.stores.get(*self.index.as_deref()?.0.get(&guid)?).ok()
+    }
+
+    fn item_model(&self, item: u32) -> Option<(String, Option<String>)> {
+        let info = self.records.items.as_deref()?.template(item, 0, Ask::Read)?;
+        let me = self.me.single().ok()?;
+        let body = (me.0.unit_race()?, me.0.unit_gender()?);
+        self.items.as_deref()?.octo_item_model(info.display_info_id, info.inventory_type, body)
     }
 
     fn body(&self) -> Option<(u32, u32, bool, u8)> {

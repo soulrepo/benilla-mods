@@ -78,7 +78,8 @@ local function debug_name(object, prefer_key)
     return above .. "." .. own
 end
 
-each(objects, function(m)
+__classicapi_parent_keys = {}
+local function keyed(m)
     m.GetParentKey = function(self) return find_key(self) end
     m.SetParentKey = function(self, key, clear)
         if type(key) ~= "string" and type(key) ~= "number" then
@@ -91,6 +92,10 @@ each(objects, function(m)
     end
     m.ClearParentKey = function(self) clear_keys(self) end
     m.GetDebugName = function(self, prefer_key) return debug_name(self, prefer_key and true or false) end
+end
+keyed(__classicapi_parent_keys)
+each(objects, function(m)
+    keyed(m)
     m.SetIgnoreParentAlpha = function(self, ignore)
         __classicapi_ignore_alpha(self, bool_arg(ignore, "Usage: self:SetIgnoreParentAlpha(ignore)"))
     end

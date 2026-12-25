@@ -262,50 +262,7 @@ def(S, "CancelSpellByID", function(id)
     end
 end)
 
--- ── C_CurveUtil ──────────────────────────────────────────────────────────────────────────────
--- A curve through points: Linear (0) between neighbours, Step (1) holding the left one, Cubic (2)
--- Catmull-Rom through them. Outside the points it holds the end value.
-Enum.LuaCurveType = Enum.LuaCurveType or { Linear = 0, Step = 1, Cubic = 2 }
-do
-    local Curve = {}
-    local meta = { __index = Curve }
-    function Curve:SetType(kind) self.kind = kind end
-    function Curve:GetType() return self.kind end
-    function Curve:ClearPoints() self.xs, self.ys = {}, {} end
-    function Curve:AddPoint(x, y)
-        local xs, ys = self.xs, self.ys
-        local i = table.getn(xs) + 1
-        while i > 1 and xs[i - 1] > x do
-            xs[i], ys[i] = xs[i - 1], ys[i - 1]
-            i = i - 1
-        end
-        xs[i], ys[i] = x, y
-    end
-    function Curve:GetPointCount() return table.getn(self.xs) end
-    function Curve:Evaluate(x)
-        local xs, ys = self.xs, self.ys
-        local n = table.getn(xs)
-        if n == 0 then return 0 end
-        if x <= xs[1] then return ys[1] end
-        if x >= xs[n] then return ys[n] end
-        local i = 1
-        while xs[i + 1] < x do i = i + 1 end
-        local x0, x1, y0, y1 = xs[i], xs[i + 1], ys[i], ys[i + 1]
-        local t = (x1 > x0) and (x - x0) / (x1 - x0) or 0
-        if self.kind == 1 then return y0 end
-        if self.kind == 2 then
-            local p0 = ys[i - 1] or y0
-            local p3 = ys[i + 2] or y1
-            local t2, t3 = t * t, t * t * t
-            return 0.5 * ((2 * y0) + (-p0 + y1) * t + (2 * p0 - 5 * y0 + 4 * y1 - p3) * t2
-                + (-p0 + 3 * y0 - 3 * y1 + p3) * t3)
-        end
-        return y0 + (y1 - y0) * t
-    end
-    def(ns("C_CurveUtil"), "CreateCurve", function()
-        return setmetatable({ kind = 0, xs = {}, ys = {} }, meta)
-    end)
-end
+-- ── C_CurveUtil: curves.lua ──────────────────────────────────────────────────────────────────
 
 -- UnitIsFeignDeath(unit): a hunter under Feign Death (its buff icon).
 UnitIsFeignDeath = UnitIsFeignDeath or function(unit)
@@ -592,21 +549,6 @@ end
 GetScriptCPUUsage = GetScriptCPUUsage or function() return 0 end
 GetEventCPUUsage = GetEventCPUUsage or function() return 0, 0 end
 ResetCPUUsage = ResetCPUUsage or function() end
-
--- Model:SetPortraitZoom(zoom): kept and read back; the camera does not move.
-do
-    for _, kind in ipairs({ "PlayerModel", "Model", "DressUpModel", "TabardModel" }) do
-        local ok, m = pcall(CreateFrame, kind)
-        local methods = ok and getmetatable(m) and getmetatable(m).__index
-        if ok and m.Hide then m:Hide() end
-        if type(methods) == "table" and not methods.SetPortraitZoom then
-            methods.SetPortraitZoom = function(self, z) self.__portraitZoom = z end
-            methods.GetPortraitZoom = function(self) return self.__portraitZoom or 0 end
-            methods.SetCamDistanceScale = methods.SetCamDistanceScale or function() end
-            methods.SetViewTranslation = methods.SetViewTranslation or function() end
-        end
-    end
-end
 
 -- A Slider's thumb has a place others can anchor to (pfUI skins a scroll bar by anchoring its
 -- own knob to the thumb). benilla draws the thumb where the value puts it but gives the region no

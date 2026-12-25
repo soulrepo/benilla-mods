@@ -375,6 +375,6 @@ function str.SetAlphaGradient(self, start, length)
     end
     return stockGradient(self, start, length) and true or false
 end
-function str.GetAlphaGradient(self) return __classicapi_alpha_gradient(self) end
-function str.ClearAlphaGradient(self) __classicapi_alpha_gradient(self, true) end
+function str.GetAlphaGradient(self) return __classicapi_text_gradient(self) end
+function str.ClearAlphaGradient(self) __classicapi_text_gradient(self, true) end
 function str.GetWrappedWidth(self) return __classicapi_wrapped_width(self) end

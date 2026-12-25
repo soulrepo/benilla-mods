@@ -35,10 +35,12 @@ end
 local TYPES = {
     animation = "Animation", alpha = "Alpha", translation = "Translation", scale = "Scale",
     rotation = "Rotation", path = "Path", vertexcolor = "VertexColor", flipbook = "FlipBook",
-    texturecoord = "TextureCoordTranslation",
+    texturecoord = "TextureCoordTranslation", linetranslation = "LineTranslation",
+    linescale = "LineScale", radialprogress = "RadialProgress",
 }
 -- The kinds that move a draw, and the points as the core numbers them.
-local MOVES = { Translation = true, Scale = true, Rotation = true, Path = true }
+local MOVES = { Translation = true, Scale = true, Rotation = true, Path = true,
+    LineTranslation = true, LineScale = true }
 local POINTS = { TOPLEFT = 0, TOP = 1, TOPRIGHT = 2, LEFT = 3, CENTER = 4, RIGHT = 5,
     BOTTOMLEFT = 6, BOTTOM = 7, BOTTOMRIGHT = 8 }
 local GROUP_SCRIPTS = {
@@ -116,7 +118,10 @@ local function scripted(obj, allowed)
     end
 end
 
+-- The objects of a group hang under it, and theirs under them: the keys and names of any region.
 local function typed(obj, typeName, base)
+    -- widgets3.lua loads after this file.
+    for name, method in pairs(__classicapi_parent_keys or {}) do obj[name] = method end
     function obj.GetObjectType() return typeName end
     function obj.IsObjectType(self, name)
         if type(name) ~= "string" then return false end
@@ -375,8 +380,8 @@ end
 
 local function addOp(ops, len, a)
     local kind, p = a.__kind, a.__smooth
-    if kind == "Translation" then
-        ops[len + 1] = 1
+    if kind == "Translation" or kind == "LineTranslation" then
+        ops[len + 1] = kind == "Translation" and 1 or 4
         ops[len + 2] = (a.__x or 0) * p
         ops[len + 3] = (a.__y or 0) * p
         return len + 3
@@ -388,11 +393,12 @@ local function addOp(ops, len, a)
         return len + 3
     else
         local o = a.__origin
-        ops[len + 1] = kind == "Scale" and 2 or 3
+        local scales = kind ~= "Rotation"
+        ops[len + 1] = kind == "Scale" and 2 or (scales and 5 or 3)
         ops[len + 2] = o and POINTS[o[1]] or 4
         ops[len + 3] = o and o[2] or 0
         ops[len + 4] = o and o[3] or 0
-        if kind == "Scale" then
+        if scales then
             local fx, fy = a.__fromX or 1, a.__fromY or 1
             ops[len + 5] = fx + ((a.__toX or 1) - fx) * p
             ops[len + 6] = fy + ((a.__toY or 1) - fy) * p
@@ -469,6 +475,11 @@ local function apply(group)
                     local t = floor(a.__smooth * 255)
                     region:SetVertexColor(blend(s[1], e[1], t), blend(s[2], e[2], t),
                         blend(s[3], e[3], t), blend(s[4], e[4], t))
+                end
+            elseif kind == "RadialProgress" then
+                if region.SetRadialProgressBarPercent then
+                    region:SetRadialProgressBarPercent(a.__fromPercent
+                        + (a.__toPercent - a.__fromPercent) * a.__smooth)
                 end
             elseif kind == "TextureCoordTranslation" then
                 slide(group, region, (a.__x or 0) * a.__smooth, (a.__y or 0) * a.__smooth)
@@ -702,50 +713,118 @@ local function highestOrder(list, fallback)
     return highest or fallback
 end
 
-local function newControlPoint(path, name, order)
-    local point = { __path = path, __x = 0, __y = 0, __name = expand(name, path) }
+-- The spline of a path (Anim::BuildSpline): its points take their orders in the order they were
+-- linked, one at or below the last taking the next.
+local function buildSpline(path)
+    local sorted, nextOrder = {}, 0
+    for i = 1, getn(path.__linked) do
+        local point = path.__linked[i]
+        local value = point.__order
+        if value == -1 or value < nextOrder then
+            value = nextOrder
+            nextOrder = nextOrder + 1
+            point.__order = value
+        else
+            nextOrder = value + 1
+        end
+        if nextOrder > 99 then nextOrder = 0 end
+        local at, known = getn(sorted) + 1, false
+        for k = 1, getn(sorted) do
+            if sorted[k].__order == value then known = true break end
+            if sorted[k].__order > value then at = k break end
+        end
+        if not known then insert(sorted, at, point) end
+    end
+    path.__points = sorted
+end
+
+local function unlink(path, point)
+    for i = getn(path.__linked), 1, -1 do
+        if path.__linked[i] == point then remove(path.__linked, i) end
+    end
+end
+
+-- Seat a linked point: where its order is taken it goes before the one that has it.
+local function seatPoint(path, point)
+    for i = 1, getn(path.__points) do
+        local other = path.__points[i]
+        if other ~= point and other.__order == point.__order then
+            unlink(path, point)
+            for k = 1, getn(path.__linked) do
+                if path.__linked[k] == other then insert(path.__linked, k, point) break end
+            end
+            break
+        end
+    end
+    buildSpline(path)
+end
+
+local function maxPointOrder(path)
+    local n = getn(path.__points)
+    return n > 0 and path.__points[n].__order or -1
+end
+
+-- SetOrder's two ways of keeping an order in 0..99.
+local function pointOrder(value, wrap)
+    if value < 0 then return 0 elseif value > 99 then return wrap and 0 or 99 end
+    return value
+end
+local function whole(v) return v < 0 and math.ceil(v) or math.floor(v) end
+
+local loadPoint
+local function newControlPoint(path, name, template, order)
+    local point = { __path = path, __x = 0, __y = 0, __order = -1, __name = expand(name, path) }
     typed(point, "ControlPoint")
-    function point.SetOffset(self, x, y) self.__x, self.__y = num(x, 0), num(y, 0) end
+    function point.SetOffset(self, x, y)
+        x, y = num(x), num(y)
+        if not x or not y then error("Usage: self:SetOffset(offsetX, offsetY)", 2) end
+        self.__x, self.__y = x, y
+    end
     function point.GetOffset(self) return self.__x, self.__y end
     function point.GetOrder(self) return self.__order end
     function point.GetParent(self) return self.__path end
-
-    -- Take `order` in `into`, moving up by one every point that stands at it or after it.
-    local function seat(self, into, order)
-        local points = into.__points
-        for i = getn(points), 1, -1 do
-            if points[i] == self then remove(points, i) end
-        end
-        if not order then
-            order = (highestOrder(points, 0)) + 1
-        else
-            local taken = false
-            for i = 1, getn(points) do
-                if points[i].__order == order then taken = true end
-            end
-            if taken then
-                for i = 1, getn(points) do
-                    if points[i].__order >= order then points[i].__order = points[i].__order + 1 end
-                end
-            end
-        end
-        if order < 1 then order = 1 elseif order > 100 then order = 100 end
-        self.__order = order
-        self.__path = into
-        insert(points, self)
-        table.sort(points, function(a, b) return a.__order < b.__order end)
-    end
     function point.SetOrder(self, o)
         o = num(o)
-        if o then seat(self, self.__path, math.floor(o)) end
+        if not o then error("Usage: self:SetOrder(order)", 2) end
+        local before = self.__order
+        self.__order = pointOrder(whole(o))
+        if before ~= self.__order then seatPoint(self.__path, self) end
     end
     function point.SetParent(self, into, o)
-        if type(into) == "table" and into.__points then
-            seat(self, into, num(o) and math.floor(num(o)) or self.__order)
+        local tag = (self.__name or "<unnamed>") .. ":SetParent(): "
+        if into == nil then error(tag .. "Cannot set a 'nil' parent", 2) end
+        if type(into) == "string" or type(into) == "number" then
+            local found = getglobal(into)
+            if type(found) ~= "table" or not found.__points then
+                error(tag .. "Couldn't find object named '" .. into .. "'", 2)
+            end
+            into = found
+        elseif type(into) ~= "table" or not into.__points then
+            error(tag .. "Invalid object for SetParent() call. ("
+                .. (type(into) == "table" and into.GetName and into:GetName() or "<unnamed>") .. ")", 2)
         end
+        local before = self.__order
+        if o ~= nil then
+            if not num(o) then error("Usage: self:SetParent(parent [, order])", 2) end
+            self.__order = pointOrder(whole(num(o)))
+        end
+        local old = self.__path
+        if old == into then
+            if before ~= self.__order then seatPoint(into, self) end
+            return
+        end
+        unlink(old, self)
+        buildSpline(old)
+        self.__path = into
+        insert(into.__linked, self)
+        seatPoint(into, self)
     end
 
-    seat(point, path, num(order) and math.floor(num(order)) or nil)
+    insert(path.__linked, point)
+    if template then loadPoint(point, template) end
+    if num(order) and num(order) ~= -1 then point.__order = pointOrder(whole(num(order))) end
+    if point.__order == -1 then point.__order = pointOrder(maxPointOrder(path) + 1, true) end
+    seatPoint(path, point)
     if point.__name then setglobal(point.__name, point) end
     return point
 end
@@ -838,7 +917,7 @@ local function newAnimation(group, kind, name)
         function a.SetRadians(self, r) self.__radians = num(r, 0) end
         function a.GetRadians(self) return self.__radians or 0 end
     end
-    if kind == "Rotation" or kind == "Scale" then
+    if kind == "Rotation" or kind == "Scale" or kind == "LineScale" then
         function a.SetOrigin(self, point, x, y)
             self.__origin = { type(point) == "string" and upper(point) or "CENTER", num(x, 0), num(y, 0) }
         end
@@ -860,7 +939,7 @@ local function newAnimation(group, kind, name)
         end
         function a.GetChange(self) return self.__change or 0 end
     end
-    if kind == "Scale" then
+    if kind == "Scale" or kind == "LineScale" then
         local function floor001(v) v = num(v, 1) if v < 0.001 then v = 0.001 end return v end
         -- SetScale grows from 1 to its value, whatever a SetScaleFrom set.
         function a.SetScale(self, x, y)
@@ -876,7 +955,20 @@ local function newAnimation(group, kind, name)
         a.SetFromScale, a.GetFromScale = a.SetScaleFrom, a.GetScaleFrom
         a.SetToScale, a.GetToScale = a.SetScaleTo, a.GetScaleTo
     end
-    if kind == "Translation" or kind == "TextureCoordTranslation" then
+    if kind == "RadialProgress" then
+        a.__fromPercent, a.__toPercent = 0, 0
+        for _, field in ipairs({ "FromPercent", "ToPercent" }) do
+            local key = "__" .. lower(string.sub(field, 1, 1)) .. string.sub(field, 2)
+            local usage = "Usage: self:Set" .. field .. "(percent)"
+            a["Set" .. field] = function(self, percent)
+                percent = num(percent)
+                if not percent then error(usage, 2) end
+                self[key] = percent
+            end
+            a["Get" .. field] = function(self) return self[key] end
+        end
+    end
+    if kind == "Translation" or kind == "LineTranslation" or kind == "TextureCoordTranslation" then
         function a.SetOffset(self, x, y) self.__x, self.__y = num(x, 0), num(y, 0) end
         function a.GetOffset(self) return self.__x or 0, self.__y or 0 end
     end
@@ -913,17 +1005,32 @@ local function newAnimation(group, kind, name)
         end
     end
     if kind == "Path" then
-        a.__points = {}
+        a.__points, a.__linked = {}, {}
         a.__curve = "NONE"
-        function a.SetCurve(self, curve)
-            self.__curve = (type(curve) == "string" and upper(curve) == "SMOOTH") and "SMOOTH" or "NONE"
+        function a.SetCurveType(self, curve)
+            local kind = type(curve) == "string" and upper(curve)
+            if kind ~= "SMOOTH" and kind ~= "NONE" then error("Usage: self:SetCurveType(curveType)", 2) end
+            self.__curve = kind
         end
-        function a.GetCurve(self) return self.__curve end
+        function a.GetCurveType(self) return self.__curve end
+        a.SetCurve, a.GetCurve = a.SetCurveType, a.GetCurveType
         function a.CreateControlPoint(self, pointName, template, order)
-            return newControlPoint(self, pointName, order)
+            local usage = "Usage: local point = self:CreateControlPoint([name, templateName, order])"
+            if order ~= nil and not num(order) then error(usage, 2) end
+            if template ~= nil then
+                if type(template) ~= "string" then error(usage, 2) end
+                local node = __classicapi_template(template)
+                if not node then
+                    error((self.__name or "<unnamed>") .. ":CreateControlPoint(): Couldn't find inherited node \""
+                        .. template .. "\"", 2)
+                end
+                template = node
+            end
+            return newControlPoint(self, pointName, template, order)
         end
+        function a.GetMaxControlPointOrder(self) return maxPointOrder(self) end
         function a.GetControlPoints(self) return unpack(self.__points) end
-        function a.GetMaxOrder(self) return highestOrder(self.__points, 0) end
+        function a.GetMaxOrder(self) return maxPointOrder(self) end
     end
 
     -- An animation has no clock of its own: its play state is its group's.
@@ -976,6 +1083,265 @@ local function newAnimation(group, kind, name)
     return a
 end
 
+-- ── XML (animation/Xml.cpp) ──────────────────────────────────────────────────────────────────
+-- A node is { tag = , attrs = { lower-case name = value }, text = , children = { … } }.
+
+local function attr(node, name)
+    local v = node.attrs[lower(name)]
+    if v ~= "" then return v end
+end
+local function numberAttr(node, name)
+    local v = attr(node, name)
+    if not v then return end
+    local _, _, digits = string.find(v, "^%s*([-+]?[%d%.]+)")
+    return digits and tonumber(digits) or 0
+end
+local function flagAttr(node, name)
+    local v = attr(node, name)
+    if v then return lower(v) == "true" or v == "1" end
+end
+local function child(node, tag)
+    for i = 1, getn(node.children) do
+        if lower(node.children[i].tag) == lower(tag) then return node.children[i] end
+    end
+end
+local warnings = {}
+local function warn(message) insert(warnings, message) end
+local function called(obj) return obj.__name or "<unnamed>" end
+
+-- What it inherits is read first.
+local function inherit(node, load, obj)
+    local name = attr(node, "inherits")
+    if not name then return end
+    local base = __classicapi_template(name)
+    if base then load(obj, base) else warn("Couldn't find inherited node: " .. name) end
+end
+
+local function loadScripts(obj, node)
+    local scripts = child(node, "Scripts")
+    if not scripts then return end
+    for i = 1, getn(scripts.children) do
+        local s = scripts.children[i]
+        local byName, method = attr(s, "function"), attr(s, "method")
+        if obj:HasScript(s.tag) then
+            if byName or method then
+                local fn
+                if byName then fn = getglobal(byName) else fn = obj[method] end
+                if type(fn) == "function" then obj:SetScript(s.tag, fn) end
+            elseif s.text and s.text ~= "" then
+                -- The arguments the client binds for each, and `this`.
+                local args = "self"
+                if lower(s.tag) == "onupdate" then args = "self, elapsed"
+                elseif lower(s.tag) == "onloop" then args = "self, loopState"
+                elseif lower(s.tag) == "onstop" or lower(s.tag) == "onfinished" then args = "self, requested" end
+                local chunk, err = loadstring("return function(" .. args .. ", ...) " .. s.text .. "\nend",
+                    "*" .. called(obj) .. ":" .. s.tag)
+                if chunk then
+                    local body = chunk()
+                    obj:SetScript(s.tag, function(me, a, b)
+                        local before = this
+                        this = me
+                        local ok, failed = pcall(body, me, a, b)
+                        this = before
+                        if not ok then error(failed, 0) end
+                    end)
+                else
+                    report(err)
+                end
+            end
+        end
+    end
+end
+
+local function loadKeyValues(obj, node)
+    local values = child(node, "KeyValues")
+    if not values then return end
+    for i = 1, getn(values.children) do
+        local kv = values.children[i]
+        local key, value, kind = attr(kv, "key"), kv.attrs.value, lower(attr(kv, "type") or "string")
+        if key and value then
+            if kind == "number" then value = tonumber(value)
+            elseif kind == "boolean" then value = string.find(lower(value), "^%s*[ty1-9]") ~= nil
+            elseif kind == "global" then value = getglobal(value)
+            elseif kind == "nil" then value = nil end
+            if lower(attr(kv, "keyType") or "string") == "number" then key = tonumber(key) end
+            if key then obj[key] = value end
+        end
+    end
+end
+
+local function loadMixins(obj, node, seen)
+    local base = attr(node, "inherits")
+    base = base and __classicapi_template(base)
+    if base then loadMixins(obj, base) end
+    for name in string.gfind(attr(node, "mixin") or "", "[^,%s]+") do
+        local from = getglobal(name)
+        if type(from) == "table" then
+            for k, v in pairs(from) do obj[k] = v end
+        end
+    end
+end
+
+function loadPoint(point, node)
+    inherit(node, loadPoint, point)
+    local key = attr(node, "parentKey")
+    if key then point.__path[key] = point end
+    point.__x, point.__y = numberAttr(node, "offsetX") or 0, numberAttr(node, "offsetY") or 0
+end
+
+local function xmlColor(node)
+    local c = {}
+    for i, k in ipairs({ "r", "g", "b", "a" }) do
+        local v = numberAttr(node, k) or (k == "a" and 1 or 0)
+        c[k] = v < 0 and 0 or (v > 1 and 1 or v)
+    end
+    return c
+end
+
+local loadAnim
+loadAnim = function(a, node)
+    local kind = a.__kind
+    if kind == "Translation" or kind == "LineTranslation" then
+        a:SetOffset(numberAttr(node, "offsetX") or 0, numberAttr(node, "offsetY") or 0)
+    elseif kind == "TextureCoordTranslation" then
+        a:SetOffset(numberAttr(node, "offsetU") or 0, numberAttr(node, "offsetV") or 0)
+    elseif kind == "Rotation" then
+        local degrees, radians = numberAttr(node, "degrees"), numberAttr(node, "radians")
+        if degrees then a:SetDegrees(degrees) end
+        if radians then a:SetRadians(radians) end
+    elseif kind == "FlipBook" then
+        for _, field in ipairs({ "Rows", "Columns", "Frames", "FrameWidth", "FrameHeight" }) do
+            local v = attr(node, "flipBook" .. field)
+            if v then
+                v = tonumber(v) or numberAttr(node, "flipBook" .. field)
+                if v == 0 and (field == "Rows" or field == "Columns") then
+                    warn(called(a) .. ": Invalid flipBook" .. field .. " value: 0. Value must be greater than 0.")
+                else
+                    a["SetFlipBook" .. field](a, v)
+                end
+            end
+        end
+    elseif kind == "Scale" or kind == "LineScale" then
+        local x, y = numberAttr(node, "scaleX") or 1, numberAttr(node, "scaleY") or 1
+        for _, axis in ipairs({ "scaleX", "scaleY" }) do
+            local v = numberAttr(node, axis)
+            if v and v < 0.001 then
+                warn(called(a) .. ": Invalid " .. axis .. " value: " .. attr(node, axis)
+                    .. ". Value must be at least 0.001.")
+            end
+        end
+        a.__toX, a.__toY = math.max(x, 0.001), math.max(y, 0.001)
+        a.__fromX = numberAttr(node, "fromScaleX") or a.__fromX
+        a.__fromY = numberAttr(node, "fromScaleY") or a.__fromY
+        a.__toX = numberAttr(node, "toScaleX") or a.__toX
+        a.__toY = numberAttr(node, "toScaleY") or a.__toY
+    end
+
+    inherit(node, loadAnim, a)
+    local key = attr(node, "parentKey")
+    if key then a.__group[key] = a end
+    if attr(node, "target") then a:SetTargetName(attr(node, "target")) end
+    if attr(node, "targetKey") then a:SetTargetKey(attr(node, "targetKey")) end
+    if attr(node, "childKey") then a:SetTargetKey("$parent.$parent." .. attr(node, "childKey")) end
+    for name, method in pairs({ startDelay = "SetStartDelay", endDelay = "SetEndDelay", duration = "SetDuration" }) do
+        local v = numberAttr(node, name)
+        if v then a[method](a, v) end
+    end
+    local smoothing = attr(node, "smoothing")
+    if smoothing then
+        local s = upper(smoothing)
+        if s == "NONE" or s == "IN" or s == "OUT" or s == "IN_OUT" then
+            a:SetSmoothing(s)
+        else
+            warn(called(a) .. ": Invalid smoothing value: " .. smoothing)
+        end
+    end
+    local order = numberAttr(node, "order")
+    if order then a:SetOrder(order) end
+    loadScripts(a, node)
+    loadKeyValues(a, node)
+
+    if kind == "Alpha" then
+        for name, method in pairs({ fromAlpha = "SetFromAlpha", toAlpha = "SetToAlpha" }) do
+            local v = numberAttr(node, name)
+            if v then a[method](a, v < 0 and 0 or (v > 1 and 1 or v)) end
+        end
+    elseif kind == "RadialProgress" then
+        a.__fromPercent = numberAttr(node, "fromPercent") or a.__fromPercent
+        a.__toPercent = numberAttr(node, "toPercent") or a.__toPercent
+    elseif kind == "VertexColor" then
+        local from, to = child(node, "StartColor"), child(node, "EndColor")
+        if from then a:SetStartColor(xmlColor(from)) end
+        if to then a:SetEndColor(xmlColor(to)) end
+    elseif kind == "Path" then
+        local curve = attr(node, "curve")
+        if curve then
+            if upper(curve) == "NONE" or upper(curve) == "SMOOTH" then
+                a:SetCurveType(curve)
+            else
+                warn("Path " .. called(a) .. ": Invalid curve value: " .. curve)
+            end
+        end
+        local points = child(node, "ControlPoints")
+        for i = 1, points and getn(points.children) or 0 do
+            local p = points.children[i]
+            if lower(p.tag) == "controlpoint" then newControlPoint(a, attr(p, "name"), p) end
+        end
+    end
+    if a.SetOrigin then
+        local origin = child(node, "Origin")
+        local point = origin and attr(origin, "point")
+        if point and POINTS[upper(point)] then
+            local offset = child(origin, "Offset")
+            offset = offset and (child(offset, "AbsDimension") or offset)
+            a:SetOrigin(point, offset and numberAttr(offset, "x"), offset and numberAttr(offset, "y"))
+        elseif origin then
+            a:SetOrigin("CENTER", 0, 0)
+        end
+    end
+end
+
+local loadGroup
+loadGroup = function(g, node)
+    inherit(node, loadGroup, g)
+    local owner = g.__owner
+    local key, array = attr(node, "parentKey"), attr(node, "parentArray")
+    if key then owner[key] = g end
+    if array then
+        if type(owner[array]) ~= "table" then owner[array] = {} end
+        insert(owner[array], g)
+    end
+    local looping = attr(node, "looping")
+    if looping then
+        local mode = upper(looping)
+        if mode == "NONE" or mode == "REPEAT" or mode == "BOUNCE" then
+            g:SetLooping(mode)
+        else
+            warn("AnimationGroup " .. called(g) .. ": Invalid looping value: " .. looping)
+        end
+    end
+    local keep = flagAttr(node, "setToFinalAlpha")
+    if keep ~= nil then g:SetToFinalAlpha(keep) end
+    loadScripts(g, node)
+    loadKeyValues(g, node)
+    for i = 1, getn(node.children) do
+        local c = node.children[i]
+        local tag = lower(c.tag)
+        local kind = tag == "texturecoordtranslation" and "TextureCoordTranslation"
+            or (tag ~= "texturecoord" and TYPES[tag])
+        if kind then
+            local a = newAnimation(g, kind, attr(c, "name"))
+            loadAnim(a, c)
+        end
+    end
+end
+
+-- The scripts that run once a group and what is in it are read.
+local function loaded(g)
+    for i = 1, getn(g.__animations) do fire(g.__animations[i], "onload") end
+    fire(g, "onload")
+end
+
 local function newGroup(owner, name)
     local g = {
         __owner = owner,
@@ -998,7 +1364,20 @@ local function newGroup(owner, name)
 
     function g.CreateAnimation(self, kind, animName, template)
         local known = type(kind) == "string" and TYPES[lower(kind)] or "Animation"
-        return newAnimation(self, known, animName)
+        local node
+        if type(template) == "string" then
+            node = __classicapi_template(template)
+            if not node then
+                error((self.__name or "<unnamed>") .. ":CreateAnimation(): Couldn't find inherited node \""
+                    .. template .. "\"", 2)
+            end
+        end
+        local a = newAnimation(self, known, animName)
+        if node then
+            loadAnim(a, node)
+            fire(a, "onload")
+        end
+        return a
     end
     function g.GetAnimations(self) return unpack(self.__animations) end
     function g.GetMaxOrder(self) return highestOrder(self.__animations, 0) end
@@ -1142,9 +1521,38 @@ local function stopAll(region)
     end
 end
 
+-- <Animations> of a region, for the XML loader.
+function __classicapi_load_animations(region, node)
+    warnings = {}
+    for i = 1, getn(node.children) do
+        local c = node.children[i]
+        if lower(c.tag) == "animationgroup" then
+            local g = newGroup(region, attr(c, "name"))
+            loadMixins(g, c)
+            loadGroup(g, c)
+            loaded(g)
+        end
+    end
+    return warnings
+end
+
 return function(m)
     function m.CreateAnimationGroup(self, name, template)
-        return newGroup(self, name)
+        local node
+        if type(template) == "string" then
+            node = __classicapi_template(template)
+            if not node then
+                error(((self.GetName and self:GetName()) or "<unnamed>")
+                    .. ":CreateAnimationGroup(): Couldn't find inherited node \"" .. template .. "\"", 2)
+            end
+        end
+        local g = newGroup(self, name)
+        if node then
+            loadMixins(g, node)
+            loadGroup(g, node)
+            loaded(g)
+        end
+        return g
     end
     function m.GetAnimationGroups(self)
         local list = groupsOf[self]

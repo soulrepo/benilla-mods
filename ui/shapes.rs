@@ -5,7 +5,6 @@
 
 use mlua::{Lua, ObjectLike, Table, Value};
 
-use crate::layout::Point;
 use crate::order::ZTarget;
 use crate::script::object::frame_handle_of;
 use crate::script::octo_draw::{self, LineEnd, Radial, RegionShape, Slice};
@@ -75,6 +74,13 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             },
         )?,
     )?;
+    // __classicapi_sweep(texture, from, to) | (texture)
+    g.set(
+        "__classicapi_sweep",
+        lua.create_function(|lua, (t, from, to): (Table, Option<f32>, Option<f32>)| {
+            change(lua, &t, |s| s.sweep = from.zip(to).map(|(a, b)| [a, b]))
+        })?,
+    )?;
     // __classicapi_vertex_offsets(texture, { 8 numbers } | nil)
     g.set(
         "__classicapi_vertex_offsets",
@@ -137,9 +143,9 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             },
         )?,
     )?;
-    // __classicapi_alpha_gradient(fontString[, true]) → start, length; -1, 0 unset; `true` clears it.
+    // __classicapi_text_gradient(fontString[, true]) → start, length; -1, 0 unset; `true` clears it.
     g.set(
-        "__classicapi_alpha_gradient",
+        "__classicapi_text_gradient",
         lua.create_function(|lua, (t, clear): (Table, Option<bool>)| {
             let rh = region_handle_of(lua, &t)?;
             let mut model = lua.app_data_mut::<Model>().expect("model app_data");
@@ -174,6 +180,11 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             crate::loader::octo_xml::line_template(lua, &name, &t);
             Ok(())
         })?,
+    )?;
+    // __classicapi_template(name) -> a virtual element as a table, or nil
+    g.set(
+        "__classicapi_template",
+        lua.create_function(|lua, name: String| crate::loader::octo_xml::template_node(lua, &name))?,
     )?;
     // __classicapi_line_ends(line) -> x1, y1, x2, y2, the line's scale: on the screen, or nothing
     g.set(

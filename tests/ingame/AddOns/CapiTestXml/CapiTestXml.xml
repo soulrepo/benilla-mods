@@ -1,0 +1,42 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+  <AnimationGroup name="CapiAnimGroupTemplate" virtual="true" looping="REPEAT" mixin="CapiAnimMixin">
+    <Alpha parentKey="Out" fromAlpha="1" toAlpha="0.25" duration="0.5" order="2" smoothing="IN_OUT">
+      <Scripts><OnLoad>table.insert(CapiAnimLog, "out")</OnLoad></Scripts>
+    </Alpha>
+    <Path parentKey="Way" curve="SMOOTH" duration="1">
+      <ControlPoints>
+        <ControlPoint offsetX="4" offsetY="0"/>
+        <ControlPoint parentKey="Last" offsetX="8" offsetY="-4"/>
+      </ControlPoints>
+    </Path>
+    <KeyValues><KeyValue key="speed" value="4" type="number"/></KeyValues>
+    <Scripts><OnLoad>table.insert(CapiAnimLog, "group")</OnLoad></Scripts>
+  </AnimationGroup>
+  <Frame name="CapiAnimFrameTemplate" virtual="true">
+    <Size x="64" y="64"/>
+    <Anchors><Anchor point="CENTER"/></Anchors>
+    <Layers>
+      <Layer level="ARTWORK">
+        <Texture parentKey="Icon" file="Interface\Icons\Spell_Nature_Regeneration">
+          <Animations>
+            <AnimationGroup parentKey="Pulse"><Scale scaleX="2" scaleY="2" duration="1"><Origin point="LEFT"/></Scale></AnimationGroup>
+          </Animations>
+        </Texture>
+        <MaskTexture parentKey="Round" file="Interface\CharacterFrame\TempPortraitAlphaMask">
+          <Size x="64" y="64"/><Anchors><Anchor point="CENTER"/></Anchors>
+          <MaskedTextures><MaskedTexture childKey="Icon"/></MaskedTextures>
+        </MaskTexture>
+        <Line parentKey="Rule" thickness="3">
+          <Color r="1" g="0" b="0"/>
+          <StartAnchor relativePoint="LEFT"/><EndAnchor relativePoint="RIGHT"/>
+        </Line>
+        <Texture parentKey="Bar" file="Interface\Icons\Spell_Nature_Regeneration">
+          <RadialProgressBar barFillPercent="0.5"/>
+        </Texture>
+      </Layer>
+    </Layers>
+    <Animations>
+      <AnimationGroup parentKey="Fade" inherits="CapiAnimGroupTemplate"/>
+    </Animations>
+  </Frame>
+</Ui>

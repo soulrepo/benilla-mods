@@ -1,0 +1,1273 @@
+From f9f430772f0208c166862d6938e992e45429b474 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 16:35:43 +0100
+Subject: [PATCH] octo/classicapi: model pane rest, camera and spell kits,
+ dressing room weapons, tooltip textures
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/entities/attach/mod.rs |   2 +-
+ .../src/entities/attach/preview.rs            | 106 +++++++++++++--
+ .../benilla-app/src/entities/equipment/mod.rs |  29 +++++
+ crates/benilla-app/src/portrait/dressup.rs    |   2 +
+ crates/benilla-app/src/portrait/framing.rs    |  80 ++++++++++--
+ crates/benilla-app/src/portrait/mod.rs        |   1 +
+ crates/benilla-app/src/portrait/panes.rs      | 122 +++++++++++++++++-
+ crates/benilla-app/src/ui_dressup.rs          |  32 ++++-
+ crates/benilla-app/src/ui_models/mod.rs       |  23 +++-
+ crates/benilla-app/src/ui_panes.rs            |   8 ++
+ crates/benilla-ui/src/script/dressup.rs       |   7 +
+ crates/benilla-ui/src/script/modelframe.rs    |  25 ++++
+ crates/benilla-ui/src/script/tooltip/mod.rs   |   3 +-
+ crates/benilla-ui/src/script/tooltip/size.rs  |  82 +++++++++++-
+ .../benilla-ui/src/widget/kinds/character.rs  |  71 +++++++++-
+ crates/benilla-ui/src/widget/kinds/mod.rs     |   6 +
+ crates/benilla-ui/src/widget/mod.rs           |   3 +-
+ crates/benilla-ui/src/widget/propagation.rs   |   3 +-
+ 18 files changed, 556 insertions(+), 49 deletions(-)
+
+diff --git a/crates/benilla-app/src/entities/attach/mod.rs b/crates/benilla-app/src/entities/attach/mod.rs
+index 706237c78..22d54c573 100644
+--- a/crates/benilla-app/src/entities/attach/mod.rs
++++ b/crates/benilla-app/src/entities/attach/mod.rs
+@@ -35,7 +35,7 @@ use dress::{spawn_group, PartDress};
+ pub(super) use merge::MergedFormsCache;
+ mod preview;
+ pub(super) use preview::build_dressup_preview;
+-pub(crate) use preview::equip_slot;
++pub(crate) use preview::{equip_slot, octo_kit};
+ #[cfg(test)]
+ mod arrival_tests;
+ pub(super) mod glue_stage;
+diff --git a/crates/benilla-app/src/entities/attach/preview.rs b/crates/benilla-app/src/entities/attach/preview.rs
+index 64ac04894..2506b585e 100644
+--- a/crates/benilla-app/src/entities/attach/preview.rs
++++ b/crates/benilla-app/src/entities/attach/preview.rs
+@@ -85,6 +85,8 @@ pub(in crate::entities) struct PreviewSpec {
+     /// `0x504b44`) and literal sheath 0 (`0x504adc`) put a tried-on ranged weapon in a hand
+     /// whatever its SheatheType, as [`placement`]'s ranged arm does: a bow left, the rest right.
+     pub(in crate::entities) ranged_in_hand: bool,
++    /// octo/classicapi: [`DressUpLook::stowed`].
++    pub(in crate::entities) stowed: Option<[u8; 3]>,
+ }
+ 
+ /// What [`assemble`] produced: a preview bake's content, in the booth's shape.
+@@ -210,6 +212,7 @@ pub(in crate::entities) fn build_glue_preview(
+         flags,
+         // The select build skips the ranged slot (`0x472bfe`).
+         ranged_in_hand: false,
++        stowed: None,
+     };
+     let Some(a) = assemble(
+         &spec,
+@@ -343,6 +346,7 @@ pub(in crate::entities) fn build_dressup_preview(
+         // The ranged slot here only holds a try-on: `SetUnit` clones the live model, which shows
+         // a ranged weapon only while ranged-drawn, so `crate::ui_dressup` leaves a worn one out.
+         ranged_in_hand: true,
++        stowed: look.stowed,
+     };
+     let Some(a) = assemble(
+         &spec,
+@@ -429,9 +433,37 @@ fn glue_ghost_arm(
+         alpha: alpha.unwrap_or(1.0),
+     };
+ 
++    let hung = hang_kit(&body.attachments, kit_row, visuals, fx, asset_server, pending);
++    let (riders, billboards, effects) = (hung.riders, hung.billboards, hung.effects);
++    Some(GhostArm {
++        kit,
++        riders,
++        billboards,
++        effects,
++    })
++}
++
++/// A kit's effect models as booth seats, and the longest one's first sequence in seconds.
++#[derive(Default)]
++pub(crate) struct KitArm {
++    pub(crate) riders: Vec<PreviewRider>,
++    pub(crate) billboards: Vec<PreviewBillboard>,
++    pub(crate) effects: Vec<PreviewEffects>,
++    pub(crate) span: f32,
++}
++
++/// The kit's effect models at the attachment points of the body they hang on.
++pub(crate) fn hang_kit(
++    attachments: &[benilla_assets::ModelAttachment],
++    kit_row: &benilla_formats::VisualKit,
++    visuals: &benilla_formats::SpellVisualCatalog,
++    fx: &mut super::super::spell_fx::SpellFx,
++    asset_server: &AssetServer,
++    pending: &mut bool,
++) -> KitArm {
+     // The kit's effect models at the body's attachment points. The shipped row has only
+     // `Spells\Ghost_state.mdx` at Base (`0x13`), emitters only, but the row is data.
+-    let (mut riders, mut billboards, mut effects) = (Vec::new(), Vec::new(), Vec::new());
++    let mut hung = KitArm::default();
+     for (tag, effect_id) in kit_row.effects() {
+         // The select build hangs models on the character alone (`0x472780` to `0x712f70`), so a
+         // world-planted effect has nowhere to go.
+@@ -444,7 +476,7 @@ fn glue_ghost_arm(
+         let path = path.to_string();
+         // `0x472780` rejects a `-1` attach id (`jl 0x4727dd`); a body without the point hangs
+         // nothing.
+-        let Some(point) = body.attachments.iter().find(|a| a.id == tag) else {
++        let Some(point) = attachments.iter().find(|a| a.id == tag) else {
+             continue;
+         };
+         let dm =
+@@ -462,7 +494,7 @@ fn glue_ghost_arm(
+         };
+         for part in parts {
+             match &part.billboard {
+-                Some(info) => billboards.push(PreviewBillboard {
++                Some(info) => hung.billboards.push(PreviewBillboard {
+                     mesh: part.mesh.clone(),
+                     material: part.material.clone(),
+                     bone: point.bone,
+@@ -473,7 +505,7 @@ fn glue_ghost_arm(
+                         zfill: part.zfill.clone(),
+                     },
+                 }),
+-                None => riders.push(PreviewRider {
++                None => hung.riders.push(PreviewRider {
+                     mesh: part.mesh.clone(),
+                     material: part.material.clone(),
+                     bone: point.bone,
+@@ -485,8 +517,9 @@ fn glue_ghost_arm(
+                 }),
+             }
+         }
++        hung.span = hung.span.max(dm.first_seq_span.unwrap_or(1.0));
+         if !dm.emitters.is_empty() {
+-            effects.push(PreviewEffects {
++            hung.effects.push(PreviewEffects {
+                 bone: point.bone,
+                 offset: point.offset,
+                 emitters: dm.emitters.clone(),
+@@ -494,12 +527,35 @@ fn glue_ghost_arm(
+             });
+         }
+     }
+-    Some(GhostArm {
+-        kit,
+-        riders,
+-        billboards,
+-        effects,
+-    })
++    hung
++}
++
++/// octo/classicapi: `ApplySpellVisualKit` on the display `display_id` (`model/VisualKit.cpp`):
++/// the kit's effect models, its tint and its alpha. `None` while one of them loads.
++pub(crate) fn octo_kit(
++    creatures: &Creatures,
++    display_id: u32,
++    kit: u32,
++    visuals: &benilla_formats::SpellVisualCatalog,
++    fx: &mut super::super::spell_fx::SpellFx,
++    asset_server: &AssetServer,
++) -> Option<(KitArm, Option<[u8; 3]>, Option<f32>)> {
++    use crate::aura_visual::{node_for, AuraNode};
++    let body = creatures.models.get(&display_id)?;
++    let Some(row) = visuals.kit(kit) else {
++        return Some(Default::default());
++    };
++    let mut pending = false;
++    let hung = hang_kit(&body.attachments, row, visuals, fx, asset_server, &mut pending);
++    let (mut tint, mut alpha) = (None, None);
++    for node in row.char_procs().filter_map(node_for) {
++        match node {
++            AuraNode::Tint(rgb) => tint = Some(rgb),
++            AuraNode::Alpha(a) => alpha = Some(a.clamp(0.0, 1.0)),
++            _ => {}
++        }
++    }
++    (!pending).then_some((hung, tint, alpha))
+ }
+ 
+ fn assemble(spec: &PreviewSpec, ctx: &mut PreviewCtx<'_, '_>) -> Option<Assembled> {
+@@ -535,6 +591,9 @@ fn assemble(spec: &PreviewSpec, ctx: &mut PreviewCtx<'_, '_>) -> Option<Assemble
+         equipment[ENUM_HELM].display_id
+     };
+     let mut held = held_wants(&equipment, helm, race, sex, spec.ranged_in_hand);
++    if let Some(sheaths) = spec.stowed {
++        stow(&mut held, &equipment, sheaths);
++    }
+     // Grip `[right, left]`: a hand whose attach point holds something closes (`0x5059a0`); a
+     // shield sits on the forearm point, so its hand stays open.
+     let grip = [
+@@ -776,6 +835,31 @@ struct HeldWant {
+     visual: i32,
+ }
+ 
++/// octo/classicapi: the held weapons at their sheaths (`model/Outfit.cpp`, `HangWeapons`); one
++/// with no sheath point is not shown.
++fn stow(held: &mut Vec<HeldWant>, equipment: &[CharEnumItem; 19], sheaths: [u8; 3]) {
++    held.retain(|w| !matches!(w.kind, ItemModelKind::Weapon | ItemModelKind::Shield));
++    for (slot, enum_slot) in ENUM_HELD.into_iter().enumerate() {
++        let item = equipment[enum_slot];
++        // A tried-on ranged weapon took one of the two hands.
++        let lane = if slot == 2 { usize::from(item.inventory_type == 15) } else { slot };
++        let attach = placement(lane, item.inventory_type as u32, sheaths[slot], 0);
++        let Some(attach) = attach.filter(|_| item.display_id != 0) else {
++            continue;
++        };
++        held.push(HeldWant {
++            display: item.display_id,
++            kind: if item.inventory_type == 14 {
++                ItemModelKind::Shield
++            } else {
++                ItemModelKind::Weapon
++            },
++            attach,
++            visual: 0,
++        });
++    }
++}
++
+ /// A preview's helm, shoulder pair and held weapons. The select build attaches slots 15 and 16
+ /// with the sheathed byte 0 (`0x472c8a`), which holds each in its hand (`0x47a15d`: main hand
+ /// right, off hand left, a shield to its point); the sheathe type it passes, 0 (`0x472c8c`), names
+diff --git a/crates/benilla-app/src/entities/equipment/mod.rs b/crates/benilla-app/src/entities/equipment/mod.rs
+index 50b498513..1c0df8b76 100644
+--- a/crates/benilla-app/src/entities/equipment/mod.rs
++++ b/crates/benilla-app/src/entities/equipment/mod.rs
+@@ -62,6 +62,35 @@ pub(crate) struct ItemDisplays {
+     pub(crate) races: benilla_formats::ChrRaces,
+ }
+ 
++impl ItemDisplays {
++    /// octo/classicapi: an item display's model file and its skin (`model/ItemDisplay.cpp`,
++    /// `CreateItemModel`); a helm's is the one for `race` and `sex`.
++    pub(crate) fn octo_item_model(
++        &self,
++        display: u32,
++        inventory_type: u32,
++        (race, sex): (u8, u8),
++    ) -> Option<(String, Option<String>)> {
++        let row = self.catalog.get(display)?;
++        let col = usize::from(row.model[0].is_none());
++        let mut name = row.model[col].clone()?;
++        let dir = match inventory_type {
++            1 => "Head",
++            3 => "Shoulder",
++            14 => "Shield",
++            24 => "Ammo",
++            27 => "Quiver",
++            _ => "Weapon",
++        };
++        if inventory_type == 1 {
++            name = helm_model_name(&name, &self.races, race, sex)?;
++        }
++        let dir = format!("Item\\ObjectComponents\\{dir}");
++        let skin = row.model_texture[col].as_ref().map(|t| format!("{dir}\\{t}.blp"));
++        Some((format!("{dir}\\{name}"), skin))
++    }
++}
++
+ #[cfg(test)]
+ impl ItemDisplays {
+     pub(crate) fn icons_for_tests(catalog: ItemDisplayCatalog) -> Self {
+diff --git a/crates/benilla-app/src/portrait/dressup.rs b/crates/benilla-app/src/portrait/dressup.rs
+index fcf4a70bc..8bfb564fb 100644
+--- a/crates/benilla-app/src/portrait/dressup.rs
++++ b/crates/benilla-app/src/portrait/dressup.rs
+@@ -32,6 +32,8 @@ pub(crate) struct DressUpLook {
+     pub(crate) equipment: [CharEnumItem; 19],
+     /// The player's own guild crest, so a tried-on Guild Tabard shows it, not the blank default.
+     pub(crate) emblem: Option<benilla_formats::GuildEmblem>,
++    /// octo/classicapi: the held slots' SheatheTypes when the weapons are put away.
++    pub(crate) stowed: Option<[u8; 3]>,
+ }
+ 
+ /// The dressing room's input: the look, `None` while neither dressing room is shown.
+diff --git a/crates/benilla-app/src/portrait/framing.rs b/crates/benilla-app/src/portrait/framing.rs
+index 1c52eeef4..7f05b1687 100644
+--- a/crates/benilla-app/src/portrait/framing.rs
++++ b/crates/benilla-app/src/portrait/framing.rs
+@@ -273,16 +273,43 @@ const PANE_FIXED_FAR: f32 = 5000.0;
+ /// `Model:SetRotation` sets the facing; the root scale is [`pane_root_scale`]. `aspect` is the
+ /// pane's width÷height.
+ pub(super) fn body_frame(a: &PortraitAnchors, aspect: f32) -> (Transform, Projection) {
+-    let cam = pane_camera(a);
++    camera_frame(&pane_camera(a), aspect)
++}
++
++fn camera_frame(cam: &benilla_assets::PortraitCamera, aspect: f32) -> (Transform, Projection) {
+     // `lookAt` with up rolled about the view axis; every 1.12 camera's roll track is one zero key.
+     let fwd = (cam.target - cam.eye).normalize_or_zero();
+     let up = Quat::from_axis_angle(fwd, cam.roll) * Vec3::Y;
+     (
+         Transform::from_translation(cam.eye).looking_at(cam.target, up),
+-        Projection::custom(pane_projection(&cam, aspect)),
++        Projection::custom(pane_projection(cam, aspect)),
+     )
+ }
+ 
++/// octo/classicapi: the pane's camera as `SetPortraitZoom` and `SetCamDistanceScale` leave it
++/// (`model/Camera.cpp`, `ApplySettings`): towards the model's portrait camera, then along the line
++/// from its target, no nearer than a tenth.
++fn octo_camera(
++    a: &PortraitAnchors,
++    octo: &benilla_ui::widget::OctoPane,
++) -> benilla_assets::PortraitCamera {
++    let mut cam = pane_camera(a);
++    if let Some(portrait) = a.camera.filter(|_| octo.zoom != 0.0) {
++        cam.eye += (portrait.eye - cam.eye) * octo.zoom;
++        cam.target += (portrait.target - cam.target) * octo.zoom;
++        cam.fov += (portrait.fov - cam.fov) * octo.zoom;
++    }
++    if octo.farther != 0.0 {
++        let away = cam.eye - cam.target;
++        let mut scaled = away * (1.0 + octo.farther);
++        if scaled.length_squared() < 0.01 {
++            scaled = away.normalize_or_zero() * 0.1;
++        }
++        cam.eye = cam.target + scaled;
++    }
++    cam
++}
++
+ /// The body pane's model-root scale, separate from [`body_frame`] because a window resize
+ /// re-latches it without a re-bake. 1.0 with an authored camera, where [`pane_model_scale`]
+ /// cancels.
+@@ -296,14 +323,20 @@ pub(super) fn pane_root_scale(a: &PortraitAnchors, display_aspect: f32) -> f32 {
+ 
+ /// The camera a body pane renders through: authored `cameras[1]`, else the fixed rig.
+ pub(super) fn pane_camera(a: &PortraitAnchors) -> benilla_assets::PortraitCamera {
+-    a.raw_camera(1).unwrap_or(benilla_assets::PortraitCamera {
++    a.raw_camera(1)
++        .unwrap_or_else(|| fixed_pane_camera(a.bbox_center))
++}
++
++/// The fixed rig, aimed at the model's bbox centre.
++pub(crate) fn fixed_pane_camera(bbox_center: Vec3) -> benilla_assets::PortraitCamera {
++    benilla_assets::PortraitCamera {
+         eye: benilla_assets::coords::wow_to_bevy(PANE_FIXED_EYE_WOW),
+-        target: a.bbox_center,
++        target: bbox_center,
+         roll: 0.0,
+         fov: PANE_FIXED_FOV,
+         near: PANE_FIXED_NEAR,
+         far: PANE_FIXED_FAR,
+-    })
++    }
+ }
+ 
+ /// A pane camera's projection: the record's scalars at the pane's own aspect, not the bake's 1.0.
+@@ -382,7 +415,7 @@ impl BodyView {
+ /// The perspective legs run at the target's aspect, the pane's own.
+ pub(super) fn body_view(
+     a: &PortraitAnchors,
+-    camera: CopyCamera,
++    (camera, octo): (CopyCamera, &benilla_ui::widget::OctoPane),
+     facing: f32,
+     display_aspect: f32,
+     units: &PaneUnits,
+@@ -392,12 +425,13 @@ pub(super) fn body_view(
+     let aspect = target.x / target.y;
+     match camera {
+         CopyCamera::Pane => {
+-            let (camera, _) = body_frame(a, aspect);
++            let own = octo_camera(a, octo);
++            let (camera, _) = camera_frame(&own, aspect);
+             BodyView {
+                 root: Transform::from_rotation(Quat::from_rotation_y(facing))
+                     .with_scale(Vec3::splat(pane_root_scale(a, display_aspect))),
+                 camera,
+-                projection: BodyProjection::Perspective(pane_projection(&pane_camera(a), aspect)),
++                projection: BodyProjection::Perspective(pane_projection(&own, aspect)),
+                 star: 1.0,
+             }
+         }
+@@ -647,7 +681,7 @@ mod tests {
+             ..PaneUnits::default()
+         };
+         let view = |camera, facing, u: &PaneUnits| {
+-            body_view(&a, camera, facing, 16.0 / 9.0, u, target, 1.0)
++            body_view(&a, (camera, &Default::default()), facing, 16.0 / 9.0, u, target, 1.0)
+         };
+         let probes = [Vec3::new(0.0, 1.7, 0.0), Vec3::new(0.2, 1.5, 0.1)];
+ 
+@@ -709,7 +743,7 @@ mod tests {
+             for idx in [2, 99, u32::MAX] {
+                 let v = body_view(
+                     &a,
+-                    CopyCamera::Raw(idx),
++                    (CopyCamera::Raw(idx), &Default::default()),
+                     0.3,
+                     4.0 / 3.0,
+                     &units,
+@@ -734,7 +768,7 @@ mod tests {
+         let none = anchors_with(None, Vec3::ZERO);
+         let v = body_view(
+             &none,
+-            CopyCamera::Raw(0),
++            (CopyCamera::Raw(0), &Default::default()),
+             0.0,
+             4.0 / 3.0,
+             &units,
+@@ -747,7 +781,7 @@ mod tests {
+         // Under a perspective the half-extent is in model units.
+         let a = anchors_with(Some(human), Vec3::ZERO);
+         for camera in [CopyCamera::Pane, CopyCamera::Raw(0)] {
+-            let v = body_view(&a, camera, 0.0, 4.0 / 3.0, &units, target, 0.5);
++            let v = body_view(&a, (camera, &Default::default()), 0.0, 4.0 / 3.0, &units, target, 0.5);
+             assert_eq!(v.star, 1.0, "{camera:?}");
+         }
+     }
+@@ -826,4 +860,26 @@ mod tests {
+             );
+         }
+     }
++
++    /// octo/classicapi: a zoom of 1 is the portrait camera, a distance scale moves the eye only.
++    #[test]
++    fn the_panes_camera_zooms_and_backs_off() {
++        let human = cam([3.6585, 0.0338, 0.9227], [-0.3644, 0.0291, 0.9873], 0.97991);
++        let a = anchors_with(Some(human), Vec3::ZERO);
++        let octo = |zoom, farther| benilla_ui::widget::OctoPane {
++            zoom,
++            farther,
++            ..Default::default()
++        };
++        let zoomed = octo_camera(&a, &octo(1.0, 0.0));
++        let portrait = a.camera.unwrap();
++        assert!(zoomed.eye.distance(portrait.eye) < 1e-5);
++        assert!((zoomed.fov - portrait.fov).abs() < 1e-5);
++        let far = octo_camera(&a, &octo(0.0, 1.0));
++        assert_eq!(far.target, human.target);
++        let ratio = far.eye.distance(far.target) / human.eye.distance(human.target);
++        assert!((ratio - 2.0).abs() < 1e-4);
++        let near = octo_camera(&a, &octo(0.0, -0.99));
++        assert!((near.eye.distance(near.target) - 0.1).abs() < 1e-4);
++    }
+ }
+diff --git a/crates/benilla-app/src/portrait/mod.rs b/crates/benilla-app/src/portrait/mod.rs
+index 2e7f8db4d..22f368f13 100644
+--- a/crates/benilla-app/src/portrait/mod.rs
++++ b/crates/benilla-app/src/portrait/mod.rs
+@@ -43,6 +43,7 @@ use benilla_assets::materials::WowModelMaterial;
+ 
+ mod framing;
+ pub(crate) use framing::{
++    fixed_pane_camera,
+     attachment_point, head_anchor, pane_projection, PaneUnits, PortraitAnchors,
+     WowPortraitProjection,
+ };
+diff --git a/crates/benilla-app/src/portrait/panes.rs b/crates/benilla-app/src/portrait/panes.rs
+index 69af51452..d7f6aa608 100644
+--- a/crates/benilla-app/src/portrait/panes.rs
++++ b/crates/benilla-app/src/portrait/panes.rs
+@@ -138,6 +138,8 @@ struct PaneBooth {
+     /// The display stand-in a display subject is mirrored from.
+     stand_in: Option<StandIn>,
+     turn: Turn,
++    /// octo/classicapi: the one-shot kits played, by serial, and when each ends.
++    shots: Vec<(u64, f64)>,
+ }
+ 
+ /// What a booth's copy was built from.
+@@ -148,6 +150,9 @@ struct Built {
+     /// The light scene its twins bind.
+     scene: Option<PaneScene>,
+     anchors: PortraitAnchors,
++    /// octo/classicapi: the kits it wears, by serial, with their tint and alpha.
++    kits: Vec<u64>,
++    color: [f32; 4],
+ }
+ 
+ /// A copy's subject: a unit's GUID or a creature display.
+@@ -309,6 +314,36 @@ fn advance_fade(player: &mut AnimationPlayer, turn: &mut Turn, now: f64) {
+     }
+ }
+ 
++/// octo/classicapi: the arm just played was the pane's resting animation: its own variation, and
++/// held still when frozen (`model/Animation.cpp`, `Arm`).
++fn settle_rest(
++    player: &mut AnimationPlayer,
++    anims: &benilla_assets::ModelAnimations,
++    turn: &mut Turn,
++    rest: benilla_ui::widget::OctoRest,
++    now: f64,
++) {
++    let Some(node) = turn.playing else { return };
++    let mut clip = anims.clip_at(node).and_then(|c| anims.find(c.anim_id));
++    for _ in 0..rest.variation.clamp(0, 64) {
++        clip = clip.and_then(|c| anims.clips.get(c.variation_next?)).or(clip);
++    }
++    let Some(clip) = clip else { return };
++    let taken = turn.fade.map(|f| f.node);
++    let own = if Some(clip.node) == taken { clip.blend_node.unwrap_or(clip.node) } else { clip.node };
++    if rest.variation >= 0 && own != node && Some(node) != clip.blend_node {
++        player.stop(node);
++        let repeat = if clip.looping { RepeatAnimation::Forever } else { RepeatAnimation::Never };
++        player.start(own).set_repeat(repeat);
++        turn.playing = Some(own);
++        turn.ends = Some(now + f64::from(clip.duration));
++    }
++    if let (Some(ms), Some(active)) = (rest.frozen, turn.playing.and_then(|n| player.animation_mut(n))) {
++        active.set_speed(0.0).seek_to(ms as f32 / 1000.0);
++        turn.ends = None;
++    }
++}
++
+ /// One frame of a copy's key bone: play the engine's arm if it is new, advance the fade, and
+ /// return the arm whose window just closed, for the completion callback.
+ fn step_copy(
+@@ -426,6 +461,8 @@ pub(super) struct PaneWorld<'w, 's> {
+     look: DressedLook<'w, 's>,
+     creatures: Option<Res<'w, Creatures>>,
+     bake: Res<'w, DressUpBake>,
++    visuals: Option<Res<'w, crate::creature_anim::SpellVisuals>>,
++    asset_server: Res<'w, AssetServer>,
+ }
+ 
+ /// The render resources a pane build spends.
+@@ -440,6 +477,7 @@ pub(super) struct PaneRender<'w> {
+     time: Res<'w, Time<bevy::time::Real>>,
+     gx: Res<'w, GxAspect>,
+     displays: ResMut<'w, PaneDisplays>,
++    fx: Option<ResMut<'w, crate::entities::spell_fx::SpellFx>>,
+ }
+ 
+ /// The per-frame pass over the engine's character panes: a booth per visible pane, the copy the
+@@ -572,7 +610,7 @@ pub(super) fn sync_panes(
+         let view_of = move |anchors: &PortraitAnchors| {
+             body_view(
+                 anchors,
+-                pane.camera,
++                (pane.camera, &pane.octo),
+                 pane.facing,
+                 display_aspect,
+                 &req.units,
+@@ -621,7 +659,18 @@ pub(super) fn sync_panes(
+             }
+             let source = resolve(&world, subject, pane.kind, me, booth_pane);
+             let current = source.as_ref().map(|s| look_key(&world, s));
++            // A one-shot kit is over once its models played their first sequence.
++            let shot = &mut booth_pane.shots;
++            shot.retain(|s| pane.octo.kits.iter().any(|k| k.2 == s.0));
++            let kits: Vec<(u32, bool, u64)> = pane.octo.kits.iter().copied()
++                .filter(|k| !k.1 || !shot.iter().any(|s| s.0 == k.2 && now >= s.1))
++                .collect();
++            let rekit = booth_pane
++                .built
++                .as_ref()
++                .is_some_and(|b| b.build == pane.builds && !b.kits.iter().eq(kits.iter().map(|k| &k.2)));
+             let stale = match (&booth_pane.built, &current) {
++                _ if rekit => true,
+                 // The copy stands for this request: a re-dress (benilla's stand-in for the stock
+                 // windows' `UNIT_MODEL_CHANGED` → `SetUnit`) or a new light rebuilds it.
+                 (Some(b), Some(look)) if b.build == pane.builds => {
+@@ -638,7 +687,9 @@ pub(super) fn sync_panes(
+                     &world,
+                     &source,
+                     scene,
++                    &kits,
+                 ) {
++                    let (anchors, color) = anchors;
+                     booth_pane.view = None;
+                     place(&mut commands, booth_pane, booth, view_of(&anchors));
+                     booth_pane.built = Some(Built {
+@@ -646,6 +697,8 @@ pub(super) fn sync_panes(
+                         look,
+                         scene,
+                         anchors,
++                        kits: kits.iter().map(|k| k.2).collect(),
++                        color,
+                     });
+                     spawned = true;
+                     // The copy goes to `+0x318` with Stand armed (`0x5059a0`). A re-dress or a
+@@ -676,6 +729,11 @@ pub(super) fn sync_panes(
+             rigs.get_mut(booth.root),
+             render.anim_data.as_deref(),
+         ) {
++            let fresh = booth_pane.turn.played != Some(copy.arm.serial);
++            if booth_pane.turn.played.is_none() {
++                let ids = (0u16..).zip(&anims.animation_lookup).filter(|(_, &slot)| slot != 0xffff);
++                answers.anims.push((pane.handle, ids.map(|(id, _)| id).collect()));
++            }
+             let finished = step_copy(
+                 &mut player,
+                 anims,
+@@ -685,6 +743,9 @@ pub(super) fn sync_panes(
+                 copy.arm,
+                 now,
+             );
++            if let Some(rest) = pane.octo.rest.filter(|r| fresh && r.anim_id == copy.arm.anim_id) {
++                settle_rest(&mut player, anims, &mut booth_pane.turn, rest, now);
++            }
+             if let Some(serial) = finished {
+                 answers.finished.push((pane.handle, copy.build, serial));
+             }
+@@ -794,6 +855,7 @@ fn open(
+         built: None,
+         stand_in: None,
+         turn: Turn::default(),
++        shots: Vec::new(),
+     }
+ }
+ 
+@@ -923,7 +985,8 @@ fn build(
+     world: &PaneWorld,
+     source: &Source,
+     scene: Option<PaneScene>,
+-) -> Option<PortraitAnchors> {
++    kits: &[(u32, bool, u64)],
++) -> Option<(PortraitAnchors, [f32; 4])> {
+     let creatures = world.creatures.as_deref();
+     let mut relight = |m: &Handle<WowModelMaterial>, ok: &mut bool| {
+         render
+@@ -935,7 +998,7 @@ fn build(
+             })
+     };
+     let mut ok = true;
+-    let (display_id, parts, riders, billboards, effects, grip) = match source {
++    let (display_id, parts, mut riders, mut billboards, mut effects, grip) = match source {
+         Source::Mirror(unit) => {
+             let (parts, riders, billboards, effects) = world.look.collect(*unit);
+             if parts.is_empty() {
+@@ -1064,6 +1127,51 @@ fn build(
+     // Anchors and materials before any teardown: a still-loading display or a twin on the world
+     // light would latch wrong.
+     let anchors = booth_anchors(creatures, display_id)?;
++    // octo/classicapi: the visual kits `ApplySpellVisualKit` put on the model. Their tint and
++    // alpha colour the pane as a whole.
++    let mut color = [1.0f32; 4];
++    let ends = render.time.elapsed_secs_f64();
++    for &(kit, once, serial) in kits {
++        let (Some(c), Some(id), Some(v), Some(fx)) =
++            (creatures, display_id, world.visuals.as_deref(), render.fx.as_deref_mut())
++        else {
++            continue;
++        };
++        let (arm, tint, alpha) =
++            crate::entities::attach::octo_kit(c, id, kit, &v.0, fx, &world.asset_server)?;
++        if let Some(rgb) = tint {
++            for (c, t) in color.iter_mut().zip(rgb) {
++                *c = f32::from(t) / 255.0;
++            }
++        }
++        color[3] = alpha.unwrap_or(color[3]);
++        riders.extend(arm.riders.iter().map(|r| BoothRider {
++            mesh: r.mesh.clone(),
++            material: relight(&r.material, &mut ok),
++            bone: r.bone,
++            offset: r.offset,
++            twins: BoothTwins::default(),
++            mat_anim: false,
++        }));
++        billboards.extend(arm.billboards.iter().map(|b| BoothBillboardSpec {
++            mesh: b.mesh.clone(),
++            material: relight(&b.material, &mut ok),
++            bone: b.bone,
++            offset: b.offset,
++            kind: b.kind,
++            twins: BoothTwins::default(),
++            mat_anim: false,
++        }));
++        effects.extend(arm.effects.iter().map(|fx| BoothEffects {
++            bone: fx.bone,
++            offset: fx.offset,
++            emitters: fx.emitters.clone(),
++            rig: fx.rig.clone(),
++        }));
++        if once && !pane.shots.iter().any(|s| s.0 == serial) {
++            pane.shots.push((serial, ends + f64::from(arm.span)));
++        }
++    }
+     if !ok {
+         booth.wake = booth.wake.max(BOOTH_SETTLE_FRAMES);
+         return None;
+@@ -1125,7 +1233,7 @@ fn build(
+             .chain(riders.iter().map(|r| &r.material))
+             .chain(billboards.iter().map(|b| &b.material)),
+     );
+-    Some(anchors)
++    Some((anchors, color))
+ }
+ 
+ /// Pose a pane's root and aim its camera at `view`, unless they hold it. The aim goes in as a
+@@ -1163,12 +1271,14 @@ fn pane_quads(state: &PaneBooths, requests: &PaneRequests, booths: &Booths) -> V
+         .iter()
+         .filter_map(|h| {
+             let req = requests.get(state.session, *h)?;
+-            let booth = booths.0.get(&state.panes.get(h)?.key)?;
++            let pane = state.panes.get(h)?;
++            let booth = booths.0.get(&pane.key)?;
++            let [r, g, b, a] = pane.built.as_ref().map_or([1.0; 4], |b| b.color);
+             Some(UiQuad {
+                 rect: req.rect,
+                 z_key: req.z_key,
+                 texture: Some(booth.target.clone()),
+-                color: [1.0, 1.0, 1.0, req.alpha],
++                color: [r, g, b, req.alpha * a],
+                 // A render target is premultiplied.
+                 premultiplied: true,
+                 clip: req.clip,
+diff --git a/crates/benilla-app/src/ui_dressup.rs b/crates/benilla-app/src/ui_dressup.rs
+index f9f41285d..4a3b1a42a 100644
+--- a/crates/benilla-app/src/ui_dressup.rs
++++ b/crates/benilla-app/src/ui_dressup.rs
+@@ -123,6 +123,10 @@ pub(crate) struct DressUpRoom {
+     /// Try-ons whose record the cache did not hold at the call, each with the callback `0x504ba0`
+     /// waiting in the item cache (`0x504579`), whose answer lands it ([`Self::answered`]).
+     pending: Vec<u32>,
++    /// octo/classicapi: `SetSheathed`'s two arguments, once called, and each held try-on's
++    /// `(display, SheatheType)`.
++    weapons: Option<(bool, bool)>,
++    sheaths: Vec<(u32, u8)>,
+ }
+ 
+ impl DressUpRoom {
+@@ -150,6 +154,7 @@ impl DressUpRoom {
+                 self.worn = Default::default();
+                 self.held.clear();
+             }
++            DressUpIntent::Weapons { sheathed, hide } => self.weapons = Some((sheathed, hide)),
+             // The lookup with the callback (`0x504579`, dedupe 0): a cached record goes on inside
+             // the call (`0x5045dd`-`0x5045ee`), a missing one keeps `0x504ba0` in the cache's
+             // list, one per call.
+@@ -239,7 +244,11 @@ impl DressUpRoom {
+         };
+         match equip_slot(item.inventory_type) {
+             // The held arms pick their lane as the look is composed.
+-            Some(slot) if HELD_SLOTS.contains(&slot) => self.held.push(item),
++            Some(slot) if HELD_SLOTS.contains(&slot) => {
++                self.sheaths.retain(|s| s.0 != item.display_id);
++                self.sheaths.push((item.display_id, t.sheath as u8));
++                self.held.push(item);
++            }
+             Some(slot) => self.worn[slot] = Some(item),
+             None => {}
+         }
+@@ -258,7 +267,9 @@ fn not_equippable(inventory_type: u32) -> bool {
+ /// `AuctionDressUpFrame`, read off the frames (the stock files carry no hook of ours). A hidden
+ /// pane has no model, and a verb on it does nothing (`0x504596`).
+ fn pane_shown(script: &UiScript) -> bool {
+-    script.frame_visible("DressUpFrame") || script.frame_visible("AuctionDressUpFrame")
++    script.frame_visible("DressUpFrame")
++        || script.frame_visible("AuctionDressUpFrame")
++        || script.octo_dressup_shown()
+ }
+ 
+ /// Show `refused` `ERR_NOT_EQUIPPABLE` lines (`0x504b2d`, `push 0x13; call 0x496720`), each as
+@@ -426,6 +437,7 @@ fn player_look(
+     let s = &store.0;
+     let (hide_helm, hide_cloak) = crate::entities::WornPins::hidden(pins, s);
+     let mut equipment = [CharEnumItem::default(); 19];
++    let mut sheaths = room.sheaths.clone();
+     for slot in LOOK_SLOTS {
+         let idx = slot as usize;
+         // A substitution wins over the player's own piece.
+@@ -449,6 +461,7 @@ fn player_look(
+         // The visible-item field carries an item entry; the display id is on its template, which
+         // the field's change looked up (`0x5ed764`).
+         if let Some(t) = items.template(entry, 0, Ask::Read) {
++            sheaths.push((t.display_info_id, t.sheath as u8));
+             equipment[idx] = CharEnumItem {
+                 display_id: t.display_info_id,
+                 inventory_type: t.inventory_type as u8,
+@@ -456,6 +469,20 @@ fn player_look(
+         }
+     }
+     held_lanes(&mut equipment, room, dual_wield);
++    let mut stowed = None;
++    if let Some((sheathed, hide)) = room.weapons {
++        if hide {
++            for slot in HELD_SLOTS {
++                equipment[slot] = CharEnumItem::default();
++            }
++        }
++        stowed = sheathed.then(|| {
++            [15, 16, 17].map(|slot| {
++                let worn = equipment[slot].display_id;
++                sheaths.iter().find(|s| s.0 == worn).map_or(0, |s| s.1)
++            })
++        });
++    }
+     Some(DressUpLook {
+         display_id: net.display_id?,
+         race: s.unit_race()?,
+@@ -468,6 +495,7 @@ fn player_look(
+         equipment,
+         // `feed_dressup` stamps the crest in.
+         emblem: None,
++        stowed,
+     })
+ }
+ 
+diff --git a/crates/benilla-app/src/ui_models/mod.rs b/crates/benilla-app/src/ui_models/mod.rs
+index 69c5770dd..94cfdcda0 100644
+--- a/crates/benilla-app/src/ui_models/mod.rs
++++ b/crates/benilla-app/src/ui_models/mod.rs
+@@ -1035,7 +1035,9 @@ fn sync_tiles(
+             tile.last_seen = frame;
+             if !tile.built {
+                 if let Some(model) = assets.m2s.get(&tile.m2) {
+-                    let icon_tex = req.icon.as_deref().and_then(|p| {
++                    // octo/classicapi: `SetItem`'s skin for the item's type-2 batches.
++                    let skin = req.icon.as_deref().and_then(|p| p.strip_prefix("skin:"));
++                    let icon_tex = skin.or(req.icon.as_deref()).and_then(|p| {
+                         assets
+                             .world
+                             .as_mut()
+@@ -1046,7 +1048,7 @@ fn sync_tiles(
+                         tile.root,
+                         model,
+                         &tile.m2,
+-                        icon_tex,
++                        (icon_tex, skin.is_some()),
+                         &mut assets.forms,
+                         &mut assets.meshes,
+                         &mut render,
+@@ -1175,8 +1177,15 @@ fn sync_tiles(
+                 .and_then(|(slot, c)| {
+                     let live = || {
+                         let (src, _) = state.loaded.get(&benilla_ui::widget::model_key(&c.file))?;
+-                        let cam = assets.m2s.get(src)?.cameras.get(c.index as usize)?;
+-                        Some(cam.at(file_ms))
++                        let model = assets.m2s.get(src)?;
++                        if c.index == benilla_ui::widget::FIXED_CAMERA {
++                            let middle = model.bounds.as_ref().map_or([0.0; 3], |b| {
++                                [0, 1, 2].map(|i| (b.bbox_min[i] + b.bbox_max[i]) * 0.5)
++                            });
++                            let middle = benilla_assets::coords::wow_to_bevy(middle);
++                            return Some(crate::portrait::fixed_pane_camera(middle));
++                        }
++                        Some(model.cameras.get(c.index as usize)?.at(file_ms))
+                     };
+                     let mut frozen = state.frozen.remove(handle);
+                     let rig = pane_camera_rig(c, &tile.key, &mut frozen, live, req, aspect);
+@@ -1828,7 +1837,7 @@ fn build_tile(
+     root: Entity,
+     model: &M2Model,
+     handle: &Handle<M2Model>,
+-    icon_tex: Option<Handle<Image>>,
++    (icon_tex, skinned): (Option<Handle<Image>>, bool),
+     forms: &mut ModelForms,
+     meshes: &mut Assets<Mesh>,
+     render: &mut TileRender,
+@@ -1853,7 +1862,9 @@ fn build_tile(
+     let mut part_mats: Vec<Handle<WowModelMaterial>> = Vec::with_capacity(model.submeshes.len());
+     let mut uv_parts: Vec<UvPart> = Vec::new();
+     for (i, sub) in model.submeshes.iter().enumerate() {
+-        let texture = if sub.icon_slot {
++        let texture = if sub.icon_slot
++            || (skinned && sub.char_slot == Some(benilla_formats::CharSkinSlot::Object))
++        {
+             icon_tex.clone()
+         } else {
+             sub.texture.clone()
+diff --git a/crates/benilla-app/src/ui_panes.rs b/crates/benilla-app/src/ui_panes.rs
+index b86a0aeaa..adfcbc9ab 100644
+--- a/crates/benilla-app/src/ui_panes.rs
++++ b/crates/benilla-app/src/ui_panes.rs
+@@ -31,6 +31,8 @@ pub(crate) struct PaneAnswers {
+     pub(crate) missed: Vec<(FrameHandle, u64)>,
+     /// `(pane, build, serial)`: that arm on that copy ran to its natural end.
+     pub(crate) finished: Vec<(FrameHandle, u64, u64)>,
++    /// octo/classicapi: `(pane, the animations of its copy's file)`.
++    pub(crate) anims: Vec<(FrameHandle, std::sync::Arc<[u16]>)>,
+ }
+ 
+ /// Hand the VM the booths' answers, then list its panes.
+@@ -46,6 +48,7 @@ pub(crate) fn feed_character_panes(
+             answers.built.clear();
+             answers.missed.clear();
+             answers.finished.clear();
++            answers.anims.clear();
+             return;
+         };
+         let session = script.session();
+@@ -67,6 +70,11 @@ pub(crate) fn feed_character_panes(
+                 script.character_arm_finished(h, build, serial);
+             }
+         }
++        for (h, anims) in answers.anims.drain(..) {
++            if current {
++                script.octo_copy_anims(h, anims);
++            }
++        }
+         panes.session = session;
+         panes.rows = script.character_panes();
+     })
+diff --git a/crates/benilla-ui/src/script/dressup.rs b/crates/benilla-ui/src/script/dressup.rs
+index 3868a2c28..7bbb90ce6 100644
+--- a/crates/benilla-ui/src/script/dressup.rs
++++ b/crates/benilla-ui/src/script/dressup.rs
+@@ -26,6 +26,13 @@ pub enum DressUpIntent {
+     /// `TryOn(item)`: the item in its `InventoryType`'s slot, a held one in the lane `0x5048e8`
+     /// picks, with no class, level or proficiency check (`DressUpFrame.lua:2-16`).
+     TryOn(u32),
++    /// octo/classicapi: `SetSheathed(sheathed, hideWeapons)` (`model/DressUp.cpp`).
++    Weapons { sheathed: bool, hide: bool },
++}
++
++/// octo/classicapi: [`DressUpIntent::Weapons`], for the mod's Lua half.
++pub(crate) fn set_weapons(lua: &Lua, sheathed: bool, hide: bool) -> mlua::Result<()> {
++    submit(lua, DressUpIntent::Weapons { sheathed, hide })
+ }
+ 
+ impl super::UiScript {
+diff --git a/crates/benilla-ui/src/script/modelframe.rs b/crates/benilla-ui/src/script/modelframe.rs
+index affb0e326..8b769f4e6 100644
+--- a/crates/benilla-ui/src/script/modelframe.rs
++++ b/crates/benilla-ui/src/script/modelframe.rs
+@@ -678,6 +678,9 @@ impl Model {
+         let KindState::Model(m) = &mut f.kind_state else {
+             return;
+         };
++        if !visible && m.character.as_ref().is_some_and(|c| c.octo.keep) {
++            m.clear_file();
++        }
+         let Some(c) = &mut m.character else {
+             return;
+         };
+@@ -721,11 +724,31 @@ impl crate::script::UiScript {
+                     facing: m.facing,
+                     light: m.light,
+                     fog: m.scene_fog(),
++                    octo: c.octo.clone(),
+                 })
+             })
+             .collect()
+     }
+ 
++    /// octo/classicapi: a dressing-room pane is shown, whoever made it.
++    pub fn octo_dressup_shown(&self) -> bool {
++        let model = self.model_ref();
++        model.arena.model_kinds().iter().any(|&h| {
++            let f = model.arena.frame(h);
++            f.is_some_and(|f| f.effective_visible && f.kind == crate::widget::FrameKind::DressUpModel)
++        })
++    }
++
++    /// octo/classicapi: the animations of the file of the copy on `h`.
++    pub fn octo_copy_anims(&mut self, h: FrameHandle, anims: std::sync::Arc<[u16]>) {
++        let mut model = self.model_mut();
++        if let Some(KindState::Model(m)) = model.arena.frame_mut(h).map(|f| &mut f.kind_state) {
++            if let Some(c) = &mut m.character {
++                c.octo.anims = Some(anims);
++            }
++        }
++    }
++
+     /// The host built the copy for request `build` of the pane `h`, or rebuilt it for that same
+     /// request: it goes to `+0x318` with Stand armed (`0x5059a0`), replacing a file `SetModel`
+     /// put there. A stale answer, for a request a later one replaced, is dropped, as is one for a
+@@ -918,6 +941,8 @@ pub struct CharacterPaneFrame {
+     /// The pane's light and the fog its scene draws with.
+     pub light: ModelLight,
+     pub fog: Option<crate::widget::ModelFog>,
++    /// octo/classicapi: the resting animation and the camera settings.
++    pub octo: crate::widget::OctoPane,
+ }
+ 
+ /// A model file a pane named whose facts the host has yet to load. `key` ([`model_key`]) is only
+diff --git a/crates/benilla-ui/src/script/tooltip/mod.rs b/crates/benilla-ui/src/script/tooltip/mod.rs
+index 362c6d896..d6a65cc3a 100644
+--- a/crates/benilla-ui/src/script/tooltip/mod.rs
++++ b/crates/benilla-ui/src/script/tooltip/mod.rs
+@@ -217,6 +217,7 @@ fn clear_content(model: &mut Model, h: FrameHandle) {
+             }
+         }
+     }
++    size::clear_textures(model, h);
+     if let Ok(t) = tip_mut(model, h) {
+         let used = t.num_lines.min(t.wrapped.len());
+         t.wrapped[..used].fill(false);
+@@ -618,7 +619,7 @@ pub(super) fn append_line(
+     Ok(())
+ }
+ 
+-mod size;
++pub(crate) mod size;
+ mod verbs;
+ pub(in crate::script) use size::{any_size_owed, size_owed, size_tooltip};
+ pub(super) use verbs::install;
+diff --git a/crates/benilla-ui/src/script/tooltip/size.rs b/crates/benilla-ui/src/script/tooltip/size.rs
+index 9d4fce41e..f58401dc7 100644
+--- a/crates/benilla-ui/src/script/tooltip/size.rs
++++ b/crates/benilla-ui/src/script/tooltip/size.rs
+@@ -52,7 +52,8 @@ pub(in crate::script) fn size_tooltip(model: &mut Model, h: FrameHandle) {
+     // The unwrapped lines (`0x530686`): the left and right widths of the shown cells, and the
+     // column gap when both show (`0x5306cf`). The minimum width is the floor (`0x530665`).
+     let mut widest = units.store(min_width);
+-    for &(left, right, wrapped) in &lines {
++    let textures = tip_textures(model, h);
++    for (i, &(left, right, wrapped)) in lines.iter().enumerate() {
+         if wrapped {
+             continue;
+         }
+@@ -68,9 +69,11 @@ pub(in crate::script) fn size_tooltip(model: &mut Model, h: FrameHandle) {
+         if right_shown {
+             w = (get_width(model, right, &mut pending) + f64::from(w)) as f32;
+         }
+-        // The reference adds a third width, a texture `AddTexture` (`0x5303d0`) pinned to this
+-        // line (`0x530723`-`0x530755`, `+0x34c` keyed by `+0x358`); nothing calls it, so its count
+-        // (`+0x364`) stays the 0 the constructor and the clear write (`0x529313`, `0x5301cf`).
++        // The third width, a texture `AddTexture` (`0x5303d0`) pinned to this line
++        // (`0x530723`-`0x530755`, `+0x34c` keyed by `+0x358`): octo/classicapi calls it.
++        for &(_, rh) in textures.iter().filter(|t| t.0 == i) {
++            w = (get_width(model, rh, &mut pending) + f64::from(w)) as f32;
++        }
+         // `fcomp; test ah,5; jp` (`0x53075b`): only a larger number replaces, never a NaN.
+         if widest < w {
+             widest = w;
+@@ -420,3 +423,74 @@ fn cached_width(model: &mut Model, rh: RegionHandle) -> Option<f32> {
+     let wrap = model.region_data.get(&rh).and_then(|d| d.wrap_width(units));
+     probe(model, rh, wrap).map(|m| units.store(m.natural_w))
+ }
++
++/// octo/classicapi: the lines' textures (`+0x34c`, `+0x358`).
++fn tip_textures(model: &Model, h: FrameHandle) -> Vec<(usize, RegionHandle)> {
++    match model.arena.frame(h).map(|f| &f.kind_state) {
++        Some(KindState::Tooltip(t)) => t.textures.clone(),
++        _ => Vec::new(),
++    }
++}
++
++/// The line's place below the one above it, `x` in.
++fn place_line(model: &mut Model, h: FrameHandle, line: usize, x: f32) {
++    let Some(KindState::Tooltip(t)) = model.arena.frame(h).map(|f| &f.kind_state) else {
++        return;
++    };
++    let (Some(&rh), Some(&above)) = (t.left_lines.get(line), t.left_lines.get(line.wrapping_sub(1)))
++    else {
++        return;
++    };
++    let above = model.region_id(above);
++    let gap = -crate::widget::TOOLTIP_LINE_GAP;
++    let anchor = Anchor::new(Point::TopLeft, above, Point::BottomLeft, x, gap);
++    set_anchor(model, rh, anchor);
++}
++
++fn set_anchor(model: &mut Model, rh: RegionHandle, anchor: Anchor) {
++    let units = model.layout_units();
++    if model.region_data.entry(rh).or_default().anchors.set(anchor, units) {
++        model.invalidate_region(rh, true);
++    }
++}
++
++/// octo/classicapi: `0x5303d0`, the texture `rh` before the last line's text. False with fewer than
++/// two lines, or a texture on the last line or the one above it already
++/// (`tooltip/AddTexture.cpp`).
++pub(crate) fn add_texture(model: &mut Model, h: FrameHandle, rh: RegionHandle, width: f32) -> bool {
++    let Some(KindState::Tooltip(t)) = model.arena.frame(h).map(|f| &f.kind_state) else {
++        return false;
++    };
++    let line = t.num_lines.wrapping_sub(1);
++    if t.num_lines < 2 || t.textures.iter().any(|t| t.0 == line || t.0 + 1 == line) {
++        return false;
++    }
++    let text = t.left_lines[line];
++    place_line(model, h, line, width);
++    place_line(model, h, line + 1, -width);
++    let text = model.region_id(text);
++    if let Some(d) = model.region_data.get_mut(&rh) {
++        d.anchors.clear();
++    }
++    set_anchor(model, rh, Anchor::new(Point::Right, text, Point::Left, 0.0, 0.0));
++    if let Ok(t) = tip_mut(model, h) {
++        t.textures.push((line, rh));
++    }
++    true
++}
++
++/// The clear's part (`0x5300f2`-`0x5301cf`, with `Tooltip::Clear`'s repair).
++pub(super) fn clear_textures(model: &mut Model, h: FrameHandle) {
++    for (line, rh) in tip_textures(model, h) {
++        place_line(model, h, line, 0.0);
++        place_line(model, h, line + 1, 0.0);
++        let drew = model.region_draws(rh);
++        if let Some(d) = model.region_data.get_mut(&rh) {
++            d.hidden = true;
++            model.note_region_draw(rh, drew);
++        }
++    }
++    if let Ok(t) = tip_mut(model, h) {
++        t.textures.clear();
++    }
++}
+diff --git a/crates/benilla-ui/src/widget/kinds/character.rs b/crates/benilla-ui/src/widget/kinds/character.rs
+index 75958bdfa..9e554c4ed 100644
+--- a/crates/benilla-ui/src/widget/kinds/character.rs
++++ b/crates/benilla-ui/src/widget/kinds/character.rs
+@@ -39,6 +39,60 @@ pub struct CharacterPane {
+     /// The last `SetCamera` made while a copy is on its way, installed on it after its ready hook,
+     /// as the reference's synchronous build orders them.
+     pub queued_camera: Option<CopyCamera>,
++    /// octo/classicapi: what the later clients' methods set on the pane.
++    pub octo: OctoPane,
++}
++
++/// octo/classicapi: a pane's resting animation (`model/Animation.cpp`) and its camera's settings
++/// (`model/Camera.cpp`).
++#[derive(Clone, Debug, Default, PartialEq)]
++pub struct OctoPane {
++    pub rest: Option<OctoRest>,
++    /// `SetAnimation` since the last arm.
++    pub rest_pending: bool,
++    pub do_blend: bool,
++    pub zoom: f32,
++    /// The camera's distance scale less 1.
++    pub farther: f32,
++    /// `ApplySpellVisualKit` since the model came: the kit, one-shot, and a serial.
++    pub kits: Vec<(u32, bool, u64)>,
++    pub kit_serial: u64,
++    /// `SetKeepModelOnHide` (`model/KeepOnHide.cpp`).
++    pub keep: bool,
++    /// The animations the copy's file has, once it stands.
++    pub anims: Option<std::sync::Arc<[u16]>>,
++}
++
++/// The animation a pane plays until it loads a new model.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct OctoRest {
++    pub anim_id: u16,
++    pub variation: i32,
++    /// `FreezeAnimation`: held at these milliseconds.
++    pub frozen: Option<u32>,
++}
++
++impl CharacterPane {
++    /// The show hook's build. A pane that kept its model has nothing to build; its booth went with
++    /// the hide here, so the copy is made again as it was.
++    pub fn octo_show(&mut self, file: bool) {
++        if !self.octo.keep || (self.copy.is_none() && !file) {
++            return self.request_build();
++        }
++        if file {
++            return;
++        }
++        let (rest, camera) = (self.octo.rest, self.camera);
++        self.request_build();
++        self.octo.rest = rest;
++        self.octo.rest_pending = rest.is_some();
++        self.queued_camera = (camera != CopyCamera::Pane).then_some(camera);
++    }
++
++    /// The sequence the pane goes back to, and whether it blends into it.
++    fn idle(&self) -> (u16, bool) {
++        self.octo.rest.map_or((ANIM_STAND, true), |r| (r.anim_id, self.octo.do_blend))
++    }
+ }
+ 
+ /// What a character pane's copy is drawn through ([`CharacterPane::camera`]).
+@@ -111,6 +165,8 @@ impl CharacterPane {
+             self.builds += 1;
+             self.queued = None;
+             self.queued_camera = None;
++            self.octo.rest = None;
++            self.octo.kits.clear();
+         }
+     }
+ 
+@@ -165,6 +221,9 @@ impl CharacterPane {
+         self.answered = self.builds;
+         self.queued = None;
+         self.queued_camera = None;
++        self.octo.rest = None;
++            self.octo.kits.clear();
++        self.octo.anims = None;
+     }
+ 
+     /// `SetCamera(idx)` on the copy (`0x76cec0` with the model resident): installed on the copy
+@@ -232,7 +291,8 @@ impl CharacterPane {
+             .is_some_and(|c| c.build == build && c.arm.serial == serial)
+             && !self.pending()
+         {
+-            self.arm(ANIM_STAND, true, 0);
++            let (id, blend) = self.idle();
++            self.arm(id, blend, 0);
+         }
+     }
+ }
+@@ -304,9 +364,12 @@ impl super::ModelState {
+             return;
+         };
+         let due = !c.turn_latch && now_ms > c.turn_deadline_ms;
+-        if due && self.key_bone().is_some_and(|k| k != i32::from(ANIM_STAND)) {
+-            self.arm_key_bone(i32::from(ANIM_STAND), 0, true, facts);
++        let (idle, blend) = c.idle();
++        let set = c.octo.rest_pending;
++        if due && self.key_bone().is_some_and(|k| set || k != i32::from(idle)) {
++            self.arm_key_bone(i32::from(idle), 0, blend, facts);
+             if let Some(c) = &mut self.character {
++                c.octo.rest_pending = false;
+                 c.turn_deadline_ms = 0;
+             }
+         }
+@@ -318,7 +381,7 @@ impl super::ModelState {
+     /// The hide hook (`0x505ce0`): slot 36 with null releases whatever `+0x318` holds, a file
+     /// included (`0x505ce7`); the stored subject stays for the next show.
+     pub fn release_on_hide(&mut self) {
+-        if self.character.is_some() {
++        if self.character.as_ref().is_some_and(|c| !c.octo.keep) {
+             self.clear_file();
+         }
+     }
+diff --git a/crates/benilla-ui/src/widget/kinds/mod.rs b/crates/benilla-ui/src/widget/kinds/mod.rs
+index 40a8bd9b0..976b61731 100644
+--- a/crates/benilla-ui/src/widget/kinds/mod.rs
++++ b/crates/benilla-ui/src/widget/kinds/mod.rs
+@@ -324,6 +324,8 @@ pub struct TooltipState {
+     /// Each line's wrap flag (`+0x344`), parallel to `left_lines`: the line core stores it
+     /// (`0x53036f`) and the clear zeroes it (`0x530236`).
+     pub wrapped: Vec<bool>,
++    /// The textures `AddTexture` placed (`+0x34c`), by their line's index (`+0x358`).
++    pub textures: Vec<(usize, RegionHandle)>,
+     /// `SetMinimumWidth` (`+0x3c0`): the sizer's starting widest (`0x530665`), zeroed by the clear
+     /// (`0x530258`).
+     pub min_width: f32,
+@@ -590,6 +592,10 @@ pub struct InstalledCamera {
+     pub index: u32,
+ }
+ 
++/// octo/classicapi: [`InstalledCamera::index`] of the rig a character pane makes for a model with
++/// fewer than two cameras (`0x505890`).
++pub const FIXED_CAMERA: u32 = u32::MAX;
++
+ /// What a pane needs from its model file, which the reference reads off the resident `MD20`; the
+ /// host hands it over (`UiScript::set_model_facts`), keyed by [`model_key`].
+ #[derive(Clone, Debug, PartialEq)]
+diff --git a/crates/benilla-ui/src/widget/mod.rs b/crates/benilla-ui/src/widget/mod.rs
+index c2289fb1e..2c0af379b 100644
+--- a/crates/benilla-ui/src/widget/mod.rs
++++ b/crates/benilla-ui/src/widget/mod.rs
+@@ -137,12 +137,13 @@ impl<T> Arena<T> {
+ mod kinds;
+ pub(crate) use kinds::ButtonFonts;
+ pub use kinds::{
++    FIXED_CAMERA,
+     minimap_radius_yd, model_key, pane_clock_step_ms, slider_fraction, slider_grab,
+     slider_set_value, ArmedSequence, ButtonState, ButtonVisualState, CharacterPane,
+     ColorSelectState, CopyCamera, EditAction, EditBoxState, EditOutcome, EditUnit, FrameKind,
+     InsertMode, InstalledCamera, KindState, KindUpdate, MessageFrameState, MessageLine, MinimapArt,
+     MinimapArtSlot, MinimapState, MinimapStatics, ModelFileFacts, ModelFog, ModelLight,
+-    ModelPlayHead, ModelState, PaneArm, PaneCopy, RegionKind, ScrollFrameState,
++    ModelPlayHead, ModelState, OctoPane, OctoRest, PaneArm, PaneCopy, RegionKind, ScrollFrameState,
+     ScrollingMessageState, SequenceFacts, ShownWrites, SliderState, StatusBarState, TooltipAnchor,
+     TooltipState, Viewport, ANIM_SHUFFLE_LEFT, ANIM_SHUFFLE_RIGHT, ANIM_STAND, MINIMAP_ARROW_SCALE,
+     MINIMAP_DEFAULT_ARROW_MODEL, MINIMAP_DEFAULT_MASK, MINIMAP_DEFAULT_PLAYER_MODEL,
+diff --git a/crates/benilla-ui/src/widget/propagation.rs b/crates/benilla-ui/src/widget/propagation.rs
+index 7b2fb46b1..79eedb99f 100644
+--- a/crates/benilla-ui/src/widget/propagation.rs
++++ b/crates/benilla-ui/src/widget/propagation.rs
+@@ -46,8 +46,9 @@ impl WidgetArena {
+         let paint_effect = Self::has_paint_effect(f);
+         let mouse_enabled = f.mouse_enabled;
+         if let KindState::Model(m) = &mut f.kind_state {
++            let file = m.path.is_some();
+             if let Some(c) = &mut m.character {
+-                c.request_build();
++                c.octo_show(file);
+             }
+         }
+         f.effective_visible = true;
+-- 
+2.98.0
+
