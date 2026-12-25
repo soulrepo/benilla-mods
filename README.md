@@ -45,3 +45,7 @@ is the reference.
 `tests/ingame/` holds the in-game tests: a headless client logs in to a local vmangos and checks
 the functions, unit tokens, events and CVars above against a live world. Run them from the octo
 tools with `octo/ingame/run superwow` (see `octo/ingame/README.md` there).
+
+## Licence
+
+MIT, see `LICENSE`.
