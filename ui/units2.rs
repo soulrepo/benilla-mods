@@ -542,7 +542,34 @@ fn guid_arg(v: &Value) -> Option<u64> {
     u64::from_str_radix(hex, 16).ok()
 }
 
+/// The units frames registered a unit event for by GUID (`frame/GuidEvent.cpp`), which the Lua
+/// half counts.
+#[derive(Default)]
+struct GuidWatch(std::collections::HashSet<u64>);
+
+pub(super) fn guid_watched(lua: &Lua, guid: u64) -> bool {
+    lua.app_data_ref::<GuidWatch>().is_some_and(|w| w.0.contains(&guid))
+}
+
 pub(crate) fn install_tokens(lua: &Lua) -> mlua::Result<()> {
+    lua.set_app_data(GuidWatch::default());
+    if let Ok(mut h) = crate::script::inspect::OCTO_GUID_WATCHED.write() {
+        *h = Some(guid_watched);
+    }
+    // __classicapi_guid_watch(guid, on): the first frame registered for a GUID, or the last gone.
+    lua.globals().set(
+        "__classicapi_guid_watch",
+        lua.create_function(|lua, (guid, on): (Value, bool)| {
+            let Some(guid) = guid_arg(&guid) else { return Ok(()) };
+            let mut watch = lua.app_data_mut::<GuidWatch>().expect("set at install");
+            if on {
+                watch.0.insert(guid);
+            } else {
+                watch.0.remove(&guid);
+            }
+            Ok(())
+        })?,
+    )?;
     if let Ok(mut h) = crate::script::inspect::OCTO_EXTRA_TOKENS.write() {
         *h = Some(extra_tokens);
     }

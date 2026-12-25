@@ -1454,6 +1454,7 @@ fn drain_deltas(mut vm: crate::script_calls::VmWith<DeltaWorld<'static, 'static>
             let tokens = script.unit_tokens_of(guid);
             let _ = benilla_ui::script::octo_mods::classicapi::auras::fire_delta(
                 script.lua(),
+                guid,
                 &tokens,
                 full,
                 [&added, &updated, &removed],

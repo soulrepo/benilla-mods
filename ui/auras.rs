@@ -763,8 +763,10 @@ fn reused(lua: &Lua, key: &str) -> mlua::Result<Table> {
 /// `Delta.cpp`'s `Fire`: `UNIT_AURA_DELTA(unit, updateInfo)` through each token naming the unit,
 /// the info table and its lists reused across fires and refilled for each (a handler may have
 /// changed them), a list nil when empty and cleared past its new end.
-pub fn fire_delta(lua: &Lua, tokens: &[String], full: bool, lists: [&[u32]; 3]) -> mlua::Result<()> {
-    for token in tokens {
+pub fn fire_delta(lua: &Lua, guid: u64, tokens: &[String], full: bool, lists: [&[u32]; 3]) -> mlua::Result<()> {
+    // The tokens', then the frames' that registered the event by GUID.
+    let by_guid = super::units2::guid_watched(lua, guid);
+    for token in tokens.iter().map(Some).chain(by_guid.then_some(None)) {
         let info = reused(lua, DELTA_INFO)?;
         info.raw_set("isFullUpdate", full)?;
         for ((field, key), ids) in DELTA_LISTS.iter().zip(lists) {
@@ -783,6 +785,11 @@ pub fn fire_delta(lua: &Lua, tokens: &[String], full: bool, lists: [&[u32]; 3]) 
             }
             info.raw_set(*field, t)?;
         }
+        let Some(token) = token else {
+            let deliver: mlua::Function = lua.globals().get("__classicapi_guid_fire")?;
+            deliver.call::<()>(("UNIT_AURA_DELTA", format!("0x{guid:016X}"), info))?;
+            continue;
+        };
         crate::script::tick::fire_event_into(
             lua,
             "UNIT_AURA_DELTA",

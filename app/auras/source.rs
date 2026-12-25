@@ -1661,6 +1661,7 @@ fn fire_aura_signals(mut vm: crate::script_calls::VmWith<Res<'static, AuraBook>>
             for token in script.unit_tokens_of(guid) {
                 script.fire_event("UNIT_AURA", vec![V::Str(token)]);
             }
+            script.octo_guid_event("UNIT_AURA", guid, &[]);
         }
     });
 }

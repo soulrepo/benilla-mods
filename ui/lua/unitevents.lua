@@ -25,6 +25,7 @@ local function scan(prefix, n)
             online[guid] = now
             if was ~= nil and was ~= now then
                 each_token(guid, function(t) __classicapi_fire("UNIT_CONNECTION", t, now) end)
+                __classicapi_guid_fire("UNIT_CONNECTION", guid, now)
             end
         end
     end
@@ -73,7 +74,7 @@ end
 
 -- UNIT_IN_RANGE_UPDATE(unit, isInRange) and UNIT_DISTANCE_CHECK_UPDATE(unit, isInDistance), as
 -- Unit::PolledEvent polls them every frame: the units are the tokens frames named with
--- RegisterUnitEvent for the event (a plain RegisterEvent names none); the answer is kept per
+-- RegisterUnitEvent for the event (a plain RegisterEvent names none) and RegisterGUIDEvent's GUIDs; the answer is kept per
 -- GUID, its first check fires and later ones fire on a change; a fire goes out once per token
 -- naming the GUID then. The answers are cleared behind every loading screen.
 --
@@ -118,6 +119,7 @@ end)
 poll:SetScript("OnUpdate", function()
     for _, p in ipairs(polled) do
         local units = { __classicapi_unit_event_units(p.event) }
+        for _, guid in ipairs(__classicapi_guid_event_units(p.event)) do table.insert(units, guid) end
         local seen = {}
         for i = 1, table.getn(units) do
             local guid = UnitGUID(units[i])
@@ -127,6 +129,7 @@ poll:SetScript("OnUpdate", function()
                 if p.answers[guid] ~= now then
                     p.answers[guid] = now
                     each_token(guid, function(t) __classicapi_fire(p.event, t, now) end)
+                    __classicapi_guid_fire(p.event, guid, now)
                 end
             end
         end

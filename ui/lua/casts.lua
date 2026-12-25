@@ -17,6 +17,7 @@ end
 local function fire(event, guid, cast, spell)
     local castGUID = cast and ("Cast-" .. cast.castID) or ""
     each_token(guid, function(t) __classicapi_fire(event, t, castGUID, spell) end)
+    __classicapi_guid_fire(event, guid, castGUID, spell)
 end
 
 -- Incoming resurrections (unit/IncomingResurrection.cpp): a cast with a resurrect effect at a
@@ -27,6 +28,7 @@ local rez = {}   -- caster guid -> target guid
 local function rez_changed(target)
     local tokens = { __classicapi_unit_tokens(target) }
     for i = 1, table.getn(tokens) do __classicapi_fire("INCOMING_RESURRECT_CHANGED", tokens[i]) end
+    __classicapi_guid_fire("INCOMING_RESURRECT_CHANGED", target)
 end
 local function rez_end(caster)
     local target = rez[caster]
@@ -291,6 +293,7 @@ do
                     each_token(guid, function(t)
                         __classicapi_fire(ni and "UNIT_SPELLCAST_NOT_INTERRUPTIBLE" or "UNIT_SPELLCAST_INTERRUPTIBLE", t)
                     end)
+                    __classicapi_guid_fire(ni and "UNIT_SPELLCAST_NOT_INTERRUPTIBLE" or "UNIT_SPELLCAST_INTERRUPTIBLE", guid)
                 end
                 watch[i] = { guid = guid, id = c.castID, ni = ni }
             end

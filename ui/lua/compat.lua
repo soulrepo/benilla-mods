@@ -326,10 +326,6 @@ do
             methods.SetAtlas = methods.SetAtlas or noop
             methods.GetAtlas = methods.GetAtlas or noop
         end
-        if methods.SetStatusBarColor then
-            methods.SetColorFill = methods.SetColorFill
-                or function(self, r, g, b, a) self:SetStatusBarColor(r, g, b, a or 1) end
-        end
         methods.SetSize = methods.SetSize or function(self, w, h)
             self:SetWidth(w)
             self:SetHeight(h or w)

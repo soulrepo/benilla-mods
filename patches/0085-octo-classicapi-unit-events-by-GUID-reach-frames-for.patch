@@ -1,0 +1,98 @@
+From f4f419df911c699ffb8178cea37b47176e091a23 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 20:18:34 +0100
+Subject: [PATCH] octo/classicapi: unit events by GUID reach frames for units
+ no token names
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/ui_unit.rs             | 10 +++++++
+ .../benilla-app/src/ui_unit/field_events.rs   |  3 ++
+ crates/benilla-ui/src/script/inspect.rs       | 29 +++++++++++++++++++
+ 3 files changed, 42 insertions(+)
+
+diff --git a/crates/benilla-app/src/ui_unit.rs b/crates/benilla-app/src/ui_unit.rs
+index 36a8ef8ec..edd6efbbd 100644
+--- a/crates/benilla-app/src/ui_unit.rs
++++ b/crates/benilla-app/src/ui_unit.rs
+@@ -331,6 +331,16 @@ pub(crate) fn fire_unit_combat(script: &mut UiScript, ev: &UnitCombatFeedback) {
+                 ],
+             );
+         }
++        script.octo_guid_event(
++            "UNIT_COMBAT",
++            ev.guid,
++            &[
++                ScriptValue::Str(ev.action.to_string()),
++                ScriptValue::Str(ev.flags.to_string()),
++                ScriptValue::Int(i64::from(ev.amount)),
++                ScriptValue::Int(i64::from(ev.school)),
++            ],
++        );
+     }
+ }
+ 
+diff --git a/crates/benilla-app/src/ui_unit/field_events.rs b/crates/benilla-app/src/ui_unit/field_events.rs
+index 98648093c..f07251314 100644
+--- a/crates/benilla-app/src/ui_unit/field_events.rs
++++ b/crates/benilla-app/src/ui_unit/field_events.rs
+@@ -932,6 +932,9 @@ fn signal_unit(script: &mut UiScript, guid: u64, id: u16) {
+         tokens.extend(extra_tokens);
+         hook(script, guid, id, event, &tokens);
+     }
++    if has_listeners {
++        script.octo_guid_event(event, guid, &[]);
++    }
+ }
+ 
+ /// A mod's own `SendUnitSignal` work (nampower's GUID events), run after the token fan-out:
+diff --git a/crates/benilla-ui/src/script/inspect.rs b/crates/benilla-ui/src/script/inspect.rs
+index 26b121e38..963bbf260 100644
+--- a/crates/benilla-ui/src/script/inspect.rs
++++ b/crates/benilla-ui/src/script/inspect.rs
+@@ -103,6 +103,31 @@ impl super::UiScript {
+                 .ok()
+                 .and_then(|h| *h)
+                 .is_some_and(|extra| !extra(self.lua(), guid).is_empty())
++            || self.octo_guid_watched(guid)
++    }
++
++    /// octo/classicapi: whether a frame registered a unit event for `guid` itself.
++    fn octo_guid_watched(&self, guid: u64) -> bool {
++        OCTO_GUID_WATCHED
++            .read()
++            .ok()
++            .and_then(|h| *h)
++            .is_some_and(|watched| watched(self.lua(), guid))
++    }
++
++    /// octo/classicapi: `event` of unit `guid` for the frames that registered it by GUID, once,
++    /// after its tokens' (`frame/GuidEvent.cpp` `Deliver`): `CLASSICAPI_GUID_EVENT(event, guid,
++    /// args...)`, which the mod's Lua half hands to them.
++    pub fn octo_guid_event(&mut self, event: &str, guid: u64, args: &[super::ScriptValue]) {
++        if !self.octo_guid_watched(guid) {
++            return;
++        }
++        let mut all = vec![
++            super::ScriptValue::Str(event.to_string()),
++            super::ScriptValue::Str(format!("0x{guid:016X}")),
++        ];
++        all.extend(args.iter().cloned());
++        self.fire_event("CLASSICAPI_GUID_EVENT", all);
+     }
+ 
+     /// Push, or clear with `None`, the visible items of the player `guid` by slot id 1..=19:
+@@ -504,6 +529,10 @@ mod tests {
+ pub type OctoExtraTokens = fn(&mlua::Lua, u64) -> Vec<String>;
+ pub static OCTO_EXTRA_TOKENS: std::sync::RwLock<Option<OctoExtraTokens>> = std::sync::RwLock::new(None);
+ 
++/// octo/classicapi: whether a frame of this VM registered a unit event for a GUID.
++pub type OctoGuidWatched = fn(&mlua::Lua, u64) -> bool;
++pub static OCTO_GUID_WATCHED: std::sync::RwLock<Option<OctoGuidWatched>> = std::sync::RwLock::new(None);
++
+ fn unit_tokens_of_static_in(lua: &Lua, guid: u64) -> super::unit::UnitTokenList {
+     if guid == 0 {
+         return super::unit::UnitTokenList::new();
+-- 
+2.98.0
+

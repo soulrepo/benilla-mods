@@ -104,6 +104,7 @@ fn signal(script: &mut UiScript, guid: u64, events: &[&str], rest: &[V]) {
             args.extend(rest.iter().cloned());
             script.fire_event(event, args);
         }
+        script.octo_guid_event(event, guid, rest);
     }
 }
 

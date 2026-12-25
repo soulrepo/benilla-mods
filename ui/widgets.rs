@@ -619,6 +619,66 @@ mod tests {
         assert_eq!(edges(&quad(&mut s, "Spark"))[0], 175.0, "a new size lays it out again");
     }
 
+    /// Every unit event of the original's list registers by GUID, INCOMING_RESURRECT_CHANGED among
+    /// them, and a unit no token names is watched and heard once per fire.
+    #[test]
+    fn a_unit_event_by_guid_takes_the_whole_list_and_needs_no_token() {
+        let mut s = vm(
+            r#"
+            GOT = {}
+            f = CreateFrame("Frame")
+            f:SetScript("OnEvent", function() table.insert(GOT, event .. " " .. arg1 .. " " .. tostring(arg2)) end)
+            for _, name in { "INCOMING_RESURRECT_CHANGED", "UNIT_COMBAT", "PARTY_MEMBER_ENABLE" } do
+                assert(f:RegisterGUIDEvent(name, "0xF130000001000001") == true)
+            end
+            BAD = pcall(f.RegisterGUIDEvent, f, "PLAYER_ENTERING_WORLD", "0xF130000001000001")
+            "#,
+        );
+        const FAR: u64 = 0xF130_0000_0100_0001;
+        assert!(!s.eval::<bool>("return BAD").unwrap());
+        assert!(s.unit_has_field_watchers(FAR));
+        let hit = [crate::script::ScriptValue::Str("WOUND".into())];
+        s.octo_guid_event("UNIT_COMBAT", FAR, &hit);
+        s.octo_guid_event("UNIT_COMBAT", FAR, &hit);
+        s.octo_guid_event("UNIT_HEALTH", FAR, &[]);
+        assert_eq!(
+            s.eval::<Vec<String>>("return GOT").unwrap(),
+            ["UNIT_COMBAT 0xF130000001000001 WOUND"; 2]
+        );
+        s.run("f:UnregisterAllEvents()").unwrap();
+        assert!(!s.unit_has_field_watchers(FAR));
+    }
+
+    /// `SetColorFill` gives a bar without a bar texture one, in that colour. pfUI's bars draw the
+    /// missing part with it, on a second bar filled from the right.
+    #[test]
+    fn a_colour_fill_draws_on_a_bar_without_a_texture() {
+        let mut s = vm(r#"
+            bar = CreateFrame("StatusBar", nil, UIParent)
+            bar:SetPoint("BOTTOMLEFT", nil, "BOTTOMLEFT", 100, 100)
+            bar:SetWidth(200) bar:SetHeight(20)
+            bar:SetReverseFill(true)
+            bar:SetMinMaxValues(0, 1) bar:SetValue(1)
+            bar:SetColorFill(.5, .2, .2, 1)
+        "#);
+        let width = |s: &mut UiScript| -> f64 {
+            s.tick(0.0);
+            s.resolve();
+            s.eval("local t = bar:GetStatusBarTexture() return t:GetRight() - t:GetLeft()").unwrap()
+        };
+        assert!((width(&mut s) - 200.0).abs() < 0.01, "the whole bar at its full value");
+        s.run("bar:SetValue(0)").unwrap();
+        assert!(width(&mut s).abs() < 0.01, "nothing at 0");
+        s.run("bar:SetValue(.25)").unwrap();
+        assert!((width(&mut s) - 50.0).abs() < 0.01);
+        assert!(
+            s.extract().iter().any(|q| q.rect.is_some_and(|r| {
+                (r.left - 250.0).abs() < 0.01 && (r.right - 300.0).abs() < 0.01
+            })),
+            "the colour draws over the filled part"
+        );
+    }
+
     /// An atlas is one sprite of a sheet, and the fill crops inside the sprite until the texture
     /// shows another file.
     #[test]

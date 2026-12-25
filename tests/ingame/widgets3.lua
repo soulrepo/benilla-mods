@@ -209,3 +209,29 @@ test("a unit event by GUID, and an object's source", {
         gm(".modify hp 100 100")
     end,
 })
+
+test("the unit events a GUID takes, and a unit no token names", {
+    function(c)
+        local f = CreateFrame("Frame")
+        c.f, c.got = f, {}
+        local guid, far = UnitGUID("player"), "0xF130000001000001"
+        for _, name in ipairs({ "UNIT_DISPLAYPOWER", "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_PORTRAIT_UPDATE",
+            "UNIT_MODEL_CHANGED", "UNIT_FACTION", "UNIT_FLAGS", "INCOMING_RESURRECT_CHANGED", "UNIT_AURA",
+            "UNIT_MANA", "UNIT_MAXMANA", "UNIT_RAGE", "UNIT_MAXRAGE", "UNIT_ENERGY", "UNIT_MAXENERGY",
+            "UNIT_FOCUS", "UNIT_COMBAT", "UNIT_IN_RANGE_UPDATE", "UNIT_VISIBILITY_CHANGED", "UNIT_TARGET" }) do
+            local ok, err = pcall(f.RegisterGUIDEvent, f, name, far)
+            check(name, ok, err)
+        end
+        local ok, err = pcall(f.RegisterGUIDEvent, f, "PLAYER_ENTERING_WORLD", guid)
+        check("no unit event", not ok and string.find(err, "unknown event"), err)
+        f:SetScript("OnEvent", function(self, event, who, a) table.insert(c.got, event .. " " .. who .. " " .. tostring(a)) end)
+        __classicapi_guid_fire("INCOMING_RESURRECT_CHANGED", far)
+        __classicapi_guid_fire("UNIT_COMBAT", far, "WOUND")
+        __classicapi_guid_fire("UNIT_COMBAT", far, "WOUND")
+        check_eq("each fire heard once", table.getn(c.got), 3)
+        check_eq("with its argument", c.got[2], "UNIT_COMBAT " .. far .. " WOUND")
+        f:UnregisterAllEvents()
+        __classicapi_guid_fire("UNIT_COMBAT", far)
+        check_eq("dropped", table.getn(c.got), 3)
+    end,
+})

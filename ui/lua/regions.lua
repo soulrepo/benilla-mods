@@ -212,46 +212,137 @@ scripted(fontstring)
 
 local clicks = weak()
 
--- frame/GuidEvent.cpp: a unit event for units named by GUID, arg1 the GUID. The core raises the
--- event for each token the unit has (SuperWoW's for its GUID); one frame hears one of them.
+-- The unit events, which RegisterUnitEvent and RegisterGUIDEvent take (frame/UnitEvent.cpp).
+local UNIT_EVENTS = {}
+for _, name in ipairs({
+    "ARENA_CROWD_CONTROL_SPELL_UPDATE", "HONOR_XP_UPDATE", "INCOMING_RESURRECT_CHANGED",
+    "INCOMING_SUMMON_CHANGED", "KNOWN_TITLES_UPDATE", "LOSS_OF_CONTROL_ADDED",
+    "LOSS_OF_CONTROL_UPDATE", "NAME_PLATE_UNIT_BEHIND_CAMERA_CHANGED", "PARTY_MEMBER_DISABLE",
+    "PARTY_MEMBER_ENABLE", "PLAYER_DAMAGE_DONE_MODS", "PLAYER_FLAGS_CHANGED",
+    "PLAYER_GAINS_VEHICLE_DATA", "PLAYER_GUILD_UPDATE", "PLAYER_LOSES_VEHICLE_DATA",
+    "PLAYER_MAX_LEVEL_UPDATE", "PLAYER_PVP_KILLS_CHANGED", "PLAYER_PVP_RANK_CHANGED",
+    "PLAYER_SPECIALIZATION_CHANGED", "PLAYER_TARGET_SET_ATTACKING", "PLAYER_TRIAL_XP_UPDATE",
+    "PLAYER_XP_UPDATE", "PVP_TIMER_UPDATE", "READY_CHECK_CONFIRM", "UNIT_ABSORB_AMOUNT_CHANGED",
+    "UNIT_ARENA_COOLDOWNS_UPDATE", "UNIT_ATTACK", "UNIT_ATTACK_POWER", "UNIT_ATTACK_SPEED",
+    "UNIT_AURA", "UNIT_AURA_BLOCKED", "UNIT_AURA_BLOCK_LIST_CLEARED",
+    "UNIT_CLASSIFICATION_CHANGED", "UNIT_COMBAT", "UNIT_CONNECTION", "UNIT_CTR_OPTIONS",
+    "UNIT_DAMAGE", "UNIT_DEFENSE", "UNIT_DISPLAYPOWER", "UNIT_DISTANCE_CHECK_UPDATE",
+    "UNIT_ENTERED_VEHICLE", "UNIT_ENTERING_VEHICLE", "UNIT_EXITED_VEHICLE",
+    "UNIT_EXITING_VEHICLE", "UNIT_FACTION", "UNIT_FLAGS", "UNIT_FORM_CHANGED", "UNIT_HAPPINESS",
+    "UNIT_HEALTH", "UNIT_HEALTH_FREQUENT", "UNIT_HEAL_ABSORB_AMOUNT_CHANGED",
+    "UNIT_HEAL_PREDICTION", "UNIT_INVENTORY_CHANGED", "UNIT_IN_RANGE_UPDATE", "UNIT_LEVEL",
+    "UNIT_MANA", "UNIT_MAXHEALTH", "UNIT_MAXPOWER", "UNIT_MAX_HEALTH_MODIFIERS_CHANGED",
+    "UNIT_MODEL_CHANGED", "UNIT_NAME_UPDATE", "UNIT_OTHER_PARTY_CHANGED", "UNIT_PET",
+    "UNIT_PET_EXPERIENCE", "UNIT_PET_TRAINING_POINTS", "UNIT_PHASE", "UNIT_PORTRAIT_UPDATE",
+    "UNIT_POWER_BAR_HIDE", "UNIT_POWER_BAR_SHOW", "UNIT_POWER_BAR_TIMER_UPDATE",
+    "UNIT_POWER_FREQUENT", "UNIT_POWER_UPDATE", "UNIT_QUEST_LOG_CHANGED", "UNIT_RANGEDDAMAGE",
+    "UNIT_RANGED_ATTACK_POWER", "UNIT_RESISTANCES", "UNIT_SCALING_INFO_UPDATE",
+    "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_CHANNEL_STOP",
+    "UNIT_SPELLCAST_CHANNEL_UPDATE", "UNIT_SPELLCAST_DELAYED", "UNIT_SPELLCAST_EMPOWER_START",
+    "UNIT_SPELLCAST_EMPOWER_STOP", "UNIT_SPELLCAST_EMPOWER_UPDATE", "UNIT_SPELLCAST_FAILED",
+    "UNIT_SPELLCAST_FAILED_QUIET", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_INTERRUPTIBLE",
+    "UNIT_SPELLCAST_NOT_INTERRUPTIBLE", "UNIT_SPELLCAST_RETICLE_CLEAR",
+    "UNIT_SPELLCAST_RETICLE_TARGET", "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_START",
+    "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_SUCCEEDED",
+    "UNIT_SPELL_DIMINISH_CATEGORY_STATE_UPDATED", "UNIT_SPELL_HASTE", "UNIT_STATS", "UNIT_TARGET",
+    "UNIT_TARGETABLE_CHANGED", "UNIT_THREAT_LIST_UPDATE", "UNIT_THREAT_SITUATION_UPDATE",
+    "UNIT_DYNAMIC_FLAGS", "UNIT_ENERGY", "UNIT_FOCUS", "UNIT_LOYALTY", "UNIT_MAXENERGY",
+    "UNIT_MAXFOCUS", "UNIT_MAXHAPPINESS", "UNIT_MAXMANA", "UNIT_MAXRAGE", "UNIT_RAGE",
+    "UNIT_AURA_DELTA", "UNIT_AREA_CHANGED", "UNIT_VISIBILITY_CHANGED",
+}) do UNIT_EVENTS[name] = true end
+
+-- frame/GuidEvent.cpp: a unit event for units named by GUID, arg1 the GUID, once per event for the
+-- unit. A registered unit is watched, with no token naming it too (__classicapi_guid_watch): the
+-- fan-outs end with its delivery (__classicapi_guid_fire). An event another path fires, for tokens
+-- alone, is heard from the first token of the unit it names.
 local by_event, listener = {}, nil
 local heard = weak()
+local watched = {}   -- guid -> how many (frame, event) rows name it
 local function guid_of(unit)
     if type(unit) ~= "string" then return nil end
     if string.find(unit, "^0[xX]%x+$") then return string.upper(string.sub(unit, 3)) end
     local guid = UnitGUID and UnitGUID(unit)
     return guid and string.upper(string.gsub(guid, "^0[xX]", ""))
 end
-local function hear()
-    local rows = by_event[event]
+-- The fan-out so far is remembered per frame until it ends, so a unit's second token is not heard
+-- again; `done` ends it.
+local function deliver(name, guid, done, a2, a3, a4, a5, a6, a7, a8, a9)
+    local rows = by_event[name]
     if not rows then return end
-    local guid = guid_of(arg1)
-    if not guid then return end
-    local name, now, original = event, GetTime(), arg1
+    local key, now, list = name .. guid, GetTime(), {}
     for frame, guids in pairs(rows) do
-        local own = guids[guid]
+        if guids[guid] then table.insert(list, frame) end
+    end
+    for i = 1, table.getn(list) do
+        local frame = list[i]
+        local guids = rows[frame]
+        local own = guids and guids[guid]   -- a handler before it may have dropped it
         if own then
             local seen = heard[frame]
-            local key = name .. guid
             if not seen or seen.at ~= now then
                 seen = { at = now }
                 heard[frame] = seen
             end
             local f = not seen[key] and frame:GetScript("OnEvent")
-            seen[key] = true
+            seen[key] = not done or nil
             if f then
-                local old = this
-                this, arg1 = frame, own
-                local ok, err = pcall(f, frame, name, own, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9)
-                this, event, arg1 = old, name, original
+                local o_this, o_event, o1, o2, o3, o4, o5, o6, o7, o8, o9 =
+                    this, event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9
+                this, event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 =
+                    frame, name, own, a2, a3, a4, a5, a6, a7, a8, a9
+                local ok, err = pcall(f, frame, name, own, a2, a3, a4, a5, a6, a7, a8, a9)
+                this, event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 =
+                    o_this, o_event, o1, o2, o3, o4, o5, o6, o7, o8, o9
                 if not ok then geterrorhandler()(err) end
             end
+        end
+    end
+end
+local function hear()
+    if event == "CLASSICAPI_GUID_EVENT" then
+        deliver(arg1, guid_of(arg2), true, arg3, arg4, arg5, arg6, arg7, arg8, arg9)
+        return
+    end
+    local guid = guid_of(arg1)
+    if guid then deliver(event, guid, false, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) end
+end
+-- The end of a fan-out the Lua half fires: `event` of unit `guid`, its arguments past the unit.
+function __classicapi_guid_fire(name, guid, a2, a3, a4, a5, a6, a7, a8, a9)
+    local key = guid_of(guid)
+    if key and watched[key] then deliver(name, key, true, a2, a3, a4, a5, a6, a7, a8, a9) end
+end
+-- The GUIDs registered for `event`, which a polled event checks beside its tokens.
+function __classicapi_guid_event_units(name)
+    local out, seen = {}, {}
+    for _, guids in pairs(by_event[name] or {}) do
+        for i = 1, table.getn(guids) do
+            local key = guid_of(guids[i])
+            if key and not seen[key] then
+                seen[key] = true
+                table.insert(out, "0x" .. key)
+            end
+        end
+    end
+    return out
+end
+local function count(guids, by)
+    for i = 1, table.getn(guids) do
+        local key = guid_of(guids[i])
+        if key then
+            local n = (watched[key] or 0) + by
+            if n == by and by > 0 then __classicapi_guid_watch("0x" .. key, true) end
+            if n <= 0 then
+                n = nil
+                __classicapi_guid_watch("0x" .. key, false)
+            end
+            watched[key] = n
         end
     end
 end
 local function drop(frame, name)
     local rows = by_event[name]
     if not (rows and rows[frame]) then return false end
+    count(rows[frame], -1)
     rows[frame] = nil
     if not next(rows) then
         by_event[name] = nil
@@ -274,7 +365,7 @@ for _, m in ipairs(frames) do
     m.RegisterGUIDEvent = function(self, name, ...)
         if type(name) ~= "string" then error(label(self) .. ":RegisterGUIDEvent(): " .. USAGE, 2) end
         name = string.upper(name)
-        if not string.find(name, "^UNIT_") then
+        if not UNIT_EVENTS[name] then
             error(label(self) .. ":RegisterGUIDEvent(): Attempt to register unknown event \"" .. name .. "\"", 2)
         end
         local guids, any = {}, false
@@ -290,6 +381,7 @@ for _, m in ipairs(frames) do
         if not listener then
             listener = CreateFrame("Frame")
             listener:SetScript("OnEvent", hear)
+            listener:RegisterEvent("CLASSICAPI_GUID_EVENT")
         end
         if not by_event[name] then
             by_event[name] = weak()
@@ -298,8 +390,11 @@ for _, m in ipairs(frames) do
         local old = by_event[name][self]
         local same = old and table.getn(old) == table.getn(guids)
         for i = 1, table.getn(guids) do same = same and old[i] == guids[i] end
+        if same then return false end
+        count(guids, 1)
+        if old then count(old, -1) end
         by_event[name][self] = guids
-        return not same
+        return true
     end
     m.UnregisterGUIDEvent = function(self, name)
         if type(name) ~= "string" then error("Usage: self:UnregisterGUIDEvent(eventName)", 2) end

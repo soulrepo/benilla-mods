@@ -207,7 +207,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "PLAYER_IN_COMBAT_CHANGED", "UPDATE_SHAPESHIFT_FORM", "MODIFIER_STATE_CHANGED",
         "CLASSICAPI_LOOT_RAW", "LOOT_HISTORY_FULL_UPDATE", "LOOT_HISTORY_ROLL_CHANGED", "LOOT_HISTORY_ROLL_COMPLETE",
         "LOOT_HISTORY_AUTO_SHOW",
-        "GROUP_JOINED", "GROUP_FORMED", "GROUP_LEFT", "GROUP_ROSTER_UPDATE",
+        "CLASSICAPI_GUID_EVENT", "GROUP_JOINED", "GROUP_FORMED", "GROUP_LEFT", "GROUP_ROSTER_UPDATE",
     ]);
     let g = lua.globals();
     // coroutine: ClassicAPI's coroutine/Library.cpp, 5.1's six functions over the client's 5.0
