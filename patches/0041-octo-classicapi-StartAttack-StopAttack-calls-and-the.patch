@@ -1,4 +1,4 @@
-From efe4d5e364f0b90d5e421fd68539c829f77d9a6f Mon Sep 17 00:00:00 2001
+From 035522e8412a865760496b6a808ce1da611ef72d Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 09:11:47 +0100
 Subject: [PATCH] octo/classicapi: StartAttack/StopAttack calls and the enchant

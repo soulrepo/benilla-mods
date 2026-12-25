@@ -1,4 +1,4 @@
-From 43033167309c336fe4e79dc5e23ceef379b171df Mon Sep 17 00:00:00 2001
+From e1a555a4fbaeba6bc8cf0a75bf9ba2594ca2c693 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 18:07:43 +0100
 Subject: [PATCH] octo/classicapi: script and addon timing, portraits by
@@ -337,10 +337,10 @@ index dc391a160..7fd1b0c40 100644
              .init_resource::<GxAspect>()
              .init_resource::<crate::net::GuidIndex>()
 diff --git a/crates/benilla-app/src/ui_script/addons.rs b/crates/benilla-app/src/ui_script/addons.rs
-index 59f67c5d8..a844351ca 100644
+index 60fe1d56d..235bdeb2e 100644
 --- a/crates/benilla-app/src/ui_script/addons.rs
 +++ b/crates/benilla-app/src/ui_script/addons.rs
-@@ -503,7 +503,11 @@ fn manifest_in(dir: &Path, name: &str) -> Option<String> {
+@@ -493,7 +493,11 @@ fn manifest_in(dir: &Path, name: &str) -> Option<String> {
          })
      })?;
      let bytes = std::fs::read(entry.path()).ok()?;
@@ -353,7 +353,7 @@ index 59f67c5d8..a844351ca 100644
  }
  
  /// The AddOn API's registry row for one discovered addon.
-@@ -601,6 +605,7 @@ pub(crate) fn info_from_toc(name: &str, toc: &Toc, chain: bool) -> benilla_ui::s
+@@ -591,6 +595,7 @@ pub(crate) fn info_from_toc(name: &str, toc: &Toc, chain: bool) -> benilla_ui::s
          directives: toc.metadata(name, locale),
          files: toc.files.clone(),
          octo_root: None,
@@ -361,7 +361,7 @@ index 59f67c5d8..a844351ca 100644
          saved_variables: toc
              .saved_variables()
              .into_iter()
-@@ -915,6 +920,16 @@ pub(super) fn load_third_party(
+@@ -905,6 +910,16 @@ pub(super) fn load_third_party(
          // Re-armed per addon, so one runaway cannot fail every addon after it; a dependency
          // chain loads under its dependent's arming, as in the harness's survey.
          script.set_instruction_budget(LOAD_INSTRUCTION_BUDGET);
@@ -378,7 +378,7 @@ index 59f67c5d8..a844351ca 100644
          state.load(i);
          let spent = script.instructions_used();
          if spent > 1_000_000 {
-@@ -982,11 +997,15 @@ impl benilla_ui::script::AddonLoad for Walk<'_> {
+@@ -972,11 +987,15 @@ impl benilla_ui::script::AddonLoad for Walk<'_> {
          ));
          // benilla-octo (ClassicAPI): `## LoadSavedVariablesFirst: 1` loads the saved variables
          // before the addon's files run (pfUI's files read its config at load).
@@ -1385,7 +1385,7 @@ index b6b8a65d1..fba1ce511 100644
          .collect()
  }
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index 2a28dfbee..f5450dea4 100644
+index 0145d0996..0c471a8e5 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
 @@ -118,6 +118,7 @@ mod gossip;
@@ -1397,7 +1397,7 @@ index 2a28dfbee..f5450dea4 100644
  mod host;
  mod hyperlink;
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index 2ef0f1c5d..a049fb4ba 100644
+index b74890356..c8d694155 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
 @@ -262,6 +262,8 @@ pub(crate) struct Model {
@@ -1409,7 +1409,7 @@ index 2ef0f1c5d..a049fb4ba 100644
      /// `FrameXML_Debug`'s flag (`0x488440` over `[0xceea30]`, boots 0); the loader's trace lines
      /// print while it is greater than 0 (`0x6ee298`), so it is signed.
      pub(crate) framexml_debug: std::cell::Cell<i32>,
-@@ -1561,6 +1563,7 @@ impl Model {
+@@ -1559,6 +1561,7 @@ impl Model {
              addons_saved_character: None,
              framexml_templates: Default::default(),
              exec_context: Default::default(),
@@ -1417,7 +1417,7 @@ index 2ef0f1c5d..a049fb4ba 100644
              framexml_debug: Default::default(),
              load_log: Default::default(),
              arena: WidgetArena::new(),
-@@ -2007,6 +2010,7 @@ impl Model {
+@@ -2005,6 +2008,7 @@ impl Model {
          self.next_id += 1;
          self.frame_to_id.insert(h, id);
          self.id_to_frame.insert(id, h);
@@ -1706,7 +1706,7 @@ index 5634c2c74..21c1dd43e 100644
  /// table `0x850438`, `SetPortraitToTexture` in `0x83de68`).
  pub(super) fn install_in_game(lua: &Lua) -> mlua::Result<()> {
 diff --git a/crates/benilla-ui/src/script/stdlib.rs b/crates/benilla-ui/src/script/stdlib.rs
-index 1135f4bc7..f705b2c2a 100644
+index 5bf186951..9eb7788d8 100644
 --- a/crates/benilla-ui/src/script/stdlib.rs
 +++ b/crates/benilla-ui/src/script/stdlib.rs
 @@ -145,6 +145,7 @@ fn error_handler(lua: &Lua) -> Option<Value> {

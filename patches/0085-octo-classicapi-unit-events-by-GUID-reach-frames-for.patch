@@ -1,4 +1,4 @@
-From f4f419df911c699ffb8178cea37b47176e091a23 Mon Sep 17 00:00:00 2001
+From aa1cccd1a320f64471528ada248c59b520952c19 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:18:34 +0100
 Subject: [PATCH] octo/classicapi: unit events by GUID reach frames for units
@@ -6,46 +6,63 @@ Subject: [PATCH] octo/classicapi: unit events by GUID reach frames for units
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- crates/benilla-app/src/ui_unit.rs             | 10 +++++++
+ crates/benilla-app/src/ui_chat/feed.rs        |  1 +
+ crates/benilla-app/src/ui_unit.rs             | 14 +++++++++
  .../benilla-app/src/ui_unit/field_events.rs   |  3 ++
  crates/benilla-ui/src/script/inspect.rs       | 29 +++++++++++++++++++
- 3 files changed, 42 insertions(+)
+ 4 files changed, 47 insertions(+)
 
+diff --git a/crates/benilla-app/src/ui_chat/feed.rs b/crates/benilla-app/src/ui_chat/feed.rs
+index 3b0096bba..60250e9ea 100644
+--- a/crates/benilla-app/src/ui_chat/feed.rs
++++ b/crates/benilla-app/src/ui_chat/feed.rs
+@@ -1783,6 +1783,7 @@ fn fire_one(
+         match item {
+             Pending::UnitCombat(ev) => {
+                 crate::ui_unit::fire_unit_combat(script, &ev);
++                crate::ui_unit::octo_fire_unit_combat_by_guid(script, &ev);
+             }
+             Pending::CombatEdge { entered } => {
+                 let combat_edge = if entered {
 diff --git a/crates/benilla-app/src/ui_unit.rs b/crates/benilla-app/src/ui_unit.rs
-index 36a8ef8ec..edd6efbbd 100644
+index aa6f9df4f..38ac2406f 100644
 --- a/crates/benilla-app/src/ui_unit.rs
 +++ b/crates/benilla-app/src/ui_unit.rs
-@@ -331,6 +331,16 @@ pub(crate) fn fire_unit_combat(script: &mut UiScript, ev: &UnitCombatFeedback) {
-                 ],
-             );
-         }
-+        script.octo_guid_event(
-+            "UNIT_COMBAT",
-+            ev.guid,
-+            &[
-+                ScriptValue::Str(ev.action.to_string()),
-+                ScriptValue::Str(ev.flags.to_string()),
-+                ScriptValue::Int(i64::from(ev.amount)),
-+                ScriptValue::Int(i64::from(ev.school)),
-+            ],
-+        );
-     }
+@@ -331,6 +331,20 @@ pub(crate) struct UnitNames<'a> {
+     pub(crate) teams: Option<&'a crate::chr_classes::RacePvpTeams>,
  }
  
++/// octo (classicapi): the same `UNIT_COMBAT` for the frames watching its unit by guid.
++pub(crate) fn octo_fire_unit_combat_by_guid(script: &mut UiScript, ev: &UnitCombatFeedback) {
++    script.octo_guid_event(
++        "UNIT_COMBAT",
++        ev.guid,
++        &[
++            ScriptValue::Str(ev.action.to_string()),
++            ScriptValue::Str(ev.flags.to_string()),
++            ScriptValue::Int(i64::from(ev.amount)),
++            ScriptValue::Int(i64::from(ev.school)),
++        ],
++    );
++}
++
+ /// Race and class rows for a test: an enUS install's, and a koKR install's for a test that must
+ /// tell the table's word from English.
+ #[cfg(test)]
 diff --git a/crates/benilla-app/src/ui_unit/field_events.rs b/crates/benilla-app/src/ui_unit/field_events.rs
-index 98648093c..f07251314 100644
+index c45d3c489..b84a9ec58 100644
 --- a/crates/benilla-app/src/ui_unit/field_events.rs
 +++ b/crates/benilla-app/src/ui_unit/field_events.rs
-@@ -932,6 +932,9 @@ fn signal_unit(script: &mut UiScript, guid: u64, id: u16) {
-         tokens.extend(extra_tokens);
-         hook(script, guid, id, event, &tokens);
+@@ -915,6 +915,9 @@ fn signal_unit(script: &mut UiScript, guid: u64, id: u16) {
+     for token in script.octo_extra_unit_tokens(guid) {
+         script.fire_event_str(event, &token);
      }
 +    if has_listeners {
 +        script.octo_guid_event(event, guid, &[]);
 +    }
  }
  
- /// A mod's own `SendUnitSignal` work (nampower's GUID events), run after the token fan-out:
+ /// A [`FieldNotice::Player`]: the event its id names, `arg1 = "player"`.
 diff --git a/crates/benilla-ui/src/script/inspect.rs b/crates/benilla-ui/src/script/inspect.rs
 index 26b121e38..963bbf260 100644
 --- a/crates/benilla-ui/src/script/inspect.rs

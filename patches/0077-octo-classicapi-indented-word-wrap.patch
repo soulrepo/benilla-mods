@@ -1,4 +1,4 @@
-From ff997ac717043845c7c72932dea3cb4ce108ec75 Mon Sep 17 00:00:00 2001
+From 2043fb97c013f27a68583eeee4b8c8320368977a Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 15:49:39 +0100
 Subject: [PATCH] octo/classicapi: indented word wrap
@@ -689,10 +689,10 @@ index 4cc2fceeb..36bd3f6e8 100644
      let mut orphans: Vec<String> = Vec::new();
      for pair in full.pairs::<String, mlua::Value>() {
 diff --git a/crates/benilla-ui/src/script/types.rs b/crates/benilla-ui/src/script/types.rs
-index 20c9725d0..0847ed6e1 100644
+index 815de6ac7..f48db1896 100644
 --- a/crates/benilla-ui/src/script/types.rs
 +++ b/crates/benilla-ui/src/script/types.rs
-@@ -185,6 +185,9 @@ pub enum QuadContent {
+@@ -179,6 +179,9 @@ pub enum QuadContent {
          /// The gap between lines in logical px, never negative: the line step is the font height
          /// plus this, rounded up to a whole device pixel (`LayoutLines` `0x5cdc20`).
          spacing: f32,
@@ -702,7 +702,7 @@ index 20c9725d0..0847ed6e1 100644
          /// `SetAlphaGradient`: before `start` opaque, the next `length` characters fading from 1
          /// to 0, the rest invisible.
          alpha_gradient: Option<(f32, f32)>,
-@@ -379,6 +382,8 @@ pub struct FontObject {
+@@ -373,6 +376,8 @@ pub struct FontObject {
      pub justify: Option<crate::justify::Justify>,
      /// The gap between lines (`spacing=`, `SetSpacing`), stored as given (`+0x50`).
      pub spacing: Option<f32>,
@@ -711,7 +711,7 @@ index 20c9725d0..0847ed6e1 100644
  }
  
  /// One entry of [`UiScript::extract`](super::UiScript::extract)'s render list, in the client's
-@@ -553,6 +558,8 @@ pub(crate) struct RegionData {
+@@ -547,6 +552,8 @@ pub(crate) struct RegionData {
      /// stores it raw (`0x79fb40`). A line string reads it through [`Self::line_gap`]; the plain
      /// message frame's pitch reads it raw (`0x785f06`).
      pub(crate) spacing: f32,
@@ -720,7 +720,7 @@ index 20c9725d0..0847ed6e1 100644
      /// The host-measured size of a FontString with no explicit height.
      pub(crate) measured: Option<MeasuredText>,
  }
-@@ -576,7 +583,9 @@ impl FontMask {
+@@ -570,7 +577,9 @@ impl FontMask {
      pub(crate) const SHADOW: FontMask = FontMask(0x8);
      /// The line spacing (`0x7708fd`).
      pub(crate) const SPACING: FontMask = FontMask(0x10);
@@ -731,7 +731,7 @@ index 20c9725d0..0847ed6e1 100644
      pub(crate) const NONE: FontMask = FontMask(0);
  
      /// Whether every bit of `g` is set.
-@@ -760,6 +769,7 @@ impl RegionData {
+@@ -754,6 +763,7 @@ impl RegionData {
          self.font_shadow.map(|s| s.offset[0]).hash(&mut hasher);
          // The flag moves the wrap and `maxLines` the cut text the height is measured from.
          self.non_space_wrap.hash(&mut hasher);
@@ -739,7 +739,7 @@ index 20c9725d0..0847ed6e1 100644
          self.shown_max_lines().hash(&mut hasher);
          scale.to_bits().hash(&mut hasher);
          hasher.finish()
-@@ -781,6 +791,8 @@ pub struct EditBoxAdvanceRequest {
+@@ -775,6 +785,8 @@ pub struct EditBoxAdvanceRequest {
      /// The gap between a multiline box's rows, in frame-local units: the row pitch is the height
      /// plus it (`0x77d133`-`0x77d161`).
      pub spacing: f32,
@@ -748,7 +748,7 @@ index 20c9725d0..0847ed6e1 100644
      /// The shadow's x offset in UI units, 0 for none: it seeds each drawn row's pen.
      pub shadow_x: f32,
      /// The box's `effective_scale`. The host measures at `height × scale × seam` but divides by
-@@ -838,6 +850,8 @@ pub struct MeasureRequest {
+@@ -832,6 +844,8 @@ pub struct MeasureRequest {
      /// The gap between wrapped lines in frame-local units ([`RegionData::line_gap`]), scaled like
      /// the height: the measure is `N·S + (N−1)·gap` (`0x5c2070`).
      pub spacing: f32,
@@ -757,7 +757,7 @@ index 20c9725d0..0847ed6e1 100644
      /// The shadow's x offset in UI units, 0 for none: `GetStringWidth` seeds its line with it,
      /// unscaled by the frame (`0x772890` hands `[fs+0x108]` to the kernel as it is).
      pub shadow_x: f32,
-@@ -868,6 +882,8 @@ pub struct LineMeasureRequest {
+@@ -862,6 +876,8 @@ pub struct LineMeasureRequest {
      /// The frame's inner width: already scale-multiplied, unlike `height`, the font's own size.
      pub wrap_width: f32,
      pub outline: Outline,

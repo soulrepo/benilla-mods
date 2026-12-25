@@ -1,4 +1,4 @@
-From 1d24bc0c43ea4ebb1bb007c01b01f24443974be5 Mon Sep 17 00:00:00 2001
+From ba339b420010063302a4dab94fb1750591cc9512 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 21:46:07 +0100
 Subject: [PATCH] octo/classicapi: action slots to 360, equipment sets on bars,
@@ -196,7 +196,7 @@ index 94eb0917f..75d9a461b 100644
          | CursorPayload::StablePet(_) => (
              None,
 diff --git a/crates/benilla-app/src/spell/cast_send.rs b/crates/benilla-app/src/spell/cast_send.rs
-index 5fae65fbe..f26083a7e 100644
+index 85e33e562..6c4e91de6 100644
 --- a/crates/benilla-app/src/spell/cast_send.rs
 +++ b/crates/benilla-app/src/spell/cast_send.rs
 @@ -573,6 +573,7 @@ impl CastLadder<'_, '_> {
@@ -249,7 +249,7 @@ index c31392ca5..301183900 100644
  pub(crate) struct StandingWord(Option<Targeting>);
  
 diff --git a/crates/benilla-app/src/ui_action/drain.rs b/crates/benilla-app/src/ui_action/drain.rs
-index 45c11c396..8f82af758 100644
+index 6ff7e820e..01c536688 100644
 --- a/crates/benilla-app/src/ui_action/drain.rs
 +++ b/crates/benilla-app/src/ui_action/drain.rs
 @@ -416,9 +416,8 @@ fn press_slot(
@@ -264,7 +264,7 @@ index 45c11c396..8f82af758 100644
      };
      match slots.buttons.get(&slot) {
          Some(b) if b.kind == ACTION_KIND_SPELL && b.action == SPELL_ATTACK => {
-@@ -608,7 +607,7 @@ impl ActionBarSteps<'_> {
+@@ -605,7 +604,7 @@ impl ActionBarSteps<'_> {
  
      /// The word the 1-based `lua_id` holds.
      pub(crate) fn button(&self, lua_id: u32) -> Option<&ActionButton> {
@@ -273,7 +273,7 @@ index 45c11c396..8f82af758 100644
          self.slots.as_deref()?.buttons.get(&slot)
      }
  
-@@ -648,31 +647,28 @@ impl ActionBarSteps<'_> {
+@@ -645,31 +644,28 @@ impl ActionBarSteps<'_> {
      /// already mirrors: `CMSG_SET_ACTION_BUTTON` sent, ahead of the `ACTIONBAR_SLOT_CHANGED` the
      /// VM signals after it, and the slot stored (`0x4e590a`).
      pub(crate) fn set(&mut self, lua_id: u32, packed: u32) {
@@ -865,10 +865,10 @@ index 57974f85d..7d2db35e9 100644
      fn build(&self, app: &mut App) {
          net::register(app);
 diff --git a/crates/benilla-app/src/ui_script/addons.rs b/crates/benilla-app/src/ui_script/addons.rs
-index a844351ca..c6db59996 100644
+index 235bdeb2e..b61e65e84 100644
 --- a/crates/benilla-app/src/ui_script/addons.rs
 +++ b/crates/benilla-app/src/ui_script/addons.rs
-@@ -2952,7 +2952,7 @@ mod tests {
+@@ -2942,7 +2942,7 @@ mod tests {
          let fresh = ("Realm".to_string(), "Fresh".to_string());
          let mut script = UiScript::new().unwrap();
          let _ = load_third_party(&mut script, Some(&fresh), &[], true);
@@ -877,7 +877,7 @@ index a844351ca..c6db59996 100644
          assert!(
              !enable_state_path(Some(&fresh)).unwrap().exists(),
              "a login and logout with no toggle creates no AddOns file"
-@@ -2973,7 +2973,7 @@ mod tests {
+@@ -2963,7 +2963,7 @@ mod tests {
              let mut script = UiScript::new().unwrap();
              let _ = load_third_party(&mut script, Some(&id), &[], true);
              script.run(lua).unwrap();
@@ -886,7 +886,7 @@ index a844351ca..c6db59996 100644
              assert_eq!(
                  std::fs::read_to_string(&path).unwrap(),
                  before,
-@@ -3007,7 +3007,7 @@ mod tests {
+@@ -2997,7 +2997,7 @@ mod tests {
              let _ = load_third_party(&mut script, Some(&id), roster, true);
              let ran = script.eval::<bool>("return SharedRan == true").unwrap();
              script.run(lua).unwrap();
@@ -895,7 +895,7 @@ index a844351ca..c6db59996 100644
              ran
          };
          assert!(session("Alice", &roster, ""), "enabled by default");
-@@ -3068,7 +3068,7 @@ mod tests {
+@@ -3058,7 +3058,7 @@ mod tests {
          script
              .run("KeeperDB.count = 7 KeeperDB.note = 'hi' KeeperChar = 'mine'")
              .unwrap();
@@ -904,7 +904,7 @@ index a844351ca..c6db59996 100644
  
          // ── session two: a fresh VM reads them back ──
          let mut next = UiScript::new().unwrap();
-@@ -3121,7 +3121,7 @@ mod tests {
+@@ -3111,7 +3111,7 @@ mod tests {
          script
              .run("GramDB = { ['on'] = true, ['n'] = 2, ['s'] = 'a\\\"b', ['t'] = { 1 } } GramChar = 5")
              .unwrap();
@@ -913,7 +913,7 @@ index a844351ca..c6db59996 100644
  
          let account = std::fs::read_to_string(home.join("saved/Gram.lua")).unwrap();
          let body = account.lines().skip(2).collect::<Vec<_>>().join("\n");
-@@ -3175,7 +3175,7 @@ mod tests {
+@@ -3165,7 +3165,7 @@ mod tests {
          let mut script = UiScript::new().unwrap();
          script.set_screen_size(1024.0, 768.0);
          let _ = load_third_party(&mut script, Some(&id), &[], true);
@@ -922,7 +922,7 @@ index a844351ca..c6db59996 100644
  
          let written = std::fs::read_to_string(home.join("saved/Last.lua")).unwrap();
          assert!(
-@@ -3263,7 +3263,7 @@ mod tests {
+@@ -3253,7 +3253,7 @@ mod tests {
          script.set_screen_size(1024.0, 768.0);
          let _ = load_third_party(&mut script, Some(&id), &[], true);
          script.run("PerChar = 5").unwrap();
@@ -1539,7 +1539,7 @@ index 25ddaa310..620522e2b 100644
              | CursorPayload::StablePet(_)
              | CursorPayload::Money(_),
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index f5450dea4..e7de66b97 100644
+index 0c471a8e5..1b6334369 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
 @@ -255,7 +255,8 @@ mod zone_text;

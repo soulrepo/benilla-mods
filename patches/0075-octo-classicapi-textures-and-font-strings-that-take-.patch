@@ -1,4 +1,4 @@
-From 72f281257fb4fa1a7c9f2be6825a6a5384a43ba2 Mon Sep 17 00:00:00 2001
+From 2c41fd17f70d084c6ae991b0b59dee2e246ea695 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 15:18:02 +0100
 Subject: [PATCH] octo/classicapi: textures and font strings that take the
@@ -312,7 +312,7 @@ index 7ab34d570..5b4bb9112 100644
      /// no arguments and reads its frame from `this`, so a `self` in it is an ordinary global. The
      /// loader reads no other attribute of the element (no `function=`). A body that fails to
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index cbdeca5c5..ab8140020 100644
+index a1ee1ca2e..36cae880a 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
 @@ -173,6 +173,7 @@ mod model;
@@ -324,7 +324,7 @@ index cbdeca5c5..ab8140020 100644
  mod modelframe;
  mod mouseover;
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index 119ca9ddd..eff57438c 100644
+index 312a440e7..e4a8c8d72 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
 @@ -472,6 +472,18 @@ pub(crate) struct Model {
@@ -346,7 +346,7 @@ index 119ca9ddd..eff57438c 100644
      pub(crate) octo_insert_top: std::collections::HashSet<FrameHandle>,
      pub(crate) octo_sliders: FastHashMap<FrameHandle, (bool, i8)>,
      pub(crate) octo_own_alpha_regions: std::collections::HashSet<RegionHandle>,
-@@ -1607,6 +1619,14 @@ impl Model {
+@@ -1605,6 +1617,14 @@ impl Model {
              octo_propagate_keys: Default::default(),
              octo_links_off: Default::default(),
              octo_read_only: Default::default(),
@@ -361,7 +361,7 @@ index 119ca9ddd..eff57438c 100644
              octo_insert_top: Default::default(),
              octo_sliders: FastHashMap::default(),
              octo_own_alpha_regions: Default::default(),
-@@ -2511,7 +2531,7 @@ impl Model {
+@@ -2509,7 +2529,7 @@ impl Model {
      }
  
      /// The region's own shown bit (`+0xc4`): not hidden, and linked to its owner.
@@ -1160,10 +1160,10 @@ index a94911cac..205e5739a 100644
          // `0x76637f`) or the release's capture (`0x76642b`), not the frame under the cursor. The
          // world frame's slot runs its `OnMouseDown` without consuming (`0x483c40`), then the
 diff --git a/crates/benilla-ui/src/script/stdlib.rs b/crates/benilla-ui/src/script/stdlib.rs
-index 8a2c64fd3..c84fc0426 100644
+index 7706eaae5..5363eeb61 100644
 --- a/crates/benilla-ui/src/script/stdlib.rs
 +++ b/crates/benilla-ui/src/script/stdlib.rs
-@@ -894,7 +894,7 @@ impl TimeWriter<'_> {
+@@ -883,7 +883,7 @@ impl TimeWriter<'_> {
  /// `luaO_chunkid` (`0x6f5c40`), for `debugstack`'s `short_src`. An `@` name longer than
  /// [`CHUNKID_KEEP`] keeps only its tail behind `"..."`, so a long addon path loses the `\AddOns\`
  /// that corpus libraries search for.

@@ -1,4 +1,4 @@
-From 2ffcb3bb275487583c6c92d76912672bedd8eab3 Mon Sep 17 00:00:00 2001
+From 350cdfcfcc38f2cbbdea0ce722246b2b34beaadf Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 16:39:00 +0100
 Subject: [PATCH] octo/classicapi: GetTickTime answers the frame's time

@@ -1,4 +1,4 @@
-From d674f630de2b8350dbfa910c1bcd58f8b1e53874 Mon Sep 17 00:00:00 2001
+From 4777aa0917a3d559eee3ff4ac846ce3a49edcda4 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 23:01:19 +0100
 Subject: [PATCH] octo/classicapi: a model pane's picture can be cut to a

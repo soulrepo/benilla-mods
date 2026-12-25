@@ -1,4 +1,4 @@
-From 5a4bb99722930700a21f5d54bca15435a00c9a89 Mon Sep 17 00:00:00 2001
+From c693dfec7c2f4a3223ac02416b4bc39b1dc81a7c Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 15:05:04 +0100
 Subject: [PATCH] octo/classicapi: read-only edit boxes, insert mode, slider
@@ -96,7 +96,7 @@ index a6771967f..dd9a7d862 100644
                  KindState::Message(mf) => (
                      &mf.lines,
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index a16d572aa..119ca9ddd 100644
+index fded3133d..312a440e7 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
 @@ -468,6 +468,12 @@ pub(crate) struct Model {
@@ -112,7 +112,7 @@ index a16d572aa..119ca9ddd 100644
      pub(crate) octo_own_alpha_regions: std::collections::HashSet<RegionHandle>,
      pub(crate) octo_motion_foci: Vec<FrameHandle>,
      /// octo/classicapi: frames that clip what they hold (`SetClipsChildren`), and each frame's
-@@ -1600,6 +1606,9 @@ impl Model {
+@@ -1598,6 +1604,9 @@ impl Model {
              octo_propagate_motion: Default::default(),
              octo_propagate_keys: Default::default(),
              octo_links_off: Default::default(),

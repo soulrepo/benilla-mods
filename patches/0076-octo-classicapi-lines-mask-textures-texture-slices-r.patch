@@ -1,4 +1,4 @@
-From 6a123aab62a09d3341a2d055dffeb75f6c533455 Mon Sep 17 00:00:00 2001
+From 3fa0d6dad42a590beaf76a190bac071fa2695f4b Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 15:44:30 +0100
 Subject: [PATCH] octo/classicapi: lines, mask textures, texture slices, radial
@@ -61,7 +61,7 @@ index 240d963b4..caa65f413 100644
  
      let texel = select(linear_to_srgb(t.rgb), t.rgb, q_gamma_texel != 0u);
 diff --git a/crates/benilla-app/src/ui_pass.rs b/crates/benilla-app/src/ui_pass.rs
-index a6e9fdb8f..0153eeb46 100644
+index 202784703..34219b0c5 100644
 --- a/crates/benilla-app/src/ui_pass.rs
 +++ b/crates/benilla-app/src/ui_pass.rs
 @@ -109,6 +109,8 @@ pub(crate) struct UiQuad {
@@ -999,7 +999,7 @@ index ef5fcda74..b98046383 100644
                                  z,
                                  rect,
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index ab8140020..08aeda01c 100644
+index 36cae880a..2444d2726 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
 @@ -172,7 +172,7 @@ pub use nameplate::{
@@ -1012,7 +1012,7 @@ index ab8140020..08aeda01c 100644
  pub mod octo_mods;
  mod modelframe;
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index eff57438c..2ef0f1c5d 100644
+index e4a8c8d72..b74890356 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
 @@ -501,6 +501,11 @@ pub(crate) struct Model {
@@ -1027,7 +1027,7 @@ index eff57438c..2ef0f1c5d 100644
      /// octo/classicapi: the part of its file a texture's atlas is (`SetAtlas`), `[left, right, top,
      /// bottom]`, with that file. It holds while the texture still shows the file.
      pub(crate) octo_atlas_parts: FastHashMap<RegionHandle, ([f32; 4], String)>,
-@@ -1637,6 +1642,8 @@ impl Model {
+@@ -1635,6 +1640,8 @@ impl Model {
              octo_anim_poses: FastHashMap::default(),
              octo_tiles: FastHashMap::default(),
              octo_turns: FastHashMap::default(),
@@ -1251,10 +1251,10 @@ index eb8008556..8b0c0ad48 100644
          turn(model, quad);
      }
 diff --git a/crates/benilla-ui/src/script/types.rs b/crates/benilla-ui/src/script/types.rs
-index 6ac7ffbbb..20c9725d0 100644
+index 94cad5333..815de6ac7 100644
 --- a/crates/benilla-ui/src/script/types.rs
 +++ b/crates/benilla-ui/src/script/types.rs
-@@ -408,6 +408,8 @@ pub struct ExtractedQuad {
+@@ -402,6 +402,8 @@ pub struct ExtractedQuad {
      /// its glyphs, each axis 0 to 1 from the box's left and bottom (`FontString:SetRotation`). A
      /// texture's is in its content's rotation.
      pub turn: [f32; 3],

@@ -1,0 +1,108 @@
+From b9c87f485c0e013364bf728452c3a279fd0820d2 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:58:51 +0100
+Subject: [PATCH] octo/classicapi: a hover no frame passes on lists no frames
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/pointer.rs       |  5 +-
+ .../benilla-ui/src/script/tests/hover_walk.rs | 61 +++++++++++++++++++
+ 2 files changed, 63 insertions(+), 3 deletions(-)
+
+diff --git a/crates/benilla-ui/src/script/pointer.rs b/crates/benilla-ui/src/script/pointer.rs
+index 71c03ac51..877943eea 100644
+--- a/crates/benilla-ui/src/script/pointer.rs
++++ b/crates/benilla-ui/src/script/pointer.rs
+@@ -404,10 +404,10 @@ impl UiScript {
+     fn octo_motion_chain(&self, x: f32, y: f32, top: Option<FrameHandle>) -> Vec<FrameHandle> {
+         let model = self.model_ref();
+         let mut chain: Vec<FrameHandle> = Vec::new();
+-        if model.octo_propagate_motion.is_empty() {
++        if !top.is_some_and(|h| model.octo_propagate_motion.contains(&h)) {
+             return chain;
+         }
+-        let sorted = order::pick_order(&model.arena);
++        let sorted = order::mouse_pick_order(&model.arena);
+         let mut at = top;
+         while let Some(h) = at {
+             if !model.octo_propagate_motion.contains(&h) || chain.len() > 16 {
+@@ -417,7 +417,6 @@ impl UiScript {
+                 fh != h
+                     && Some(fh) != top
+                     && !chain.contains(&fh)
+-                    && model.arena.is_mouse_enabled(fh)
+                     && !model.octo_motion_off.contains(&fh)
+                     && frame_contains(&model, fh, x, y)
+             });
+diff --git a/crates/benilla-ui/src/script/tests/hover_walk.rs b/crates/benilla-ui/src/script/tests/hover_walk.rs
+index b73aeadbd..ada4f97a8 100644
+--- a/crates/benilla-ui/src/script/tests/hover_walk.rs
++++ b/crates/benilla-ui/src/script/tests/hover_walk.rs
+@@ -329,3 +329,64 @@ fn a_frame_mouse_enabled_again_loses_the_tie_to_its_same_level_sibling() {
+     assert_eq!(focus(&s), "First");
+     assert!(s.errors().is_empty(), "{:?}", s.errors());
+ }
++
++/// octo/classicapi: over random piles of frames, the frames a propagated hover reaches are those a
++/// walk of every shown frame finds: below the top one, each the next that takes the mouse.
++#[test]
++fn a_propagated_hover_reaches_every_frame_the_whole_list_would() {
++    use crate::order;
++    use crate::widget::FrameHandle;
++    let mut seed = 0x2545_f491u32;
++    let mut roll = move |n: u32| {
++        seed ^= seed << 13;
++        seed ^= seed >> 17;
++        seed ^= seed << 5;
++        seed % n
++    };
++    let (mut chains, mut unused) = (0, 0);
++    for _ in 0..200 {
++        let mut s = script();
++        s.set_screen_size(800.0, 600.0);
++        for i in 0..8 {
++            s.run(&format!(
++                "local f = CreateFrame('Frame', 'P{i}') f:SetPoint('BOTTOMLEFT', {}, 100) \
++                 f:SetWidth(100) f:SetHeight(100) f:SetFrameLevel({}) f:EnableMouse({}) {}",
++                100 + 30 * roll(3),
++                roll(4),
++                roll(4) > 0,
++                if roll(6) == 0 { "f:Hide()" } else { "" },
++            ))
++            .unwrap();
++        }
++        for i in 0..8 {
++            if roll(2) == 0 {
++                let mut model = s.model_mut();
++                let h = model.arena.lookup(&format!("P{i}")).expect("live");
++                model.octo_propagate_motion.insert(h);
++            }
++        }
++        s.resolve();
++        for x in [105.0, 145.0, 185.0, 225.0] {
++            s.mouse_move(x, 150.0);
++            let model = s.model_ref();
++            let under = |fh: FrameHandle| {
++                model.arena.is_mouse_enabled(fh)
++                    && super::super::pointer::frame_contains(&model, fh, x, 150.0)
++            };
++            let every = order::pick_order(&model.arena);
++            let top = order::hit_test(&every, under);
++            let mut want: Vec<FrameHandle> = Vec::new();
++            let mut at = top;
++            while let Some(h) = at.filter(|h| model.octo_propagate_motion.contains(h)) {
++                at = order::hit_test(&every, |fh| {
++                    fh != h && Some(fh) != top && !want.contains(&fh) && under(fh)
++                });
++                want.extend(at);
++            }
++            assert_eq!(model.octo_motion_foci, want);
++            chains += usize::from(!want.is_empty());
++            unused += usize::from(want.is_empty());
++        }
++    }
++    assert!(chains > 100 && unused > 100, "{chains} chains, {unused} without");
++}
+-- 
+2.98.0
+

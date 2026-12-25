@@ -1,4 +1,4 @@
-From 00fecf17c0cfb4908899f28470919209768face0 Mon Sep 17 00:00:00 2001
+From ceca32750961beb46c8aa3d312ed56f8a1867170 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 22:42:42 +0100
 Subject: [PATCH] octo/classicapi: gamepad buttons are binding keys

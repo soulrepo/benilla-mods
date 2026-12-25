@@ -1,4 +1,4 @@
-From 47aef3a96828804611ece012af1bf4b10d4d71d9 Mon Sep 17 00:00:00 2001
+From 63d05ae7f27bca7fce80d73fb3d1fe4c821e2a6d Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 12:02:11 +0100
 Subject: [PATCH] octo/classicapi: Lua 5.1's hex number literals (0x1F)

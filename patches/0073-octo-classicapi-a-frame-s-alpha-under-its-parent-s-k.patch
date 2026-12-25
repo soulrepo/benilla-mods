@@ -1,4 +1,4 @@
-From 6a2d8315d0b6a3d4d5f4d76a41ee548fb6ba6760 Mon Sep 17 00:00:00 2001
+From 48b46a0f7d3d8f211843e2fccc901077ce35b113 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 15:00:07 +0100
 Subject: [PATCH] octo/classicapi: a frame's alpha under its parent's, keys
@@ -132,7 +132,7 @@ index 65d40dd67..31cec2977 100644
          }
      }
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index 0a5d14598..a16d572aa 100644
+index 2069d017b..fded3133d 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
 @@ -463,6 +463,12 @@ pub(crate) struct Model {
@@ -163,7 +163,7 @@ index 0a5d14598..a16d572aa 100644
      /// The `LoggingChat` (`combat` false) or `LoggingCombat` flag.
      pub(crate) fn logging(&self, combat: bool) -> bool {
          if combat {
-@@ -1584,6 +1598,9 @@ impl Model {
+@@ -1582,6 +1596,9 @@ impl Model {
              key_consumers: HashMap::new(),
              mouseover: None,
              octo_propagate_motion: Default::default(),

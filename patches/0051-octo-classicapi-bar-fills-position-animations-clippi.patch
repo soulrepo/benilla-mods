@@ -1,4 +1,4 @@
-From 37b367adb6f8f3376a9533b346260f545d374bf7 Mon Sep 17 00:00:00 2001
+From 6500ac8e3d4c71a98f8d2eb071ee9c5df0994e00 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 19:06:50 +0100
 Subject: [PATCH] octo/classicapi: bar fills, position animations, clipping,
@@ -29,7 +29,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 crates/benilla-ui/src/script/octo_draw.rs
 
 diff --git a/crates/benilla-app/src/ui_pass.rs b/crates/benilla-app/src/ui_pass.rs
-index 8a5540a23..f68a8aa5f 100644
+index c8cc59758..2694f683b 100644
 --- a/crates/benilla-app/src/ui_pass.rs
 +++ b/crates/benilla-app/src/ui_pass.rs
 @@ -111,6 +111,8 @@ pub(crate) struct UiQuad {
@@ -137,7 +137,7 @@ index 8a5540a23..f68a8aa5f 100644
              rotation: 0.0,
              mask: None,
              corners: None,
-@@ -1858,6 +1942,12 @@ fn rebuild_ui_mesh(
+@@ -1888,6 +1972,12 @@ fn rebuild_ui_mesh(
          match (q.corners, plain) {
              (Some(c), _) => {
                  let [tl, tr, br, bl] = q.uv.corners;
@@ -150,7 +150,7 @@ index 8a5540a23..f68a8aa5f 100644
                  run.push_corners(
                      [
                          (c[0], Vec2::from(tl)),
-@@ -1865,17 +1955,23 @@ fn rebuild_ui_mesh(
+@@ -1895,17 +1985,23 @@ fn rebuild_ui_mesh(
                          (c[2], Vec2::from(br)),
                          (c[3], Vec2::from(bl)),
                      ],
@@ -178,7 +178,7 @@ index 8a5540a23..f68a8aa5f 100644
          Some((run_idx, quad_in_run, bounds))
      };
  
-@@ -1920,6 +2016,7 @@ fn rebuild_ui_mesh(
+@@ -1953,6 +2049,7 @@ fn rebuild_ui_mesh(
                          || quad.texture.is_none() != slot.was_solid
                          || (quad.blend == BlendMode::Mod) != slot.modulate
                          || quad.mask.is_some() != slot.has_mask
@@ -186,7 +186,7 @@ index 8a5540a23..f68a8aa5f 100644
                      {
                          ok = false;
                          break 'validate;
-@@ -2501,6 +2598,33 @@ fn rebuild_ui_mesh(
+@@ -2538,6 +2635,33 @@ fn rebuild_ui_mesh(
  mod tests {
      use super::*;
  

@@ -1,4 +1,4 @@
-From 8649f1c9c848b35d458d9d215c4ea07d7446fae5 Mon Sep 17 00:00:00 2001
+From 4d58302f565200f07f59a7bc254fc6e235397961 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:23:55 +0100
 Subject: [PATCH] octo/classicapi: import results, chat senders, trade skill
@@ -57,7 +57,7 @@ index ba72d3e52..e3ac011d0 100644
  /// must precede the session's first chat line and `PLAYER_LOGIN`.
  pub(crate) use settings::restore_chat_looks;
 diff --git a/crates/benilla-app/src/ui_chat/feed.rs b/crates/benilla-app/src/ui_chat/feed.rs
-index 5232fc7da..eac326cd8 100644
+index f6bbe5b53..3b0096bba 100644
 --- a/crates/benilla-app/src/ui_chat/feed.rs
 +++ b/crates/benilla-app/src/ui_chat/feed.rs
 @@ -1136,6 +1136,23 @@ pub(super) fn xp_loss_line(total: u32, get: &dyn Fn(&str) -> Option<String>) ->
@@ -155,21 +155,21 @@ index c0a91ed61..b32a21cdf 100644
  /// does not print (a MODE_CHANGE event without its token).
  pub(crate) fn compose(
 diff --git a/crates/benilla-app/src/vplates.rs b/crates/benilla-app/src/vplates.rs
-index ac535ab83..30d01994c 100644
+index 76d39e1fe..5c950987e 100644
 --- a/crates/benilla-app/src/vplates.rs
 +++ b/crates/benilla-app/src/vplates.rs
-@@ -135,6 +135,10 @@ const MAX_DIST_SQ: f32 = 20.0 * 20.0;
- /// `NP_NameplateDistance`): both mods write the reference's one constant, so the last write wins;
- /// 0 keeps the reference's 20.
- pub(crate) static OCTO_PLATE_RANGE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+@@ -147,6 +147,10 @@ fn plate_alpha(selection: &Selection, guid: u64) -> u8 {
+     }
+ }
+ 
 +/// octo (classicapi): a plate's size in the interface's units, as two `f32` bits; 0 for the
 +/// reference's own.
 +pub(crate) static OCTO_PLATE_SIZE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 +
- /// How plates are placed (SuperWoW's `NameplateMotion`, read as an integer by its seat detour
- /// `0x10005090`): 1 is the reference's seat, 2 and 3 the DLL's own solvers ([`motion`]), and any
- /// other value "Overlap", each plate on its own projected point.
-@@ -559,10 +563,18 @@ fn drive_vplates(
+ /// octo/classicapi: ClassicAPI's nameplate CVars (the AddOn Options Interface page), mirrored here
+ /// by the classicapi mod: which kinds of unit get a plate on each side, and the plates' alphas
+ /// with a target selected. `None` alphas keep the stock ones.
+@@ -548,10 +552,18 @@ fn drive_vplates(
              String::new()
          };
  
@@ -190,7 +190,7 @@ index ac535ab83..30d01994c 100644
          // Plates seat in squared-distance order from the gx point (0.4, 0.3), Y mirrored from the
          // reference's Y-up space (`0x608870`, `0x6089a0`, walked by `0x608ce0`); each later plate
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index 21ff34505..2a28dfbee 100644
+index 495f9ea03..0145d0996 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
 @@ -210,7 +210,7 @@ mod stable;
@@ -203,12 +203,12 @@ index 21ff34505..2a28dfbee 100644
      call_global_under_error_function, execute_buffer, execute_buffer_reported,
      run_under_error_function,
 diff --git a/crates/benilla-ui/src/script/stdlib.rs b/crates/benilla-ui/src/script/stdlib.rs
-index c84fc0426..1135f4bc7 100644
+index 5363eeb61..5bf186951 100644
 --- a/crates/benilla-ui/src/script/stdlib.rs
 +++ b/crates/benilla-ui/src/script/stdlib.rs
-@@ -346,6 +346,16 @@ pub(crate) fn execute_buffer(
- pub static OCTO_CHUNK_HOOK: std::sync::RwLock<Option<fn(&Lua, &[u8], &str) -> bool>> =
-     std::sync::RwLock::new(None);
+@@ -289,6 +289,16 @@ pub(crate) fn run_under_error_function(lua: &Lua, f: &mlua::Function) -> mlua::R
+     })
+ }
  
 +/// octo (classicapi): what an addon file returned, with its chunk name (`import`).
 +pub static OCTO_CHUNK_RESULT: std::sync::RwLock<Option<fn(&Lua, &str, mlua::Value)>> =
@@ -220,10 +220,10 @@ index c84fc0426..1135f4bc7 100644
 +/// octo (classicapi): the reputation change being told now: faction, new standing, delta.
 +pub static OCTO_STANDING: std::sync::Mutex<Option<(i64, i64, i64)>> = std::sync::Mutex::new(None);
 +
- /// [`execute_buffer`], its error paired with the text `0x704ae0` reports into a load status as
- /// `%s` at severity 2: the compiler's message (`0x704b31`), or what the error function left on
- /// the stack after the failed run (`0x704b8d`), read with `lua_tostring` (`0x6f3690`).
-@@ -366,7 +376,7 @@ pub(crate) fn execute_buffer_reported(
+ /// Call the Lua global `name` as the engine calls `GetText` (`0x703c43`-`0x703cad`) and
+ /// `GetPluralIndex` (`0x703d14`-`0x703d47`): looked up at the call, `lua_pcall` under the runners'
+ /// error function, one result. `Err` is a failed call's value, what the error function answered
+@@ -355,7 +365,7 @@ pub(crate) fn execute_buffer_reported(
          .and_then(|a| a.take(name.as_ref(), src));
      let chunk = lua
          .load(src)
@@ -232,7 +232,7 @@ index c84fc0426..1135f4bc7 100644
          .set_mode(mlua::ChunkMode::Text);
      let compiled = match ahead {
          Some(made) => chunk.into_function_from(made),
-@@ -378,13 +388,20 @@ pub(crate) fn execute_buffer_reported(
+@@ -367,13 +377,20 @@ pub(crate) fn execute_buffer_reported(
              let mut top = None;
              let ran = with_capture(|| {
                  let r = match error_function(lua) {

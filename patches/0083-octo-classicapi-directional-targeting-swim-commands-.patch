@@ -1,4 +1,4 @@
-From 0e3aae56757141987c59b1121be25e970fa686d7 Mon Sep 17 00:00:00 2001
+From 1ac45588fe32d61007f62edc2ee6925c37c35000 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:44:41 +0100
 Subject: [PATCH] octo/classicapi: directional targeting, swim commands, camera
@@ -208,7 +208,7 @@ index ce0ff28a7..a103802a5 100644
          true
      }
 diff --git a/crates/benilla-app/src/target/mod.rs b/crates/benilla-app/src/target/mod.rs
-index affda626e..09086c3ed 100644
+index feab222ee..a6b20c14a 100644
 --- a/crates/benilla-app/src/target/mod.rs
 +++ b/crates/benilla-app/src/target/mod.rs
 @@ -95,7 +95,8 @@ pub(crate) use scan::{
@@ -357,7 +357,7 @@ index 46b6eda77..4a75d26b8 100644
          let (scan, history) = (&self.scan, &mut self.history);
          self.commit.owing(|commit| {
 diff --git a/crates/benilla-app/src/ui_loot/mod.rs b/crates/benilla-app/src/ui_loot/mod.rs
-index 00963ad6f..229a46a63 100644
+index eeaf307f4..244883c04 100644
 --- a/crates/benilla-app/src/ui_loot/mod.rs
 +++ b/crates/benilla-app/src/ui_loot/mod.rs
 @@ -852,6 +852,12 @@ impl LootState {

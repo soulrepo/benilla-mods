@@ -1,4 +1,4 @@
-From 2b8dc7ed29f0059f26512b24e76d210e2a07e50b Mon Sep 17 00:00:00 2001
+From 67adbf04d0df61609715025ae8fc23cfdabfb90e Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:01:41 +0100
 Subject: [PATCH] octo/classicapi: sounds by handle, flight slots, console
@@ -64,7 +64,7 @@ index c27fe1aab..f9cff88cb 100644
          self.by_key
              .get(&name.to_ascii_lowercase())
 diff --git a/crates/benilla-app/src/sound/kit.rs b/crates/benilla-app/src/sound/kit.rs
-index 75421bd91..7ef7e67ee 100644
+index f2dc85f20..db06b3563 100644
 --- a/crates/benilla-app/src/sound/kit.rs
 +++ b/crates/benilla-app/src/sound/kit.rs
 @@ -33,6 +33,8 @@ pub(crate) enum SoundCategory {
@@ -85,7 +85,7 @@ index 75421bd91..7ef7e67ee 100644
  }
  
  /// Which per-unit latch a channel holds. The reference keeps separate handles on a unit,
-@@ -436,6 +440,10 @@ pub(super) struct PlayExtras {
+@@ -427,6 +431,10 @@ pub(super) struct PlayExtras {
      /// `0x458890`'s per-shot multiplier (1.0 at every site but one), applied inside
      /// [`math::variation_volume`] before the 0..1 clamp and distance attenuation.
      pub(super) volume_mult: Volume,
@@ -96,7 +96,7 @@ index 75421bd91..7ef7e67ee 100644
  }
  
  /// A per-shot volume multiplier defaulting to 1.0, so `PlayExtras` can derive `Default`.
-@@ -502,6 +510,8 @@ pub(super) fn play_kit_ext(
+@@ -493,6 +501,8 @@ pub(super) fn play_kit_ext(
          latch,
          bus,
          volume_mult: Volume(mult),
@@ -105,7 +105,7 @@ index 75421bd91..7ef7e67ee 100644
      } = extras;
      // No sound starts under the loading screen ([`SoundConfig::world_hold`]): the reference's
      // world load blocks, so the events these would voice pass unheard.
-@@ -567,6 +577,7 @@ pub(super) fn play_kit_ext(
+@@ -558,6 +568,7 @@ pub(super) fn play_kit_ext(
      // Duplicate suppression, the gate's other arm: kit flag 0x20 and a live channel of the same
      // file drop the play (`0x458f40` lifts `SoundEntries +0x7c` bit 0x20 into the flags word).
      let live_same_file = live_duplicates(out.channels.iter().map(|c| c.file.as_str()), &path);
@@ -113,7 +113,7 @@ index 75421bd91..7ef7e67ee 100644
      if no_duplicates_blocks(dedupe_exempt, flags, live_same_file) {
          return Ok(false);
      }
-@@ -616,6 +627,7 @@ pub(super) fn play_kit_ext(
+@@ -607,6 +618,7 @@ pub(super) fn play_kit_ext(
          SoundCategory::Sfx => "sfx",
          SoundCategory::Music => "music",
          SoundCategory::Ambience => "ambience",
@@ -121,7 +121,7 @@ index 75421bd91..7ef7e67ee 100644
      };
      let spatial = match pos {
          Some(_) if eax_def != 0 => "3d wet",
-@@ -651,6 +663,7 @@ pub(super) fn play_kit_ext(
+@@ -642,6 +654,7 @@ pub(super) fn play_kit_ext(
          amp,
          bus,
          latch,
@@ -129,7 +129,7 @@ index 75421bd91..7ef7e67ee 100644
      };
      // A file already decoded starts now.
      let started = channel.start(out)?;
-@@ -820,6 +833,19 @@ pub(crate) fn play_file(
+@@ -811,6 +824,19 @@ pub(crate) fn play_file(
      config: &SoundConfig,
      path: &str,
      category: SoundCategory,
@@ -149,7 +149,7 @@ index 75421bd91..7ef7e67ee 100644
  ) -> Result<()> {
      // The loading-screen hold, as in [`play_kit_ext`].
      if config.world_hold {
-@@ -864,13 +890,42 @@ pub(crate) fn play_file(
+@@ -855,13 +881,42 @@ pub(crate) fn play_file(
          amp,
          bus,
          latch: Latch::None,
@@ -192,7 +192,7 @@ index 75421bd91..7ef7e67ee 100644
  /// Near-field ramp, tolerant of the `cutoff == 0` non-positional sentinel.
  fn near_field(d_sq: f32, cutoff: f32) -> f32 {
      if cutoff > 0.0 {
-@@ -953,6 +1008,9 @@ impl SoundKits {
+@@ -944,6 +999,9 @@ impl SoundKits {
      /// A kit file's decode, started on a worker on a cache miss. An error names a file that is
      /// nowhere, once; `Ok(None)` is a file that failed before.
      fn sfx(&mut self, assets: &WorldAssets, path: &str) -> Result<Option<Clip>> {
@@ -203,10 +203,10 @@ index 75421bd91..7ef7e67ee 100644
          if let Some(clip) = self.cache.get(&key) {
              return Ok((!matches!(clip.get(), Some(None))).then(|| clip.clone()));
 diff --git a/crates/benilla-app/src/sound/mod.rs b/crates/benilla-app/src/sound/mod.rs
-index 9f4f7697a..67f22f21c 100644
+index 32cfa3256..ffe93c005 100644
 --- a/crates/benilla-app/src/sound/mod.rs
 +++ b/crates/benilla-app/src/sound/mod.rs
-@@ -53,9 +53,9 @@ pub(crate) fn kit_decodes() -> u32 {
+@@ -52,9 +52,9 @@ pub(crate) fn kit_decodes() -> u32 {
  }
  pub(crate) use glue::GlueMusicRequest;
  pub(crate) use greeting::NpcGreetingRequest;
@@ -219,7 +219,7 @@ index 9f4f7697a..67f22f21c 100644
  pub(crate) use message::MessageSounds;
  pub(crate) use mixer::Mixer;
  pub(crate) use movie::{MovieAudioReports, MovieAudioRequest};
-@@ -154,6 +154,7 @@ impl SoundConfig {
+@@ -153,6 +153,7 @@ impl SoundConfig {
          }
          match cat {
              kit::SoundCategory::Sfx => self.sfx,
@@ -227,7 +227,7 @@ index 9f4f7697a..67f22f21c 100644
              kit::SoundCategory::Music if self.music_enabled => self.music,
              kit::SoundCategory::Ambience if self.ambience_enabled => self.ambience,
              _ => 0.0,
-@@ -344,6 +345,13 @@ fn world_audio_live(
+@@ -343,6 +344,13 @@ fn world_audio_live(
  
  pub(crate) struct SoundPlugin;
  
@@ -672,7 +672,7 @@ index 3273cf7e8..2b46eb897 100644
          self.entries.contains_key(&name.to_ascii_lowercase())
      }
 diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
-index 08aeda01c..21ff34505 100644
+index 2444d2726..495f9ea03 100644
 --- a/crates/benilla-ui/src/script/mod.rs
 +++ b/crates/benilla-ui/src/script/mod.rs
 @@ -486,7 +486,7 @@ pub(crate) use simplehtml::{

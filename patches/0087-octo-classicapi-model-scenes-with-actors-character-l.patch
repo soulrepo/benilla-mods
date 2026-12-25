@@ -1,4 +1,4 @@
-From 203434c21c27a022929bc0aee2ffb5bd780138a1 Mon Sep 17 00:00:00 2001
+From 4e8b55f7c8bd6b824bec15bf98ea2b1a6de6a93d Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 22:33:39 +0100
 Subject: [PATCH] octo/classicapi: model scenes with actors, character looks
