@@ -178,3 +178,34 @@ test("slider pages and tooltip methods", {
         t:Hide()
     end,
 })
+
+test("a unit event by GUID, and an object's source", {
+    function(c)
+        local f = CreateFrame("Frame")
+        c.f, c.got = f, {}
+        local guid = UnitGUID("player")
+        check_eq("registered", f:RegisterGUIDEvent("UNIT_HEALTH", guid), true)
+        check_eq("again changes nothing", f:RegisterGUIDEvent("UNIT_HEALTH", guid), false)
+        local on, back = f:IsGUIDEventRegistered("UNIT_HEALTH")
+        check_eq("is", on, true) check_eq("for", back, guid)
+        f:SetScript("OnEvent", function(self, event, who) table.insert(c.got, event .. " " .. tostring(who)) end)
+        c.guid = guid
+        gm(".modify hp 50 100")
+        return 1
+    end,
+    function(c)
+        gm(".modify hp 90 100")
+        return 1
+    end,
+    function(c)
+        check("heard", c.got[1] == "UNIT_HEALTH " .. c.guid, c.got[1])
+        check("once a change", table.getn(c.got) <= 4, table.getn(c.got))
+        c.f:UnregisterGUIDEvent("UNIT_HEALTH")
+        check_eq("off", c.f:IsGUIDEventRegistered("UNIT_HEALTH"), false)
+        local at = PlayerFrame:GetSourceLocation()
+        check("made in its XML", at and string.find(at, "PlayerFrame.xml:%d+"), at)
+        at = PlayerFrameHealthBar:GetSourceLocation()
+        check("its bar too", at and string.find(at, "PlayerFrame.xml:%d+"), at)
+        gm(".modify hp 100 100")
+    end,
+})

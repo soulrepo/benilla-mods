@@ -162,13 +162,10 @@ function FunctionUtil.SafeInvokeMethod(object, methodName, ...)
     return nil
 end
 
--- File names whose frames are reported at their caller's line by a source-location reader,
--- case aside. This client keeps no source locations for frames, so the list is only recorded.
-local sourceLocationExcludes = {}
-
+-- File names whose frames are reported at their caller's line by GetSourceLocation, case aside.
 function AddSourceLocationExclude(fileName)
     if type(fileName) ~= "string" then
         error("Usage: AddSourceLocationExclude(fileName)", 2)
     end
-    sourceLocationExcludes[string.lower(fileName)] = true
+    __classicapi_source_exclude(fileName)
 end
