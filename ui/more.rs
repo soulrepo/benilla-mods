@@ -42,6 +42,11 @@ pub struct UnitFacts {
     pub flags: u32,
     /// Radians from north, counter-clockwise.
     pub facing: f32,
+    /// `UNIT_FIELD_BYTES_0`'s power slot, and `UNIT_FIELD_MAXPOWER1..5`.
+    pub power_slot: u8,
+    pub max_power: [u32; 5],
+    /// `UNIT_DYNFLAG_LOOTABLE`.
+    pub lootable: bool,
 }
 
 impl LiveQuery for UnitFactsNow {
@@ -71,6 +76,67 @@ pub struct TypesNow;
 
 impl LiveQuery for TypesNow {
     type Answer = Vec<(u32, String)>;
+}
+
+/// The held units a loot request reaches (`src/loot/Request.cpp` `IsLootable`, `InReach`).
+pub struct NearbyLootNow;
+
+impl LiveQuery for NearbyLootNow {
+    type Answer = Vec<u64>;
+}
+
+/// A `Talent.dbc` row by class, tab and index, 1-based: its id and rank spells.
+pub struct TalentRowNow {
+    pub class: u32,
+    pub tab: usize,
+    pub index: usize,
+}
+
+impl LiveQuery for TalentRowNow {
+    type Answer = Option<(u32, Vec<u32>)>;
+}
+
+/// Whether a spell is a talent's rank or trained from one, or shares a talent's name
+/// (`Talent::SpellSet::IsTalentLine`).
+pub struct TalentLineNow(pub u32);
+
+impl LiveQuery for TalentLineNow {
+    type Answer = bool;
+}
+
+/// `Languages.dbc`'s name by id.
+pub struct LanguageNow(pub u32);
+
+impl LiveQuery for LanguageNow {
+    type Answer = Option<String>;
+}
+
+/// The guid each raid mark is on, star to skull.
+pub struct MarksNow;
+
+impl LiveQuery for MarksNow {
+    type Answer = [u64; 8];
+}
+
+/// The active player's own: `PLAYER_SELF_RES_SPELL`, `PLAYER_FLAGS`, a logout under way.
+pub struct SelfNow;
+
+impl LiveQuery for SelfNow {
+    type Answer = (u32, u32, bool);
+}
+
+/// A skill line's name, and the player's `(rank, max, bonus)` in it.
+pub struct SkillLineNow(pub u32);
+
+impl LiveQuery for SkillLineNow {
+    type Answer = (Option<String>, Option<(u32, u32, u32)>);
+}
+
+/// The skill line a spell is filed under for the player (`FindSkillIDForSpell`), 0 for none.
+pub struct SpellLineNow(pub u32);
+
+impl LiveQuery for SpellLineNow {
+    type Answer = u32;
 }
 
 /// The creature template cache's record: name, subname, type, family, rank, display.
@@ -231,6 +297,75 @@ fn install_units(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, ()| {
             lua.create_sequence_from(ask(lua, &TypesNow).unwrap_or_default().into_iter().map(|r| r.0))
         })?,
+    )?;
+    Ok(())
+}
+
+/// The reads `lua/more2.lua` is built on.
+fn install_facts(lua: &Lua) -> mlua::Result<()> {
+    let g = lua.globals();
+    // __classicapi_unit(unit) -> flags, power slot, lootable, max power 1..5; nothing out of view.
+    g.set(
+        "__classicapi_unit",
+        lua.create_function(|lua, unit: Value| {
+            let Some((_, f)) = unit_facts(lua, &unit)? else { return Ok(MultiValue::new()) };
+            let head = [
+                Value::Integer(i64::from(f.flags)),
+                Value::Integer(i64::from(f.power_slot)),
+                Value::Boolean(f.lootable),
+            ];
+            Ok(MultiValue::from_iter(
+                head.into_iter().chain(f.max_power.map(|p| Value::Integer(i64::from(p)))),
+            ))
+        })?,
+    )?;
+    g.set(
+        "__classicapi_nearby_loot",
+        lua.create_function(|lua, ()| {
+            let guids = ask(lua, &NearbyLootNow).unwrap_or_default();
+            lua.create_sequence_from(guids.into_iter().map(|g| format!("0x{g:016X}")))
+        })?,
+    )?;
+    // __classicapi_talent_row(classID, tab, index) -> talentID, rank spells...
+    g.set(
+        "__classicapi_talent_row",
+        lua.create_function(|lua, (class, tab, index): (u32, usize, usize)| {
+            let row = ask(lua, &TalentRowNow { class, tab, index }).flatten();
+            Ok(MultiValue::from_iter(row.into_iter().flat_map(|(id, ranks)| {
+                std::iter::once(id).chain(ranks).map(|n| Value::Integer(i64::from(n)))
+            })))
+        })?,
+    )?;
+    g.set(
+        "__classicapi_talent_line",
+        lua.create_function(|lua, id: u32| Ok(id != 0 && ask(lua, &TalentLineNow(id)).unwrap_or(false)))?,
+    )?;
+    g.set(
+        "__classicapi_language",
+        lua.create_function(|lua, id: u32| Ok(ask(lua, &LanguageNow(id)).flatten()))?,
+    )?;
+    g.set(
+        "__classicapi_marks",
+        lua.create_function(|lua, ()| {
+            let marks = ask(lua, &MarksNow).unwrap_or_default();
+            lua.create_sequence_from(marks.map(|g| if g == 0 { String::new() } else { format!("0x{g:016X}") }))
+        })?,
+    )?;
+    g.set(
+        "__classicapi_self",
+        lua.create_function(|lua, ()| Ok(ask(lua, &SelfNow).unwrap_or_default()))?,
+    )?;
+    g.set(
+        "__classicapi_skill_line",
+        lua.create_function(|lua, id: u32| {
+            let (name, rank) = ask(lua, &SkillLineNow(id)).unwrap_or_default();
+            let (r, m, b) = rank.map_or((None, None, None), |(r, m, b)| (Some(r), Some(m), Some(b)));
+            Ok((name, r, m, b))
+        })?,
+    )?;
+    g.set(
+        "__classicapi_spell_line",
+        lua.create_function(|lua, id: u32| Ok(ask(lua, &SpellLineNow(id)).unwrap_or(0)))?,
     )?;
     Ok(())
 }
@@ -402,10 +537,19 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
 
     install_units(lua)?;
+    install_facts(lua)?;
     let spell = namespace(lua, "C_Spell")?;
     spell.set(
         "IsRangedAutoAttackSpell",
         lua.create_function(|lua, id: Value| Ok(ranged_auto(id_arg(lua, &id))))?,
+    )?;
+    // `Combat::Swing::ResetsSwing`: InterruptFlags 0x8 without AttributesEx2 0x20000.
+    spell.set(
+        "ResetsMeleeSwing",
+        lua.create_function(|lua, v: Value| {
+            let r = row(resolve_spell_id(lua, &v));
+            Ok(r.is_some_and(|r| r.interrupt_flags & 0x8 != 0 && r.attributes_ex2 & 0x2_0000 == 0))
+        })?,
     )?;
     spell.set("IsSelfBuff", lua.create_function(|lua, id: Value| Ok(self_buff(id_arg(lua, &id))))?)?;
     spell.set(

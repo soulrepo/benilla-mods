@@ -120,3 +120,65 @@ test("units", {
         check_eq("none held", ClosestUnitPosition(16777214), nil)
     end,
 })
+
+test("talents and skill lines", {
+    function()
+        local id = GetTalentIDByIndex(1, 1)
+        check("own talent", type(id) == "number" and id > 0, id)
+        check_eq("named class", GetTalentIDByIndex(1, 1, 8), id)
+        local s1, s2 = GetTalentSpellID(1, 1, 1), GetTalentSpellID(1, 1, 2)
+        check("rank spells", s1 and s2 and s1 ~= s2, s1, s2)
+        check_eq("its name", (GetSpellInfo(s1)), (GetTalentInfo(1, 1)))
+        check_eq("another class", (GetSpellInfo(GetTalentSpellID(1, 1, 1, 1))) ~= nil, true)
+        check_eq("no tab", GetTalentSpellID(9, 1), nil)
+        local name, line = C_SpellBook.GetSpellSkillLine(133)
+        check_eq("Fireball's line", name, "Fire")
+        check_eq("line name", C_SpellBook.GetSkillLineName(line), "Fire")
+        local rank, max = C_SpellBook.GetSkillLineRank(136)   -- Staves
+        info("staves", rank, max)
+        check_eq("no line", C_SpellBook.GetSkillLineName(99999), nil)
+        check_eq("resets", C_Spell.ResetsMeleeSwing(133), true)
+    end,
+})
+
+test("power types, marks, groups, PvP, login", {
+    target_mob(),
+    function()
+        check_eq("mana", UnitHasPowerType("player", 0), true)
+        check_eq("no combo", UnitHasPowerType("player", 4), false)
+        check_eq("rage shown", UnitPowerDisplayMod(1), 10)
+        check_eq("partial", UnitPartialPower("player"), 0)
+        check_eq("not possessed", UnitIsPossessed("target"), false)
+        check_eq("nothing to loot", UnitHasLootInteraction("target"), false)
+        check_eq("none near", type(C_Loot.GetNearbyLootableUnits()), "table")
+        check_eq("alone", UnitInAnyGroup(), false)
+        check_eq("in world", IsPlayerInWorld(), true)
+        check_eq("staying", IsLoggingOut(), false)
+        check_eq("no timer", IsPVPTimerRunning(), false)
+        check_eq("at rest", GetPVPTimer(), 301000)
+        info("desired", GetPVPDesired())
+        check_eq("alive", table.getn(C_DeathInfo.GetSelfResurrectOptions()), 0)
+        SetRaidTarget("target", 1)
+    end,
+    until_(function() return GetNextAvailableRaidTargetMarkerIndex(1) == 2 end, 3, "the star is taken"),
+    function()
+        check_eq("wraps", GetNextAvailableRaidTargetMarkerIndex(8, false, true), 8)
+        check_eq("down", GetNextAvailableRaidTargetMarkerIndex(1, true), 0)
+        SetRaidTarget("target", 0)
+    end,
+})
+
+test("friends, languages, macros, action slots", {
+    function()
+        check_eq("no friend", C_FriendList.IsFriend("Nosuchname"), false)
+        check_eq("not ignored", C_FriendList.IsIgnored("Nosuchname"), false)
+        check_eq("asked", C_FriendList.SendWhoQueryByName("Nosuchname"), true)
+        check_eq("too soon", C_FriendList.SendWhoQueryByName("Nosuchname"), false)
+        check_eq("empty slot", C_ActionBar.HasAction(120), HasAction(120) ~= nil)
+        check_eq("no slot", C_ActionBar.HasAction(999), nil)
+        check_eq("no merchant", C_MerchantFrame.GetItemInfo(1), nil)
+        check_eq("no macro", GetMacroItem(1), nil)
+        check_eq("no pet", C_StableInfo.GetStablePetInfo(1), nil)
+    end,
+    until_(function() return not C_FriendList.IsWhoQueryPending() end, 5, "the who answer"),
+})

@@ -55,6 +55,8 @@ pub struct SpellRow {
     pub mechanic: u32,
     /// `AttributesEx2`: 0x20 auto-repeats.
     pub attributes_ex2: u32,
+    /// `InterruptFlags`: 0x8 a swing restarts after it.
+    pub interrupt_flags: u32,
     /// `Dispel`: 1 magic, 2 curse, 3 disease, 4 poison.
     pub dispel: u32,
 }

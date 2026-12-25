@@ -103,6 +103,7 @@ fn seat_spell_table(spells: Option<Res<crate::ui_action::Spells>>, mut done: Loc
                 reagents: d.reagents.iter().filter(|r| r.0 != 0).copied().collect(),
                 attributes: d.attributes,
                 attributes_ex2: d.attributes_ex2,
+                interrupt_flags: d.interrupt_flags,
                 dispel: d.dispel,
                 school_mask: 1 << d.school.min(6),
                 power: (d.power_type, d.mana_cost, d.mana_cost_pct),

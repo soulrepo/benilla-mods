@@ -50,6 +50,7 @@ impl crate::script_calls::live::LiveFamily for ClassicapiLive<'_, '_> {
             || self.bonus.answer(ask)
             || self.friends.answer(ask)
             || self.more.answer(ask)
+            || self.more.answer_more(ask)
             || ask.answer(|q: &SpellUsableNow| self.usable.answer(q))
             || ask.answer(|q: &SpellHasRangeNow| self.has_range(q.0))
             || ask.answer(|q: &SpellRadiusNow| self.radius(q.0, q.1))

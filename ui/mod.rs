@@ -124,6 +124,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("calls.lua", include_str!("lua/calls.lua")),
     ("capi_natives.lua", include_str!("lua/capi_natives.lua")),
     ("more.lua", include_str!("lua/more.lua")),
+    ("more2.lua", include_str!("lua/more2.lua")),
 ];
 
 static SPELL_BONUS: std::sync::RwLock<[i32; 7]> = std::sync::RwLock::new([0; 7]);
