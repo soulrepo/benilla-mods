@@ -184,7 +184,7 @@ test("friends, languages, macros, action slots", {
 })
 
 test("item details", {
-    gm(".additem 159 2"),
+    function() gm(".additem 159 2") return 0.5 end,
     until_(function() return C_Item.GetItemCount(159) >= 2 end, 5, "the water"),
     function(c)
         for bag = 0, 4 do
@@ -220,7 +220,7 @@ test("item details", {
 })
 
 test("InteractUnit opens a gossip window C_GossipInfo reads", {
-    gm(".npc summon 6740"),   -- Innkeeper Allison
+    function() gm(".npc summon 6740") return 0.5 end,   -- Innkeeper Allison
     wait(1.0),
     function() TargetByName("Innkeeper Allison", true) end,
     wait(0.3),

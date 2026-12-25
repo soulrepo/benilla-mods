@@ -378,13 +378,21 @@ fn install_rows(lua: &Lua) -> mlua::Result<()> {
             Ok(ask(lua, &ItemObjectNow(guid)).unwrap_or_default())
         })?,
     )?;
-    // __classicapi_buyback(slot) -> item id, name, quality
+    // __classicapi_buyback(slot) -> item id
     g.set(
         "__classicapi_buyback",
         lua.create_function(|lua, slot: usize| {
             let model = lua.app_data_ref::<Model>().expect("model app_data");
             let row = slot.checked_sub(1).and_then(|i| crate::script::merchant::buyback_row(lua, &model, i));
             Ok(row.map(|r| r.item_id))
+        })?,
+    )?;
+    // __classicapi_merchant_id(slot): the vendor row's item, its data loaded or not.
+    g.set(
+        "__classicapi_merchant_id",
+        lua.create_function(|lua, slot: usize| {
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            Ok(slot.checked_sub(1).and_then(|i| crate::script::merchant::row(lua, &model, i)).map(|r| r.item_id))
         })?,
     )?;
     // __classicapi_row_spell(kind, index): the spell of a trade skill ("t"), craft ("c") or

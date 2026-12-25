@@ -45,6 +45,14 @@ impl UsableLive<'_, '_> {
         })
     }
 
+    /// `ComputeUsability` past its item tests.
+    pub(crate) fn item(&self, spell: u32) -> (bool, bool) {
+        if spell != 0 {
+            return self.player(spell);
+        }
+        (!self.own_control.as_deref().is_some_and(|c| c.0), false)
+    }
+
     /// The spell branch of the bar's recompute: the usability walk on the record.
     fn player(&self, spell: u32) -> (bool, bool) {
         let (Some(spells), Some(cooldowns), Some(items), Some(spell_mods)) = (

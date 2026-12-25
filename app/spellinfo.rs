@@ -6,7 +6,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use benilla_ui::script::octo_mods::classicapi::spell::{SpellInfoLive, SpellInfoNow};
-use benilla_ui::script::octo_mods::classicapi::spellchecks::{SpellHasRangeNow, SpellRadiusNow, SpellUsableNow};
+use benilla_ui::script::octo_mods::classicapi::spellchecks::{ItemSpellUsableNow, SpellHasRangeNow, SpellRadiusNow, SpellUsableNow};
 
 use crate::net::{NetCommands, ObjectStore, Objects, SelfPlayer};
 use crate::query_cache::Ask;
@@ -52,6 +52,7 @@ impl crate::script_calls::live::LiveFamily for ClassicapiLive<'_, '_> {
             || self.more.answer(ask)
             || self.more.answer_more(ask)
             || ask.answer(|q: &SpellUsableNow| self.usable.answer(q))
+            || ask.answer(|q: &ItemSpellUsableNow| Some(self.usable.item(q.0)))
             || ask.answer(|q: &SpellHasRangeNow| self.has_range(q.0))
             || ask.answer(|q: &SpellRadiusNow| self.radius(q.0, q.1))
             || ask.answer(|q: &benilla_ui::script::octo_mods::classicapi::sysinfo::PlayerCachedNow| {

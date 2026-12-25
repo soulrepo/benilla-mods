@@ -7,6 +7,15 @@ use mlua::{Lua, MultiValue, Value};
 
 use super::spell::{as_id, book_slot_id, name_to_spell, resolve_info_args, resolve_spell_id, row, SpellRow};
 
+/// An item's use (`item/Usable.cpp`): the usability walk on its "Use:" spell, which the player need
+/// not know, or for 0 whether they have control of the character.
+pub struct ItemSpellUsableNow(pub u32);
+
+impl crate::script::live::LiveQuery for ItemSpellUsableNow {
+    /// `(usable, noMana)`.
+    type Answer = (bool, bool);
+}
+
 /// `IsUsableSpell`'s ask: the spell, whether the slot form named the pet book, and whether the
 /// pet's book holds it (the id form's fallback to the pet path).
 #[derive(Clone, Copy, Debug)]
@@ -327,6 +336,12 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             };
             let (ok, no_mana) = usable(lua, spell, pet);
             Ok((flag(ok), flag(!ok && no_mana)))
+        })?,
+    )?;
+    g.set(
+        "__classicapi_item_spell_usable",
+        lua.create_function(|lua, spell: u32| {
+            Ok(crate::script::live::ask(lua, &ItemSpellUsableNow(spell)).unwrap_or((false, false)))
         })?,
     )?;
     c_spell.set(

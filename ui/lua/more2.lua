@@ -354,15 +354,11 @@ end
 -- ── merchant/Frame.cpp, auctionhouse/Cancel.cpp, trainer/Service.cpp, tradeskill/Recipe.cpp ──
 do
     local M = ns("C_MerchantFrame")
-    local function id_of(link)
-        local _, _, id = string.find(link or "", "item:(%d+)")
-        return tonumber(id)
-    end
     M.GetItemInfo = function(slot)
         if not is_number(slot) then error("Usage: C_MerchantFrame.GetItemInfo(slot)", 2) end
         slot = int(slot)
         if slot < 1 or slot > GetMerchantNumItems() then return end
-        local id = id_of(GetMerchantItemLink(slot))
+        local id = __classicapi_merchant_id(slot)
         if not id then return end
         local _, _, price, stack, available = GetMerchantItemInfo(slot)
         return { itemID = id, price = price, stackCount = stack, numAvailable = available,
@@ -567,9 +563,7 @@ do
         local id = item ~= nil and I.GetItemIDForItemInfo(item)
         local r = id and __classicapi_item_record(id)
         if not r or (I.GetItemCount(id) or 0) <= 0 then return false, false end
-        if not r.useSpell then return true, false end
-        local usable, no_mana = C_Spell.IsSpellUsable(r.useSpell)
-        return usable and true or false, no_mana and true or false
+        return __classicapi_item_spell_usable(r.useSpell or 0)
     end
     ns("C_Cursor").GetCursorItem = function()
         local guid = __classicapi_cursor_place()
