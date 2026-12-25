@@ -33,6 +33,9 @@ pub mod widgets;
 pub mod widgets3;
 pub mod shapes;
 pub mod talents;
+pub mod sound;
+pub mod taxi;
+pub mod console;
 
 use mlua::{Lua, MultiValue, Value};
 
@@ -133,6 +136,8 @@ const CHUNKS: &[(&str, &str)] = &[
     ("modelpane.lua", include_str!("lua/modelpane.lua")),
     ("regions.lua", include_str!("lua/regions.lua")),
     ("shapes.lua", include_str!("lua/shapes.lua")),
+    ("scene_data.lua", include_str!("lua/scene_data.lua")),
+    ("late2.lua", include_str!("lua/late2.lua")),
 ];
 
 static SPELL_BONUS: std::sync::RwLock<[i32; 7]> = std::sync::RwLock::new([0; 7]);
@@ -160,7 +165,7 @@ pub fn set_spell_bonus(bonus: [i32; 7]) {
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     crate::script::glue::octo_add_events(&[
-        "FACTION_STANDING_CHANGED", "PLAYER_LEVEL_CHANGED",
+        "FACTION_STANDING_CHANGED", "PLAYER_LEVEL_CHANGED", "SOUNDKIT_FINISHED",
         "PVP_TIMER_UPDATE", "SELF_RES_SPELL_CHANGED", "PLAYER_STARTED_TURNING", "PLAYER_STOPPED_TURNING",
         "COMBO_TARGET_CHANGED", "DYNAMIC_GOSSIP_POI_UPDATED", "LEARNED_SPELL_IN_SKILL_LINE",
         "QUEST_DATA_LOAD_RESULT",
@@ -204,6 +209,20 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         co.set(name, lua.create_native(name, f)?)?;
     }
     g.set("coroutine", co)?;
+    // newproxy, table.freeze and table.isfrozen (baselib/NewProxy.cpp, table/Freeze.cpp), and
+    // 5.1's `#` (luasyntax/Transpile.cpp), which the parser patch compiles as `__benilla_len`.
+    let tables: mlua::Table = g.get("table")?;
+    for (name, f) in mlua::benilla_lua::octo_library() {
+        let f = lua.create_native(name, f)?;
+        match name {
+            "newproxy" => g.set(name, f)?,
+            "len" => {
+                g.set("__benilla_len", &f)?;
+                g.set("__len", f)?;
+            }
+            _ => tables.set(name, f)?,
+        }
+    }
     // __classicapi_fire(event, ...): raise an event to the frames registered for it, from the Lua
     // half (the later clients' events this mod produces in Lua).
     g.set(
@@ -328,6 +347,9 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     widgets3::install(lua)?;
     shapes::install(lua)?;
     modelpane::install(lua)?;
+    sound::install(lua)?;
+    taxi::install(lua)?;
+    console::install(lua)?;
     // __classicapi_propagate_motion(frame, on): the core's motion propagation set.
     g.set(
         "__classicapi_propagate_motion",
@@ -393,11 +415,56 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                 t.set("type", own.tag.as_str())?;
                 t.set("width", w)?;
                 t.set("height", h)?;
-                t.set("keyValues", lua.create_table()?)?;
+                // The template's own <KeyValues>, not what it inherits.
+                let list = lua.create_table()?;
+                let blocks = own.children.iter().filter(|c| c.tag.eq_ignore_ascii_case("KeyValues"));
+                for e in blocks.flat_map(|c| &c.children).filter(|e| e.tag.eq_ignore_ascii_case("KeyValue")) {
+                    let Some(key) = e.attr("key") else { continue };
+                    let row = lua.create_table()?;
+                    row.set("key", key)?;
+                    row.set("keyType", e.attr("keyType").unwrap_or("string"))?;
+                    row.set("type", e.attr("type").unwrap_or("string"))?;
+                    row.set("value", e.attr("value").unwrap_or(""))?;
+                    list.set(list.raw_len() + 1, row)?;
+                }
+                t.set("keyValues", list)?;
                 if let Some(inh) = own.attr("inherits") {
                     t.set("inherits", inh)?;
                 }
                 Ok(Some(t))
+            })?,
+        )?;
+        // GetTemplates() -> { { name, type }, … }; DoesTemplateExist(name).
+        xml.set(
+            "GetTemplates",
+            lua.create_function(|lua, ()| {
+                let rows = {
+                    let model = lua.app_data_ref::<Model>().expect("model app_data");
+                    let templates = model.framexml_templates.borrow();
+                    templates.octo_all()
+                };
+                let out = lua.create_table()?;
+                for (i, (name, tag)) in rows.into_iter().enumerate() {
+                    let row = lua.create_table()?;
+                    row.set("name", name)?;
+                    row.set("type", tag)?;
+                    out.set(i + 1, row)?;
+                }
+                Ok(out)
+            })?,
+        )?;
+        xml.set(
+            "DoesTemplateExist",
+            lua.create_function(|lua, name: Value| {
+                let name = match &name {
+                    Value::String(s) => s.to_string_lossy().to_string(),
+                    Value::Integer(n) => n.to_string(),
+                    Value::Number(n) => n.to_string(),
+                    _ => return Err(mlua::Error::runtime("Usage: C_XMLUtil.DoesTemplateExist(\"name\")")),
+                };
+                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                let found = model.framexml_templates.borrow().contains(&name);
+                Ok(found)
             })?,
         )?;
         g.set("C_XMLUtil", xml)?;
@@ -451,16 +518,6 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
-    // The two globals this mod's parser patch compiles 5.1 syntax into (patches/0001).
-    // `#e`: a string's length, else the table's size as 1.12 counts it.
-    lua.load(
-        "function __benilla_len(v) \
-             if type(v) == 'string' then return string.len(v) end \
-             return table.getn(v) \
-         end",
-    )
-    .set_name("@ClassicAPI\\len")
-    .exec()?;
     // `...` in a file's main chunk: the addon's folder name and its private table, the pair a
     // later client hands each file of an addon. Outside an addon's load, nothing.
     let private: mlua::Table = lua.create_table()?;

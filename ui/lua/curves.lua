@@ -246,3 +246,7 @@ function C_CurveUtil.EvaluateGameCurve(curveID, x)
     finite(x, usage)
     return 0
 end
+-- A scalar curve's value at x, nil for anything else.
+function __classicapi_scalar_at(curve, x)
+    if type(curve) == "table" and getmetatable(curve) == SCALAR then return scalar_at(curve, x) end
+end

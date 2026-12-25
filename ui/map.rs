@@ -561,6 +561,37 @@ fn zone_at(t: &MapTables, map_id: u32, x: f64, y: f64) -> Option<(u32, f64, f64)
     land.or(boxed).map(|(_, a, mx, my)| (a, mx, my))
 }
 
+/// `ContinentPercent`: a world point as a 0..1 position on its continent's map.
+pub(super) fn continent_point(map_id: u32, x: f64, y: f64) -> Option<(f64, f64)> {
+    let t = tables()?;
+    let (l, rt, top, b) = rect(continent_row(t, map_id)?);
+    let inside = x >= b && x <= top && y >= rt && y <= l;
+    inside.then(|| ((l - y) / (l - rt), (top - x) / (top - b)))
+}
+
+/// `ZonePercent`: the zone a world point lies in, with its place there in percent.
+pub(super) fn zone_point(map_id: u32, x: f64, y: f64) -> Option<(u32, f64, f64)> {
+    zone_at(tables()?, map_id, x, y)
+}
+
+/// `ResolveZoneByName` and `PercentInZone`: the area of that name (else the first whose name begins
+/// with it as a word), when its own map holds the point, with the place in percent.
+pub(super) fn point_in_named_area(name: &str, x: f64, y: f64) -> Option<(u32, f64, f64)> {
+    let t = tables()?;
+    if name.is_empty() {
+        return None;
+    }
+    let find = |f: &dyn Fn(&str) -> bool| t.areas.iter().filter(|(_, a)| f(&a.name)).map(|(id, _)| *id).min();
+    let starts = |n: &str| {
+        n.as_bytes().get(name.len()) == Some(&b' ') && n.as_bytes()[..name.len()].eq_ignore_ascii_case(name.as_bytes())
+    };
+    let area = find(&|n| n.eq_ignore_ascii_case(name)).or_else(|| find(&starts))?;
+    let r = t.rows.iter().find(|r| r.area_id == area && valid(r))?;
+    let (l, rt, top, b) = rect(r);
+    let inside = x >= b && x <= top && y >= rt && y <= l;
+    inside.then(|| (area, (l - y) / (l - rt) * 100.0, (top - x) / (top - b) * 100.0))
+}
+
 /// `PushMapInfo`: `None` for an ID that names no map, or a stray continent row.
 fn map_info(lua: &Lua, t: &MapTables, ui: i64) -> mlua::Result<Option<Table>> {
     let (name, kind, parent) = if ui == WORLD_UI_MAP {

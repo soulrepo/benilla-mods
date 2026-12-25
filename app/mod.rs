@@ -12,6 +12,7 @@ mod friends;
 mod casts;
 mod combatfile;
 mod combatlog;
+mod late;
 mod loads;
 mod loot;
 mod more;
@@ -53,6 +54,7 @@ pub(crate) fn build(app: &mut App) {
         roots.push(textures);
     }
     casts::build(app);
+    late::build(app);
     loot::build(app);
     options::build(app);
     app.init_resource::<soft::SoftTargets>();

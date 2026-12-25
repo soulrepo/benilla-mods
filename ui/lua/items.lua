@@ -807,3 +807,22 @@ function C_QuestLog.GetQuestDialogInfo()
     end
     return t
 end
+
+-- C_Sound.PlayItemSound(soundType, item) (sound/ItemSound.cpp): the sound of a carried item, named
+-- by location, GUID, ID, link or name; any other is silent.
+C_Sound = C_Sound or {}
+function C_Sound.PlayItemSound(soundType, item)
+    soundType = tonumber(soundType)
+    if not soundType then error("Usage: C_Sound.PlayItemSound(soundType, item)", 2) end
+    soundType = soundType < 0 and math.ceil(soundType) or math.floor(soundType)
+    if soundType < 0 or soundType > 3 or item == nil then return end
+    local id
+    if type(item) == "table" then
+        id = location_item_id(item)
+    else
+        id = named_item_id(item)
+        if not id and is_location(item) then id = location_item_id(item) end
+        if id and id > 0 and (C_Item.GetItemCount(id) or 0) == 0 then id = nil end
+    end
+    if id and id > 0 then __classicapi_item_sound(soundType, id) end
+end

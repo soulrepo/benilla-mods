@@ -139,6 +139,15 @@ function texture.ClearTextureSlice(self)
         put_slice(self)
     end
 end
+-- What an atlas brings: its own slice, or none.
+function __classicapi_slice_atlas(self, slice)
+    if slice then
+        slices[self] = { slice[1], slice[2], slice[3], slice[4], mode = slice[5] }
+        put_slice(self)
+    else
+        texture.ClearTextureSlice(self)
+    end
+end
 Enum = Enum or {}
 Enum.UITextureSliceMode = Enum.UITextureSliceMode or { Stretched = 0, Tiled = 1 }
 

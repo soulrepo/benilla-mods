@@ -19,50 +19,72 @@ end
 -- ── Atlases: C_Texture.RegisterAtlas / GetAtlasInfo, Texture:SetAtlas ─────────────────────────
 do
     local atlases = {}
-    local function put(name, file, w, h, l, r, t, b, th, tv)
+    local function put(name, file, w, h, l, r, t, b, th, tv, transposed, atlasID, elementID, slice)
         atlases[string.lower(name)] = {
-            elementName = name, file = file, filename = file, width = w, height = h,
+            elementName = name, file = file, width = w, height = h,
             leftTexCoord = l, rightTexCoord = r, topTexCoord = t, bottomTexCoord = b,
             tilesHorizontally = th and true or false, tilesVertically = tv and true or false,
+            transposed = transposed, atlasID = atlasID, elementID = elementID, slice = slice,
         }
     end
-    for _, a in ipairs(__CAPI_ATLASES) do
-        put(a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10])
+    for _, a in ipairs(__CAPI_ATLASES) do put(unpack(a, 1, 14)) end
+    local function named(name)
+        if type(name) == "number" then name = tostring(name) end
+        return type(name) == "string" and atlases[string.lower(name)] or nil
     end
+    local function on(v) return v ~= nil and v ~= false end
     local T = ns("C_Texture")
+    -- Atlases of an addon's own get IDs below 0; one that takes a name over keeps its IDs.
+    local nextID = -1
     T.RegisterAtlas = function(name, file, w, h, l, r, t, b, th, tv)
-        put(name, file, w, h, l or 0, r or 1, t or 0, b or 1, th, tv)
-    end
-    T.GetAtlasInfo = function(name)
-        local a = name and atlases[string.lower(name)]
-        if not a then return nil end
-        local copy = {}
-        for k, v in pairs(a) do copy[k] = v end
-        return copy
-    end
-    T.GetAtlasExists = function(name) return name ~= nil and atlases[string.lower(name)] ~= nil end
-    GetAtlasInfo = GetAtlasInfo or T.GetAtlasInfo
-
-    local function set_atlas(self, name, useAtlasSize)
-        local a = name and atlases[string.lower(name)]
-        self.__atlas = a and name or nil
-        if not a then return false end
-        self:SetTexture(a.file)
-        __classicapi_atlas_coords(self, a)
-        __classicapi_atlas(self, a.leftTexCoord, a.rightTexCoord, a.topTexCoord, a.bottomTexCoord)
-        -- The tiling set before is the atlas's own now, on an axis it spans whole.
-        self:SetHorizTile(a.tilesHorizontally and a.leftTexCoord == 0 and a.rightTexCoord == 1)
-        self:SetVertTile(a.tilesVertically and a.topTexCoord == 0 and a.bottomTexCoord == 1)
-        if useAtlasSize and self.SetWidth then
-            self:SetWidth(a.width)
-            self:SetHeight(a.height)
+        local function text(v) return type(v) == "string" or type(v) == "number" end
+        if not text(name) or not text(file) then
+            error("Usage: C_Texture.RegisterAtlas(name, file, width, height, [left, right, top, bottom, tilesHorizontally, tilesVertically])", 2)
         end
+        local old = named(name)
+        local atlasID, elementID = old and old.atlasID or nextID, old and old.elementID or nextID
+        if not old then nextID = nextID - 1 end
+        put(tostring(name), tostring(file), tonumber(w) or 0, tonumber(h) or 0, tonumber(l) or 0, tonumber(r) or 1,
+            tonumber(t) or 0, tonumber(b) or 1, on(th), on(tv), false, atlasID, elementID)
         return true
     end
+    T.GetAtlasInfo = function(name)
+        local a = named(name)
+        if not a then return nil end
+        local s = a.slice
+        return {
+            elementName = a.elementName, filename = a.file, width = a.width, height = a.height,
+            leftTexCoord = a.leftTexCoord, rightTexCoord = a.rightTexCoord,
+            topTexCoord = a.topTexCoord, bottomTexCoord = a.bottomTexCoord,
+            tilesHorizontally = a.tilesHorizontally, tilesVertically = a.tilesVertically,
+            sliceData = s and {
+                marginLeft = s[1], marginTop = s[2], marginRight = s[3], marginBottom = s[4], sliceMode = s[5],
+            } or nil,
+        }
+    end
+    T.GetAtlasExists = function(name) return named(name) ~= nil end
+    T.GetAtlasID = function(name)
+        local a = named(name)
+        if a then return a.atlasID end
+    end
+    T.GetAtlasElementID = function(name)
+        local a = named(name)
+        if a then return a.elementID end
+    end
+    T.GetAtlasElements = function()
+        local keys = {}
+        for key in pairs(atlases) do table.insert(keys, key) end
+        table.sort(keys)
+        for i = 1, table.getn(keys) do keys[i] = atlases[keys[i]].elementName end
+        return keys
+    end
+    GetAtlasInfo = GetAtlasInfo or T.GetAtlasInfo
+
     local host = CreateFrame("Frame")
     host:Hide()
     local tm = getmetatable(host:CreateTexture()).__index
-    tm.SetAtlas = set_atlas
+    local stockSet, stockGet, stockTexture = tm.SetTexCoord, tm.GetTexCoord, tm.SetTexture
+    local FULL = { 0, 0, 0, 1, 1, 0, 1, 1 }
     -- The atlas last set, while the texture still shows its file.
     local function live(self)
         local a = self.__atlas and atlases[string.lower(self.__atlas)]
@@ -73,19 +95,27 @@ do
     tm.GetAtlas = function(self) return live(self) and self.__atlas or nil end
     -- With an atlas on, a texture's coordinates are the sprite's: 0 to 1 is the whole of its art,
     -- set and read (texture/Atlas.cpp). Only such a texture has these over the stock pair.
-    local stockSet, stockGet = tm.SetTexCoord, tm.GetTexCoord
-    local FULL = { 0, 0, 0, 1, 1, 0, 1, 1 }
+    local function put_corners(self, c)
+        if c[1] == c[3] and c[5] == c[7] and c[2] == c[6] and c[4] == c[8] then
+            stockSet(self, c[1], c[5], c[2], c[4])
+        else
+            stockSet(self, unpack(c))
+        end
+    end
     local function compose(self, a, user)
         local out = {}
         for i = 1, 8, 2 do
-            out[i] = a.leftTexCoord + (a.rightTexCoord - a.leftTexCoord) * user[i]
-            out[i + 1] = a.topTexCoord + (a.bottomTexCoord - a.topTexCoord) * user[i + 1]
+            local x, y = user[i], user[i + 1]
+            if a.transposed then x, y = y, x end
+            out[i] = a.leftTexCoord + (a.rightTexCoord - a.leftTexCoord) * x
+            out[i + 1] = a.topTexCoord + (a.bottomTexCoord - a.topTexCoord) * y
         end
-        if out[1] == out[3] and out[5] == out[7] and out[2] == out[6] and out[4] == out[8] then
-            stockSet(self, out[1], out[5], out[2], out[4])
-        else
-            stockSet(self, unpack(out))
-        end
+        put_corners(self, out)
+    end
+    -- An atlas that goes leaves its art's file, with the coordinates the user has.
+    local function drop(self)
+        if live(self) then put_corners(self, self.__atlasCoords or FULL) end
+        self.__atlas, self.__atlasCoords = nil, nil
     end
     local function set_coords(self, ...)
         local a, user = live(self), nil
@@ -108,18 +138,59 @@ do
         if live(self) then return unpack(self.__atlasCoords or FULL) end
         return stockGet(self)
     end
-    function __classicapi_atlas_coords(self, a)
-        self.__atlasCoords = nil
+    local function set_texture(self, ...)
+        if self.__atlas then drop(self) end
+        return stockTexture(self, unpack(arg, 1, arg.n))
+    end
+    -- The coordinates a texture keeps through SetAtlas: the user's, a tiling axis's whole.
+    local function kept(self)
+        if live(self) then return self.__atlasCoords or FULL end
+        local c = { stockGet(self) }
+        if table.getn(c) ~= 8 then return FULL end
+        for i = 1, 8, 2 do
+            if self.__horizTile and c[i] ~= 0 then c[i] = 1 end
+            if self.__vertTile and c[i + 1] ~= 0 then c[i + 1] = 1 end
+        end
+        return c
+    end
+    -- SetAtlas(atlas [, useAtlasSize, filterMode, resetTexCoords]): no name, or one no atlas has,
+    -- takes the atlas off.
+    tm.SetAtlas = function(self, name, useAtlasSize, _, resetTexCoords)
+        local a = named(name)
+        if not a then
+            drop(self)
+            return
+        end
+        local user = on(resetTexCoords) and FULL or kept(self)
+        self.__atlas = nil
+        -- The tiling set before is the atlas's own now, on an axis it spans whole.
+        self:SetHorizTile(a.tilesHorizontally and a.leftTexCoord == 0 and a.rightTexCoord == 1)
+        self:SetVertTile(a.tilesVertically and a.topTexCoord == 0 and a.bottomTexCoord == 1)
+        stockTexture(self, a.file)
+        self.__atlas, self.__atlasCoords = a.elementName, user
         if not rawget(self, "SetTexCoord") then
             rawset(self, "SetTexCoord", set_coords)
             rawset(self, "GetTexCoord", get_coords)
+            rawset(self, "SetTexture", set_texture)
         end
-        compose(self, a, FULL)
+        __classicapi_atlas(self, a.leftTexCoord, a.rightTexCoord, a.topTexCoord, a.bottomTexCoord)
+        compose(self, a, user)
+        self:SetHorizTile(self.__horizTile)
+        self:SetVertTile(self.__vertTile)
+        if on(useAtlasSize) and self.SetWidth and a.width > 0 and a.height > 0 then
+            self:SetWidth(a.width)
+            self:SetHeight(a.height)
+        end
+        __classicapi_slice_atlas(self, a.slice)
     end
     tm.ResetTexCoord = function(self)
         local a = live(self)
-        self.__atlasCoords = nil
-        if a then compose(self, a, FULL) else stockSet(self, 0, 1, 0, 1) end
+        if a then
+            self.__atlasCoords = FULL
+            compose(self, a, FULL)
+        else
+            stockSet(self, 0, 1, 0, 1)
+        end
     end
     -- SetHorizTile / SetVertTile (texture/Tile.cpp): the image repeats at its own size along the
     -- axis, one unit to a texel; an atlas's at the atlas's size, where it can repeat at all.
@@ -190,7 +261,7 @@ do
                 self["Set" .. s .. "Texture"](self, a.file)
             end
             local tex = self["Get" .. s .. "Texture"] and self["Get" .. s .. "Texture"](self)
-            if tex then set_atlas(tex, a.elementName) end
+            if tex then tm.SetAtlas(tex, a.elementName) end
         end
     end
     bm.SetEnabled = function(self, on) if on then self:Enable() else self:Disable() end end

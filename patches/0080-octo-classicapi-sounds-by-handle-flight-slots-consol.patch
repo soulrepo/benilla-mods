@@ -1,0 +1,733 @@
+From 2b8dc7ed29f0059f26512b24e76d210e2a07e50b Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:01:41 +0100
+Subject: [PATCH] octo/classicapi: sounds by handle, flight slots, console
+ list, frozen tables and proxies
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/console.rs           | 10 +++-
+ crates/benilla-app/src/sound/kit.rs         | 58 +++++++++++++++++++++
+ crates/benilla-app/src/sound/mod.rs         | 14 +++--
+ crates/benilla-app/src/sound/ui.rs          | 46 +++++++++++++++-
+ crates/benilla-app/src/sound/vocal.rs       |  6 +++
+ crates/benilla-app/src/sound/zone.rs        |  7 +++
+ crates/benilla-app/src/ui_taxi/live.rs      | 17 ++++++
+ crates/benilla-app/src/ui_taxi/mod.rs       |  6 +--
+ crates/benilla-app/src/ui_taxi/routing.rs   |  2 +-
+ crates/benilla-formats/src/sound_entries.rs |  5 ++
+ crates/benilla-lua/src/lib.rs               |  2 +
+ crates/benilla-lua/src/lib_base.rs          |  9 ++++
+ crates/benilla-lua/src/lib_octo.rs          | 54 +++++++++++++++++++
+ crates/benilla-lua/src/lib_table.rs         |  3 ++
+ crates/benilla-lua/src/table.rs             |  4 ++
+ crates/benilla-lua/src/vm.rs                | 26 +++++++--
+ crates/benilla-ui/src/framexml.rs           |  8 +++
+ crates/benilla-ui/src/script/mod.rs         |  2 +-
+ crates/benilla-ui/src/script/sound.rs       | 33 ++++++++++++
+ 19 files changed, 298 insertions(+), 14 deletions(-)
+ create mode 100644 crates/benilla-lua/src/lib_octo.rs
+
+diff --git a/crates/benilla-app/src/console.rs b/crates/benilla-app/src/console.rs
+index c27fe1aab..f9cff88cb 100644
+--- a/crates/benilla-app/src/console.rs
++++ b/crates/benilla-app/src/console.rs
+@@ -243,7 +243,7 @@ impl ConsoleSteps<'_, '_> {
+     /// CVars, its replies to the log.
+     pub(crate) fn run(&mut self, cvars: &dyn ConsoleCvarSource, line: &str) {
+         for text in self.execute(cvars, line) {
+-            info!("console: {text}");
++            benilla_ui::script::octo_mods::classicapi::console::write(&text);
+         }
+     }
+ 
+@@ -264,7 +264,7 @@ impl ConsoleSteps<'_, '_> {
+                 if let Some(queue) = self.world.as_deref() {
+                     queue.push_world(Box::new(move |world: &mut World| {
+                         for text in run(world, &args) {
+-                            info!("console: {text}");
++                            benilla_ui::script::octo_mods::classicapi::console::write(&text);
+                         }
+                     }));
+                 }
+@@ -334,6 +334,12 @@ pub(crate) struct ConsoleCommands {
+ }
+ 
+ impl ConsoleCommands {
++    /// Every command, those `ConsoleExec` runs included: name, help and category.
++    pub(crate) fn octo_all(&self) -> impl Iterator<Item = (&'static str, Option<&'static str>, u8)> + '_ {
++        let vm = VM_COMMANDS.iter().map(|&(name, category, help)| (name, help, category));
++        self.commands.iter().map(|c| (c.name, c.help, c.category)).chain(vm)
++    }
++
+     fn get(&self, name: &str) -> Option<ConsoleCommand> {
+         self.by_key
+             .get(&name.to_ascii_lowercase())
+diff --git a/crates/benilla-app/src/sound/kit.rs b/crates/benilla-app/src/sound/kit.rs
+index 75421bd91..7ef7e67ee 100644
+--- a/crates/benilla-app/src/sound/kit.rs
++++ b/crates/benilla-app/src/sound/kit.rs
+@@ -33,6 +33,8 @@ pub(crate) enum SoundCategory {
+     Sfx,
+     Music,
+     Ambience,
++    /// The master volume alone (a mod's play).
++    Master,
+ }
+ 
+ /// One kit's depleting variation pool (`0x45bb70` pick, `0x45bd40` refill): with all-1 weights, no
+@@ -160,6 +162,8 @@ pub(crate) struct ActiveChannel {
+     amp: f32,
+     /// Which per-unit latch this channel's liveness represents ([`Latch`]).
+     latch: Latch,
++    /// The handle a mod plays it by, 0 for none.
++    octo: u32,
+ }
+ 
+ /// Which per-unit latch a channel holds. The reference keeps separate handles on a unit,
+@@ -436,6 +440,10 @@ pub(super) struct PlayExtras {
+     /// `0x458890`'s per-shot multiplier (1.0 at every site but one), applied inside
+     /// [`math::variation_volume`] before the 0..1 clamp and distance attenuation.
+     pub(super) volume_mult: Volume,
++    /// The handle a mod plays it by, 0 for none.
++    pub(super) octo: u32,
++    /// `NO_DUPLICATES` whatever the kit's flags.
++    pub(super) octo_no_duplicates: bool,
+ }
+ 
+ /// A per-shot volume multiplier defaulting to 1.0, so `PlayExtras` can derive `Default`.
+@@ -502,6 +510,8 @@ pub(super) fn play_kit_ext(
+         latch,
+         bus,
+         volume_mult: Volume(mult),
++        octo,
++        octo_no_duplicates,
+     } = extras;
+     // No sound starts under the loading screen ([`SoundConfig::world_hold`]): the reference's
+     // world load blocks, so the events these would voice pass unheard.
+@@ -567,6 +577,7 @@ pub(super) fn play_kit_ext(
+     // Duplicate suppression, the gate's other arm: kit flag 0x20 and a live channel of the same
+     // file drop the play (`0x458f40` lifts `SoundEntries +0x7c` bit 0x20 into the flags word).
+     let live_same_file = live_duplicates(out.channels.iter().map(|c| c.file.as_str()), &path);
++    let flags = if octo_no_duplicates { flags | sound_kit_flags::NO_DUPLICATES } else { flags };
+     if no_duplicates_blocks(dedupe_exempt, flags, live_same_file) {
+         return Ok(false);
+     }
+@@ -616,6 +627,7 @@ pub(super) fn play_kit_ext(
+         SoundCategory::Sfx => "sfx",
+         SoundCategory::Music => "music",
+         SoundCategory::Ambience => "ambience",
++        SoundCategory::Master => "master",
+     };
+     let spatial = match pos {
+         Some(_) if eax_def != 0 => "3d wet",
+@@ -651,6 +663,7 @@ pub(super) fn play_kit_ext(
+         amp,
+         bus,
+         latch,
++        octo,
+     };
+     // A file already decoded starts now.
+     let started = channel.start(out)?;
+@@ -820,6 +833,19 @@ pub(crate) fn play_file(
+     config: &SoundConfig,
+     path: &str,
+     category: SoundCategory,
++) -> Result<()> {
++    play_file_octo(kits, assets, out, config, path, category, 0)
++}
++
++/// [`play_file`] by a mod's handle.
++pub(super) fn play_file_octo(
++    kits: &mut SoundKits,
++    assets: &WorldAssets,
++    out: &mut SoundOutput,
++    config: &SoundConfig,
++    path: &str,
++    category: SoundCategory,
++    octo: u32,
+ ) -> Result<()> {
+     // The loading-screen hold, as in [`play_kit_ext`].
+     if config.world_hold {
+@@ -864,13 +890,42 @@ pub(crate) fn play_file(
+         amp,
+         bus,
+         latch: Latch::None,
++        octo: 0,
+     };
++    channel.octo = octo;
+     if channel.start(out)? {
+         out.channels.push(channel);
+     }
+     Ok(())
+ }
+ 
++/// Stop the channel of a mod's handle over `ms`; it stays listed until the fade ends.
++pub(super) fn octo_stop(out: &mut SoundOutput, handle: u32, ms: u64) {
++    out.channels.retain_mut(|c| {
++        if handle == 0 || c.octo != handle {
++            return true;
++        }
++        if ms == 0 {
++            c.handle.stop(mixer::declick());
++            return false;
++        }
++        c.handle.stop(mixer::fade(ms));
++        matches!(c.handle, Voice::Live(_))
++    });
++}
++
++/// The handles a mod's sounds play by, each with its volume ahead of the sliders.
++pub(crate) fn octo_live(out: &SoundOutput) -> impl Iterator<Item = (u32, f32)> + '_ {
++    out.channels.iter().filter(|c| c.octo != 0).map(|c| (c.octo, c.v * c.gain))
++}
++
++impl SoundKits {
++    /// Every kit's id and every interface sound's lowercased name, for a mod.
++    pub(crate) fn octo_all(&self) -> (std::collections::HashSet<u32>, std::collections::HashSet<String>) {
++        self.catalog.octo_all()
++    }
++}
++
+ /// Near-field ramp, tolerant of the `cutoff == 0` non-positional sentinel.
+ fn near_field(d_sq: f32, cutoff: f32) -> f32 {
+     if cutoff > 0.0 {
+@@ -953,6 +1008,9 @@ impl SoundKits {
+     /// A kit file's decode, started on a worker on a cache miss. An error names a file that is
+     /// nowhere, once; `Ok(None)` is a file that failed before.
+     fn sfx(&mut self, assets: &WorldAssets, path: &str) -> Result<Option<Clip>> {
++        if super::octo_refuses(path) {
++            return Ok(None);
++        }
+         let key = path.to_ascii_lowercase();
+         if let Some(clip) = self.cache.get(&key) {
+             return Ok((!matches!(clip.get(), Some(None))).then(|| clip.clone()));
+diff --git a/crates/benilla-app/src/sound/mod.rs b/crates/benilla-app/src/sound/mod.rs
+index 9f4f7697a..67f22f21c 100644
+--- a/crates/benilla-app/src/sound/mod.rs
++++ b/crates/benilla-app/src/sound/mod.rs
+@@ -53,9 +53,9 @@ pub(crate) fn kit_decodes() -> u32 {
+ }
+ pub(crate) use glue::GlueMusicRequest;
+ pub(crate) use greeting::NpcGreetingRequest;
+-/// Named by the schedule tests' class table (`game_plugins::schedule_tests::Classes`).
+-#[cfg(test)]
+-pub(crate) use kit::SoundKits;
++pub(crate) use kit::{octo_live, SoundKits};
++pub(crate) use ui::ItemSounds;
++pub(crate) use vocal::VocalSpeech;
+ pub(crate) use message::MessageSounds;
+ pub(crate) use mixer::Mixer;
+ pub(crate) use movie::{MovieAudioReports, MovieAudioRequest};
+@@ -154,6 +154,7 @@ impl SoundConfig {
+         }
+         match cat {
+             kit::SoundCategory::Sfx => self.sfx,
++            kit::SoundCategory::Master => 1.0,
+             kit::SoundCategory::Music if self.music_enabled => self.music,
+             kit::SoundCategory::Ambience if self.ambience_enabled => self.ambience,
+             _ => 0.0,
+@@ -344,6 +345,13 @@ fn world_audio_live(
+ 
+ pub(crate) struct SoundPlugin;
+ 
++/// A mod's say on a sound file about to open: true drops the play.
++pub(crate) static OCTO_OPEN: std::sync::OnceLock<fn(&str) -> bool> = std::sync::OnceLock::new();
++
++pub(super) fn octo_refuses(path: &str) -> bool {
++    OCTO_OPEN.get().is_some_and(|f| f(path))
++}
++
+ /// The sound CVars' change callback: volumes clamp to `[0, 1]`, enables are `!= 0` as the
+ /// reference parses them (`0x4574d0`: `setne al`).
+ pub(crate) fn on_cvar(
+diff --git a/crates/benilla-app/src/sound/ui.rs b/crates/benilla-app/src/sound/ui.rs
+index 621e8ddb7..94eb0917f 100644
+--- a/crates/benilla-app/src/sound/ui.rs
++++ b/crates/benilla-app/src/sound/ui.rs
+@@ -49,6 +49,14 @@ fn drain_ui_sounds(
+         };
+         for req in requests {
+             let kit_ref = match &req {
++                SoundRequest::Octo(play) => {
++                    octo_play(&mut kits, &assets, &mut out, &config, play);
++                    continue;
++                }
++                SoundRequest::OctoStop(handle, ms) => {
++                    kit::octo_stop(&mut out, *handle, *ms);
++                    continue;
++                }
+                 SoundRequest::KitName(name) => KitRef::Name(name),
+                 SoundRequest::File(path) => {
+                     // `PlaySoundFile`: by path, with no kit gates or variation.
+@@ -82,9 +90,45 @@ fn drain_ui_sounds(
+     })
+ }
+ 
++/// A mod's play by handle.
++fn octo_play(
++    kits: &mut SoundKits,
++    assets: &WorldAssets,
++    out: &mut SoundOutput,
++    config: &SoundConfig,
++    play: &benilla_ui::script::OctoSound,
++) {
++    use benilla_ui::script::{OctoBus, OctoSource};
++    let category = match play.bus {
++        OctoBus::Sfx => kit::SoundCategory::Sfx,
++        OctoBus::Master => kit::SoundCategory::Master,
++        OctoBus::Music => kit::SoundCategory::Music,
++        OctoBus::Ambience => kit::SoundCategory::Ambience,
++    };
++    let kit_ref = match &play.source {
++        OctoSource::Kit(id) => KitRef::Id(*id),
++        OctoSource::Name(name) => KitRef::Name(name),
++        OctoSource::File(path) => {
++            if let Err(e) = kit::play_file_octo(kits, assets, out, config, path, category, play.handle) {
++                debug!("sound(ui): {play:?} — {e:#}");
++            }
++            return;
++        }
++    };
++    let extras = kit::PlayExtras {
++        volume_mult: play.volume.map_or_else(Default::default, kit::Volume),
++        octo: play.handle,
++        octo_no_duplicates: play.no_duplicates,
++        ..default()
++    };
++    if let Err(e) = kit::play_kit_ext(kits, assets, out, config, Vec3::ZERO, kit_ref, None, category, extras) {
++        debug!("sound(ui): {play:?} — {e:#}");
++    }
++}
++
+ /// The `ItemGroupSounds.dbc` catalog: the pickup, put-down and use kits per item sound group.
+ #[derive(Resource)]
+-struct ItemSounds(ItemGroupSoundsCatalog);
++pub(crate) struct ItemSounds(pub(crate) ItemGroupSoundsCatalog);
+ 
+ fn load_item_sounds(mut commands: Commands, assets: Option<Res<WorldAssets>>) {
+     let Some(assets) = assets else { return };
+diff --git a/crates/benilla-app/src/sound/vocal.rs b/crates/benilla-app/src/sound/vocal.rs
+index 1302b2229..8a93a1573 100644
+--- a/crates/benilla-app/src/sound/vocal.rs
++++ b/crates/benilla-app/src/sound/vocal.rs
+@@ -125,6 +125,12 @@ impl VocalSpeech {
+         );
+     }
+ 
++    /// The ordinary kit of a line, for a mod.
++    pub(crate) fn octo_kit(&self, sex: u32, line: u32) -> Option<u32> {
++        let line = usize::try_from(line).ok().filter(|l| *l < VOCAL_UI_LINES)?;
++        self.table.get(usize::from(sex != 0) * VOCAL_UI_LINES + line)?.normal
++    }
++
+     /// The race the table holds: the rebuild trigger.
+     fn built_for(&self) -> Option<u32> {
+         self.race
+diff --git a/crates/benilla-app/src/sound/zone.rs b/crates/benilla-app/src/sound/zone.rs
+index bd099a6dd..8fe9c571c 100644
+--- a/crates/benilla-app/src/sound/zone.rs
++++ b/crates/benilla-app/src/sound/zone.rs
+@@ -648,6 +648,9 @@ fn open_music_file(
+     path: &str,
+     kit_vol: f32,
+ ) -> Option<StreamingSoundHandle<FromFileError>> {
++    if super::octo_refuses(path) {
++        return None;
++    }
+     let mixer_ref = out.mixer.as_mut()?;
+     let bytes = assets
+         .read_file_or_loose(path)
+@@ -742,6 +745,9 @@ fn open_lua_music(
+     let Some(mixer_ref) = out.mixer.as_mut() else {
+         return false;
+     };
++    if super::octo_refuses(path) {
++        return false;
++    }
+     // The addon folder, then the chain: an addon's own track has an `Interface\AddOns\…` path.
+     let Some(bytes) = assets.read_file_or_loose(path) else {
+         // Silent, as the reference's; the name is used verbatim (`0x458720` appends nothing).
+@@ -878,6 +884,7 @@ fn poll_bed_open(zone: &mut ZoneAudio) -> Option<OpenedBed> {
+ /// loop bit, and loop count −1 (`0x458900` → `0x7a5620` → `0x7a54d0`, `0x7a5592`), reading
+ /// through its MPQ file callbacks. The chain's lock covers the archive lookup alone.
+ fn open_bed(chain: &Mutex<Chain>, path: &str) -> anyhow::Result<StreamingSoundData<FromFileError>> {
++    anyhow::ensure!(!super::octo_refuses(path), "{path} is muted");
+     let archive = chain.lock_recover().archive_for(path)?;
+     let file = archive
+         .open_file(path)
+diff --git a/crates/benilla-app/src/ui_taxi/live.rs b/crates/benilla-app/src/ui_taxi/live.rs
+index 2b40fe7c4..473004dfa 100644
+--- a/crates/benilla-app/src/ui_taxi/live.rs
++++ b/crates/benilla-app/src/ui_taxi/live.rs
+@@ -23,6 +23,23 @@ pub(crate) struct TaxiLive<'w, 's> {
+     relations: crate::target::RelationWorld<'w, 's>,
+ }
+ 
++/// One slot of the open map for a mod: its node, view and route.
++pub(crate) struct OctoTaxiSlot {
++    pub(crate) node: u32,
++    pub(crate) view: TaxiUiNode,
++    pub(crate) chain: Vec<u32>,
++}
++
++/// The open map's current node and slots, for a mod.
++pub(crate) fn octo_slots(cache: &TaxiRouteCache) -> (u32, Vec<OctoTaxiSlot>) {
++    let slot = |s: &super::routing::ResolvedTaxiNode| OctoTaxiSlot {
++        node: s.node,
++        view: s.view.clone(),
++        chain: s.chain.clone(),
++    };
++    (cache.current, cache.slots.iter().map(slot).collect())
++}
++
+ impl TaxiLive<'_, '_> {
+     /// The flight master's price discount for the player, `None` while the cell, the master's
+     /// unit or the player does not resolve (`0x4dc3fa`, `0x4dc423`).
+diff --git a/crates/benilla-app/src/ui_taxi/mod.rs b/crates/benilla-app/src/ui_taxi/mod.rs
+index f5f983e72..35317b645 100644
+--- a/crates/benilla-app/src/ui_taxi/mod.rs
++++ b/crates/benilla-app/src/ui_taxi/mod.rs
+@@ -21,9 +21,9 @@ pub(crate) mod live;
+ mod routing;
+ pub(crate) use calls::TaxiSteps;
+ pub(crate) use lane::{TaxiEvent, TaxiLane};
+-pub(crate) use live::TaxiLive;
+-pub(crate) use routing::TaxiCatalogs;
+-use routing::{build_nodes_for, load_taxi_catalogs, taxi_error_key, TaxiRouteCache};
++pub(crate) use live::{octo_slots, OctoTaxiSlot, TaxiLive};
++pub(crate) use routing::{TaxiCatalogs, TaxiRouteCache};
++use routing::{build_nodes_for, load_taxi_catalogs, taxi_error_key};
+ 
+ /// The open map, `SMSG_SHOWTAXINODES` as the wire gave it.
+ pub(crate) struct TaxiOpen {
+diff --git a/crates/benilla-app/src/ui_taxi/routing.rs b/crates/benilla-app/src/ui_taxi/routing.rs
+index 99bf23a22..6233ef68a 100644
+--- a/crates/benilla-app/src/ui_taxi/routing.rs
++++ b/crates/benilla-app/src/ui_taxi/routing.rs
+@@ -293,7 +293,7 @@ pub(super) struct ResolvedTaxiNode {
+ /// (`[0xbb4a80]`), and the map art (`0xbb4a78`), which an open's reset keeps and the leave-world
+ /// free drops (`0x4db6d0`).
+ #[derive(Resource, Default)]
+-pub(super) struct TaxiRouteCache {
++pub(crate) struct TaxiRouteCache {
+     pub(super) current: u32,
+     pub(super) slots: Vec<ResolvedTaxiNode>,
+     pub(super) art: Option<String>,
+diff --git a/crates/benilla-formats/src/sound_entries.rs b/crates/benilla-formats/src/sound_entries.rs
+index 13b4d49f9..af803bff3 100644
+--- a/crates/benilla-formats/src/sound_entries.rs
++++ b/crates/benilla-formats/src/sound_entries.rs
+@@ -72,6 +72,11 @@ pub struct SoundKitCatalog {
+ }
+ 
+ impl SoundKitCatalog {
++    /// benilla-octo (ClassicAPI): every kit's id, and every interface sound's lowercased name.
++    pub fn octo_all(&self) -> (std::collections::HashSet<u32>, std::collections::HashSet<String>) {
++        (self.kits.keys().copied().collect(), self.interface.keys().cloned().collect())
++    }
++
+     pub fn get(&self, id: u32) -> Option<&SoundKit> {
+         self.kits.get(&id)
+     }
+diff --git a/crates/benilla-lua/src/lib.rs b/crates/benilla-lua/src/lib.rs
+index 64a807f80..10a9396e5 100644
+--- a/crates/benilla-lua/src/lib.rs
++++ b/crates/benilla-lua/src/lib.rs
+@@ -11,6 +11,7 @@ mod ld12;
+ mod lex;
+ mod lib_base;
+ mod lib_coroutine;
++mod lib_octo;
+ mod lib_math;
+ mod lib_string;
+ mod lib_table;
+@@ -29,6 +30,7 @@ pub use detached::Detached;
+ pub use lex::SyntaxError;
+ pub use lib_base::{object_text, tostring_value};
+ pub use lib_coroutine::coroutine_library;
++pub use lib_octo::{octo_library, PROXY};
+ pub use lib_math::{bit_library, math_pow};
+ pub use number::fmt_g14;
+ pub use value::Value;
+diff --git a/crates/benilla-lua/src/lib_base.rs b/crates/benilla-lua/src/lib_base.rs
+index 0f5156127..6bed5e85b 100644
+--- a/crates/benilla-lua/src/lib_base.rs
++++ b/crates/benilla-lua/src/lib_base.rs
+@@ -119,6 +119,9 @@ fn setmetatable(vm: &mut Vm, nargs: usize) -> R<usize> {
+     if !vm.metafield(Value::Table(t), b"__metatable").is_nil() {
+         return Err(vm.error_at(1, "cannot change a protected metatable"));
+     }
++    if vm.heap.table(t).frozen {
++        return Err(vm.frozen_error("replace metatable of"));
++    }
+     vm.heap.table_mut(t).meta = mt;
+     Ok(vm.ret1(Value::Table(t)))
+ }
+@@ -393,6 +396,9 @@ pub fn getn(vm: &mut Vm, t: crate::value::TableRef) -> usize {
+ /// `luaL_setn` (`0x6f4ea0`): into `t.n`, as a number, when `checkint` takes the one there, else the
+ /// remembered size; either keeps a negative size as given.
+ pub fn setn(vm: &mut Vm, t: crate::value::TableRef, n: i32) {
++    if vm.heap.table(t).frozen {
++        return;
++    }
+     let key = Value::Str(vm.names.n);
+     if checkint(vm, vm.heap.table(t).get(key)) >= 0 {
+         vm.heap
+@@ -442,6 +448,9 @@ fn rawset(vm: &mut Vm, nargs: usize) -> R<usize> {
+     let t = vm.check_table(nargs, 1)?;
+     let k = vm.check_any(nargs, 2)?;
+     let v = vm.check_any(nargs, 3)?;
++    if vm.heap.table(t).frozen {
++        return Err(vm.frozen_error("perform indexed assignment on"));
++    }
+     if let Err(e) = vm.heap.table_mut(t).set(k, v) {
+         return Err(vm.rt_error(e.message()));
+     }
+diff --git a/crates/benilla-lua/src/lib_octo.rs b/crates/benilla-lua/src/lib_octo.rs
+new file mode 100644
+index 000000000..d3fb3c8f6
+--- /dev/null
++++ b/crates/benilla-lua/src/lib_octo.rs
+@@ -0,0 +1,54 @@
++//! benilla-octo (ClassicAPI): the later Lua's functions 5.0 has no way to write: `newproxy`,
++//! `table.freeze` and `table.isfrozen`, and 5.1's length of a value. No state opens them: a host
++//! that wants them registers [`octo_library`].
++
++use crate::api::R;
++use crate::heap::{NativeFn, UserObj};
++use crate::value::{Value, V};
++use crate::vm::Vm;
++
++/// The tag a proxy's userdata carries: no object of the host has it.
++pub const PROXY: u64 = u64::MAX;
++
++/// The four natives by name.
++pub fn octo_library() -> [(&'static str, NativeFn); 4] {
++    [("newproxy", newproxy), ("freeze", freeze), ("isfrozen", isfrozen), ("len", len)]
++}
++
++/// `newproxy([boolean or proxy])`: a userdata of no size, with no metatable, with a new one for
++/// `true`, or with the one of the proxy it is given.
++fn newproxy(vm: &mut Vm, nargs: usize) -> R<usize> {
++    let a = vm.arg(nargs, 0);
++    let meta = match a.unpack() {
++        V::Nil | V::Bool(false) => None,
++        V::Bool(true) => Some(vm.heap.new_table(0, 0)),
++        V::User(u) if vm.heap.user(u).tag == PROXY && vm.heap.user(u).meta.is_some() => vm.heap.user(u).meta,
++        _ => return Err(vm.arg_error(1, "boolean or proxy expected")),
++    };
++    let u = vm.heap.new_user(UserObj { meta, tag: PROXY });
++    Ok(vm.ret1(Value::User(u)))
++}
++
++/// `table.freeze(t)`: no key of it can be set again; answers the table.
++fn freeze(vm: &mut Vm, nargs: usize) -> R<usize> {
++    let t = vm.check_table(nargs, 1)?;
++    vm.heap.table_mut(t).frozen = true;
++    Ok(vm.ret1(Value::Table(t)))
++}
++
++/// `table.isfrozen(t)`.
++fn isfrozen(vm: &mut Vm, nargs: usize) -> R<usize> {
++    let t = vm.check_table(nargs, 1)?;
++    let frozen = vm.heap.table(t).frozen;
++    Ok(vm.ret1(Value::Bool(frozen)))
++}
++
++/// 5.1's `#`: a string's bytes, or a border of a table, whatever size `table.setn` gave it.
++fn len(vm: &mut Vm, nargs: usize) -> R<usize> {
++    let n = match vm.arg(nargs, 0).unpack() {
++        V::Str(s) => vm.heap.str(s).len(),
++        V::Table(t) => vm.heap.table(t).length(),
++        _ => return Err(vm.error_at(1, "attempt to get length of a non-table, non-string value")),
++    };
++    Ok(vm.ret1(Value::Num(n as f64)))
++}
+diff --git a/crates/benilla-lua/src/lib_table.rs b/crates/benilla-lua/src/lib_table.rs
+index 93cf916ab..8f11028aa 100644
+--- a/crates/benilla-lua/src/lib_table.rs
++++ b/crates/benilla-lua/src/lib_table.rs
+@@ -57,6 +57,9 @@ fn rawgeti(vm: &Vm, t: TableRef, i: i64) -> Value {
+ }
+ 
+ fn rawseti(vm: &mut Vm, t: TableRef, i: i64, v: Value) -> R<()> {
++    if vm.heap.table(t).frozen {
++        return Err(vm.frozen_error("perform indexed assignment on"));
++    }
+     let tab = vm.heap.table_mut(t);
+     // The array part inline, as `get_int` reads it; `k` below 1 wraps past its length.
+     let k = i as i32;
+diff --git a/crates/benilla-lua/src/table.rs b/crates/benilla-lua/src/table.rs
+index 13cd64c89..8d662e74c 100644
+--- a/crates/benilla-lua/src/table.rs
++++ b/crates/benilla-lua/src/table.rs
+@@ -77,6 +77,8 @@ pub struct Table {
+     /// is full, which `newkey` answers with a rehash.
+     firstfree: usize,
+     pub meta: Option<TableRef>,
++    /// benilla-octo (ClassicAPI): set by `table.freeze`; no key may be set again.
++    pub frozen: bool,
+     /// 5.0's `flags`: a set bit caches "this metamethod is absent" (`luaT_gettm`).
+     pub flags: u8,
+     /// Cached table-valued `__index` entry when this table is used as a metatable, or
+@@ -213,6 +215,7 @@ impl Table {
+             lsizenode: 0,
+             firstfree: 0,
+             meta: None,
++            frozen: false,
+             flags: 0,
+             index_table: std::cell::Cell::new(NO_INDEX_TABLE),
+             setn: None,
+@@ -236,6 +239,7 @@ impl Table {
+             lsizenode: 0,
+             firstfree: 0,
+             meta: None,
++            frozen: false,
+             flags: 0,
+             index_table: std::cell::Cell::new(NO_INDEX_TABLE),
+             setn: None,
+diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
+index 1fc234b98..798766315 100644
+--- a/crates/benilla-lua/src/vm.rs
++++ b/crates/benilla-lua/src/vm.rs
+@@ -1368,6 +1368,12 @@ impl Vm {
+         Err(self.rt_error("loop in gettable"))
+     }
+ 
++    /// What a frozen table raises.
++    #[cold]
++    pub fn frozen_error(&mut self, verb: &str) -> LuaError {
++        self.rt_error(&format!("attempted to {verb} a frozen table"))
++    }
++
+     /// `luaV_settable`: 5.0 makes the key in a table before it consults `__newindex`.
+     #[cold]
+     #[inline(never)]
+@@ -1382,6 +1388,16 @@ impl Vm {
+         let mut reg = reg;
+         for _ in 0..SETTABLE_TABLES {
+             let tm = match t.unpack() {
++                // A frozen table still hands a key to its `__newindex`.
++                V::Table(tr) if self.heap.table(tr).frozen => {
++                    let meta = self.heap.table(tr).meta;
++                    let newindex = Value::Str(self.names.newindex);
++                    let tm = meta.map_or(Value::Nil, |m| self.heap.table(m).get(newindex));
++                    if tm.is_nil() {
++                        return Err(self.frozen_error("perform indexed assignment on"));
++                    }
++                    tm
++                }
+                 V::Table(tr) => {
+                     let slot = match self.heap.table_mut(tr).slot_for(key) {
+                         Ok(s) => s,
+@@ -3077,7 +3093,7 @@ impl Vm {
+                         let v = r!(a);
+                         let key = kv!(kx);
+                         let tab = self.heap.table_mut(env);
+-                        if tab.meta.is_none() && tab.set_str(key, v).is_ok() {
++                        if tab.meta.is_none() && !tab.frozen && tab.set_str(key, v).is_ok() {
+                             continue;
+                         }
+                         slow!(self.setindex(Value::Table(env), key, v, None))?;
+@@ -3141,7 +3157,9 @@ impl Vm {
+                         let v = rk!(c);
+                         if let Some(tr) = r!(a).as_table() {
+                             let tab = self.heap.table_mut(tr);
+-                            if tab.meta.is_none() {
++                            if tab.frozen {
++                                // `setindex` raises, or calls its `__newindex`.
++                            } else if tab.meta.is_none() {
+                                 if tab.set_str(key, v).is_ok() {
+                                     continue;
+                                 }
+@@ -3161,7 +3179,9 @@ impl Vm {
+                         let v = rk!(c);
+                         if let Some(tr) = r!(a).as_table() {
+                             let tab = self.heap.table_mut(tr);
+-                            if tab.meta.is_none() {
++                            if tab.frozen {
++                                // `setindex` raises, or calls its `__newindex`.
++                            } else if tab.meta.is_none() {
+                                 if tab.set(key, v).is_ok() {
+                                     continue;
+                                 }
+diff --git a/crates/benilla-ui/src/framexml.rs b/crates/benilla-ui/src/framexml.rs
+index 3273cf7e8..2b46eb897 100644
+--- a/crates/benilla-ui/src/framexml.rs
++++ b/crates/benilla-ui/src/framexml.rs
+@@ -303,6 +303,14 @@ impl Templates {
+         out
+     }
+ 
++    /// benilla-octo (ClassicAPI): every template's name and element, by name.
++    pub fn octo_all(&self) -> Vec<(String, String)> {
++        let name = |key: &String, t: &Template| t.element.attr("name").unwrap_or(key).to_string();
++        let mut out: Vec<_> = self.entries.iter().map(|(k, t)| (name(k, t), t.element.tag.clone())).collect();
++        out.sort();
++        out
++    }
++
+     pub fn contains(&self, name: &str) -> bool {
+         self.entries.contains_key(&name.to_ascii_lowercase())
+     }
+diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
+index 08aeda01c..21ff34505 100644
+--- a/crates/benilla-ui/src/script/mod.rs
++++ b/crates/benilla-ui/src/script/mod.rs
+@@ -486,7 +486,7 @@ pub(crate) use simplehtml::{
+ pub use skills::{SkillCall, SkillEntry, SkillLinesNow, SkillSlotWords, SkillWords, SkillsState};
+ pub use social::{FriendInfo, IgnoreInfo, SocialCall, SocialState, WhoInfo};
+ pub use social_read::{SocialAnswer, SocialRead};
+-pub use sound::{MusicRequest, SoundRequest};
++pub use sound::{MusicRequest, OctoBus, OctoSound, OctoSource, SoundRequest};
+ pub use spellbook::{
+     resolve_spell_in_books, BookIds, BookNamed, BookNow, BookSlot, BookSpell, BookTabs, NamedSpell,
+     PetBookState, SpellBookState, SpellCanTargetQuery, SpellSlotView, SpellTabName, SpellTabView,
+diff --git a/crates/benilla-ui/src/script/sound.rs b/crates/benilla-ui/src/script/sound.rs
+index 8df2d601a..1655da597 100644
+--- a/crates/benilla-ui/src/script/sound.rs
++++ b/crates/benilla-ui/src/script/sound.rs
+@@ -22,6 +22,39 @@ pub enum SoundRequest {
+     KitName(String),
+     /// `PlaySoundFile("path")`: a file path, no kit.
+     File(String),
++    /// A play by handle, for the ClassicAPI mod's sound functions.
++    Octo(OctoSound),
++    /// Stop the play of a handle over this many milliseconds.
++    OctoStop(u32, u64),
++}
++
++/// What a play by handle plays.
++#[derive(Clone, Debug, PartialEq)]
++pub enum OctoSource {
++    Kit(u32),
++    Name(String),
++    File(String),
++}
++
++/// The mixer bus of a play by handle.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum OctoBus {
++    Sfx,
++    Master,
++    Music,
++    Ambience,
++}
++
++/// One play by handle.
++#[derive(Clone, Debug, PartialEq)]
++pub struct OctoSound {
++    pub handle: u32,
++    pub source: OctoSource,
++    pub bus: OctoBus,
++    /// Drop the play while the same file sounds, whatever the kit's own flag.
++    pub no_duplicates: bool,
++    /// A scale on the kit's volume.
++    pub volume: Option<f32>,
+ }
+ 
+ /// One queued `PlayMusic` or `StopMusic`, for the app's Lua music slot.
+-- 
+2.98.0
+
