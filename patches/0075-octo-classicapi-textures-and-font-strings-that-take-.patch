@@ -1,0 +1,1230 @@
+From 72f281257fb4fa1a7c9f2be6825a6a5384a43ba2 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 15:18:02 +0100
+Subject: [PATCH] octo/classicapi: textures and font strings that take the
+ mouse, clicks passed on, source locations
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/framexml.rs             |  45 +-
+ crates/benilla-ui/src/loader/mod.rs           |  22 +-
+ crates/benilla-ui/src/loader/octo_xml.rs      |  14 +
+ crates/benilla-ui/src/loader/regions.rs       |  18 +-
+ crates/benilla-ui/src/loader/scripts.rs       |  41 ++
+ crates/benilla-ui/src/script/mod.rs           |   1 +
+ crates/benilla-ui/src/script/model.rs         |  22 +-
+ crates/benilla-ui/src/script/object.rs        |   1 +
+ .../src/script/object/events_regions.rs       |   1 +
+ .../benilla-ui/src/script/object/movable.rs   |   5 +
+ .../src/script/octo_region_input.rs           | 597 ++++++++++++++++++
+ crates/benilla-ui/src/script/pointer.rs       |  86 ++-
+ crates/benilla-ui/src/script/stdlib.rs        |   2 +-
+ crates/benilla-ui/src/script/visibility.rs    |   1 +
+ crates/benilla-ui/src/script/wheel.rs         |  22 +
+ 15 files changed, 845 insertions(+), 33 deletions(-)
+ create mode 100644 crates/benilla-ui/src/script/octo_region_input.rs
+
+diff --git a/crates/benilla-ui/src/framexml.rs b/crates/benilla-ui/src/framexml.rs
+index 72c132304..3273cf7e8 100644
+--- a/crates/benilla-ui/src/framexml.rs
++++ b/crates/benilla-ui/src/framexml.rs
+@@ -16,9 +16,35 @@ pub struct Element {
+     /// The node's own direct text (the reference node's body text at `+0xc`): a handler or
+     /// `<Script>` body.
+     pub body: String,
++    /// benilla-octo (ClassicAPI): where the element was written (`GetSourceLocation`).
++    pub origin: Origin,
+ }
+ 
++/// benilla-octo (ClassicAPI): an element's line, 0 for one built here, and on a template the file
++/// that registered it. No part of what an element says, so any two are equal.
++#[derive(Debug, Clone, Default)]
++pub struct Origin {
++    pub line: u32,
++    pub file: Option<std::sync::Arc<str>>,
++}
++
++impl PartialEq for Origin {
++    fn eq(&self, _: &Self) -> bool {
++        true
++    }
++}
++
++impl Eq for Origin {}
++
+ impl Element {
++    /// benilla-octo (ClassicAPI): the file this element and all under it were written in.
++    pub fn set_file(&mut self, file: &std::sync::Arc<str>) {
++        self.origin.file = Some(file.clone());
++        for c in &mut self.children {
++            c.set_file(file);
++        }
++    }
++
+     /// benilla-octo (ClassicAPI): the same element under another tag (a later client's frame type
+     /// built as its 1.12 kind).
+     pub fn with_tag(&self, tag: &str) -> Element {
+@@ -34,6 +60,7 @@ impl Element {
+             attrs: vec![("inherits".to_string(), name.to_string())],
+             children: Vec::new(),
+             body: String::new(),
++            origin: Origin::default(),
+         }
+     }
+ 
+@@ -246,6 +273,7 @@ impl Templates {
+                     attrs: vec![("inherits".to_string(), part.to_string())],
+                     children: Vec::new(),
+                     body: String::new(),
++                    origin: Origin::default(),
+                 };
+                 for level in self.inherited_levels_dyn(&probe, is_font) {
+                     if !all.iter().any(|l| std::rc::Rc::ptr_eq(l, &level)) {
+@@ -330,6 +358,10 @@ pub fn parse(text: &str) -> Result<ParsedDocument, Error> {
+         Err(e) => return Err(Error::Xml(e)),
+     };
+     let root = doc.root_element();
++    // benilla-octo (ClassicAPI): where each line starts, for the elements' own lines.
++    let starts: Vec<usize> = std::iter::once(0)
++        .chain(doc.input_text().match_indices('\n').map(|(at, _)| at + 1))
++        .collect();
+ 
+     let mut warnings = Vec::new();
+     if !root.tag_name().name().eq_ignore_ascii_case("Ui") {
+@@ -365,9 +397,9 @@ pub fn parse(text: &str) -> Result<ParsedDocument, Error> {
+             }
+         } else if tag.eq_ignore_ascii_case("Font") {
+             // An unnamed one is kept: the loader reports it where the reference does.
+-            items.push(TopLevel::Font(element_from_node(child)));
++            items.push(TopLevel::Font(element_from_node(child, &starts)));
+         } else {
+-            let el = element_from_node(child);
++            let el = element_from_node(child, &starts);
+             // benilla-octo (ClassicAPI): an intrinsic type's definition is a template too.
+             if el.attr_is_true("virtual") || el.attr_is_true("intrinsic") {
+                 // An unnamed one is kept: the loader reports it where the reference does.
+@@ -476,7 +508,7 @@ fn direct_text(node: roxmltree::Node) -> String {
+         .collect()
+ }
+ 
+-fn element_from_node(node: roxmltree::Node) -> Element {
++fn element_from_node(node: roxmltree::Node, starts: &[usize]) -> Element {
+     Element {
+         tag: node.tag_name().name().to_string(),
+         attrs: node
+@@ -490,9 +522,13 @@ fn element_from_node(node: roxmltree::Node) -> Element {
+         children: node
+             .children()
+             .filter(|n| n.is_element())
+-            .map(element_from_node)
++            .map(|n| element_from_node(n, starts))
+             .collect(),
+         body: direct_text(node),
++        origin: Origin {
++            line: starts.partition_point(|&at| at <= node.range().start) as u32,
++            file: None,
++        },
+     }
+ }
+ 
+@@ -505,6 +541,7 @@ pub fn inherits_node(tag: &str, inherits: &str) -> Element {
+         attrs: vec![("inherits".to_string(), inherits.to_string())],
+         children: Vec::new(),
+         body: String::new(),
++        origin: Origin::default(),
+     }
+ }
+ 
+diff --git a/crates/benilla-ui/src/loader/mod.rs b/crates/benilla-ui/src/loader/mod.rs
+index cd485f4c8..c950b92f0 100644
+--- a/crates/benilla-ui/src/loader/mod.rs
++++ b/crates/benilla-ui/src/loader/mod.rs
+@@ -235,6 +235,21 @@ impl Loader<'_> {
+         install_path_under(self.status_root, path)
+     }
+ 
++    /// benilla-octo (ClassicAPI): name `el` as what the next object is built from; the one before.
++    fn octo_source(&self, el: &Element) -> Option<(std::rc::Rc<str>, u32)> {
++        let own;
++        let file = match &el.origin.file {
++            Some(f) => &**f,
++            None => {
++                own = self.status_path(&self.path);
++                &own
++            }
++        };
++        let mut model = self.model();
++        let at = (el.origin.line > 0).then(|| (model.octo_sources.file(file), el.origin.line));
++        std::mem::replace(&mut model.octo_sources.xml, at)
++    }
++
+     /// Mark the loader's `CreateFrame` call, the builder's creation half (`Model::xml_creating`).
+     fn set_xml_creating(&self, on: bool) {
+         self.model().xml_creating = on;
+@@ -539,13 +554,16 @@ impl Loader<'_> {
+             self.report.warnings.push(line.to_string());
+             return;
+         };
++        // benilla-octo (ClassicAPI): a template is built from other files; it keeps its own.
++        let mut octo_el = el.clone();
++        octo_el.set_file(&std::sync::Arc::from(self.status_path(&self.path).as_str()));
+         let model = self.model();
+         let context = model.exec_context.borrow().clone();
+         let registered =
+             model
+                 .framexml_templates
+                 .borrow_mut()
+-                .register(name, el.clone(), context.as_deref());
++                .register(name, octo_el, context.as_deref());
+         drop(model);
+         match registered {
+             framexml::Registration::Refused => {
+@@ -945,8 +963,10 @@ impl Loader<'_> {
+             }
+         };
+         self.set_xml_creating(true);
++        let octo_outer = self.octo_source(raw);
+         let made = create.call::<Table>((el.tag.clone(), resolved_name.clone(), parent.cloned()));
+         self.set_xml_creating(false);
++        self.model().octo_sources.xml = octo_outer;
+         let wrapper: Table = match made {
+             Ok(w) => w,
+             Err(e) => {
+diff --git a/crates/benilla-ui/src/loader/octo_xml.rs b/crates/benilla-ui/src/loader/octo_xml.rs
+index 3ad113d05..d960a6981 100644
+--- a/crates/benilla-ui/src/loader/octo_xml.rs
++++ b/crates/benilla-ui/src/loader/octo_xml.rs
+@@ -132,6 +132,20 @@ pub(super) fn apply_widget_attrs(lua: &mlua::Lua, el: &Element, obj: &Table) {
+             call_flag(lua, obj, method, on);
+         }
+     }
++    for (attr, method) in [
++        ("ignoreParentAlpha", "SetIgnoreParentAlpha"),
++        ("propagateKeyboardInput", "SetPropagateKeyboardInput"),
++        ("readOnly", "SetReadOnly"),
++        ("obeyStepOnDrag", "SetObeyStepOnDrag"),
++        ("hyperlinksEnabled", "SetHyperlinksEnabled"),
++    ] {
++        if let Some(on) = el.attr_bool_opt(attr) {
++            call_flag(lua, obj, method, on);
++        }
++    }
++    if let Some(n) = set("stepsPerPage").and_then(|n| n.trim().parse::<i32>().ok()) {
++        call_flag(lua, obj, "SetStepsPerPage", n);
++    }
+     if let Some(style) = set("fillStyle") {
+         call_flag(lua, obj, "SetFillStyle", style);
+     }
+diff --git a/crates/benilla-ui/src/loader/regions.rs b/crates/benilla-ui/src/loader/regions.rs
+index 7ed04d9e0..6fb28c8c4 100644
+--- a/crates/benilla-ui/src/loader/regions.rs
++++ b/crates/benilla-ui/src/loader/regions.rs
+@@ -97,8 +97,11 @@ impl Loader<'_> {
+         } else {
+             "CreateFontString"
+         };
++        let octo_outer = self.octo_source(raw);
++        let made = wrapper.call_method(method, (rname, Some(level.to_string())));
++        self.model().octo_sources.xml = octo_outer;
+         let region_wrapper: Table =
+-            match wrapper.call_method(method, (rname, Some(level.to_string()))) {
++            match made {
+                 Ok(w) => w,
+                 Err(e) => {
+                     self.report.fault(format!("{dbg}: {method}: {e}"));
+@@ -108,6 +111,8 @@ impl Loader<'_> {
+         // benilla-octo (ClassicAPI): the region's `parentKey` on its frame, and its `mixin`.
+         super::octo_xml::apply_parent_key(self.lua, raw, &region_wrapper, Some(wrapper));
+         super::octo_xml::apply_mixins(self.lua, raw, &region_wrapper);
++        // benilla-octo (ClassicAPI): a region's `<Scripts>`, templates first.
++        let octo_scripts = self.apply_region_scripts(&levels, &region_wrapper, dbg);
+         for node in &levels {
+             if is_texture {
+                 self.load_texture_level(node, &region_wrapper, parent_name, dbg);
+@@ -119,6 +124,17 @@ impl Loader<'_> {
+         if let Err(e) = crate::script::implicit_creation_anchor_lua(self.lua, &region_wrapper) {
+             self.report.fault(format!("{dbg}: implicit anchor: {e}"));
+         }
++        if octo_scripts {
++            if let Ok(mlua::Value::Function(run)) = self
++                .lua()
++                .globals()
++                .get::<mlua::Value>(crate::script::octo_region_input::RUN)
++            {
++                if let Err(e) = run.call::<()>((region_wrapper.clone(), "OnLoad")) {
++                    self.report.fault(format!("{dbg}: OnLoad: {e}"));
++                }
++            }
++        }
+         Some(region_wrapper)
+     }
+ 
+diff --git a/crates/benilla-ui/src/loader/scripts.rs b/crates/benilla-ui/src/loader/scripts.rs
+index 7ab34d570..5b4bb9112 100644
+--- a/crates/benilla-ui/src/loader/scripts.rs
++++ b/crates/benilla-ui/src/loader/scripts.rs
+@@ -109,6 +109,47 @@ impl Loader<'_> {
+         }
+     }
+ 
++    /// benilla-octo (ClassicAPI): the `<Scripts>` of a texture or font string
++    /// (`Frame::RegionScripts::LoadScripts`), each level's in turn. The enter, leave and button
++    /// handlers turn on its mouse and `OnMouseWheel` its wheel, unless `autoEnableInput` is off.
++    /// Whether there were any.
++    pub(super) fn apply_region_scripts(
++        &mut self,
++        levels: &super::Levels<'_>,
++        wrapper: &Table,
++        dbg: &str,
++    ) -> bool {
++        let mut any = false;
++        for level in levels.iter() {
++            for scripts in level.children.iter().filter(|c| c.tag.eq_ignore_ascii_case("Scripts")) {
++                for handler in &scripts.children {
++                    let name = handler.tag.clone();
++                    let known = wrapper
++                        .call_method::<mlua::Value>("HasScript", name.clone())
++                        .is_ok_and(|v| !v.is_nil());
++                    if !known {
++                        continue;
++                    }
++                    any = true;
++                    let func = self.compile_handler(handler, &name, dbg, dbg);
++                    if let Err(e) = wrapper.call_method::<()>("SetScript", (name.clone(), func)) {
++                        self.report.fault(format!("{dbg}: SetScript(\"{name}\"): {e}"));
++                    }
++                    if handler.attr_bool_opt("autoEnableInput") == Some(false) {
++                        continue;
++                    }
++                    let mouse = ["OnEnter", "OnLeave", "OnMouseDown", "OnMouseUp"];
++                    if mouse.iter().any(|k| name.eq_ignore_ascii_case(k)) {
++                        self.call(wrapper, "EnableMouse", true, dbg);
++                    } else if name.eq_ignore_ascii_case("OnMouseWheel") {
++                        self.call(wrapper, "EnableMouseWheel", true, dbg);
++                    }
++                }
++            }
++        }
++        any
++    }
++
+     /// Compile a handler body as the chunk itself, as the reference loads it (`0x704c70`): it takes
+     /// no arguments and reads its frame from `this`, so a `self` in it is an ordinary global. The
+     /// loader reads no other attribute of the element (no `function=`). A body that fails to
+diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
+index cbdeca5c5..ab8140020 100644
+--- a/crates/benilla-ui/src/script/mod.rs
++++ b/crates/benilla-ui/src/script/mod.rs
+@@ -173,6 +173,7 @@ mod model;
+ // benilla-octo: the mods in `mods/`, built into the script host (`octo/mods_build.rs`).
+ #[doc(hidden)]
+ pub(crate) mod octo_draw;
++pub(crate) mod octo_region_input;
+ pub mod octo_mods;
+ mod modelframe;
+ mod mouseover;
+diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
+index 119ca9ddd..eff57438c 100644
+--- a/crates/benilla-ui/src/script/model.rs
++++ b/crates/benilla-ui/src/script/model.rs
+@@ -472,6 +472,18 @@ pub(crate) struct Model {
+     /// whose newest line hangs off the top (`SetInsertMode`), and each slider's
+     /// (`SetObeyStepOnDrag` off, `SetStepsPerPage`).
+     pub(crate) octo_read_only: std::collections::HashSet<FrameHandle>,
++    /// octo/classicapi: what textures and font strings take of the mouse, the ones the motion is
++    /// on, the ones with an `OnShow`/`OnHide` and with an `OnMouseWheel`, the frames that pass
++    /// clicks on, and the press whose release is outstanding ([`super::octo_region_input`]).
++    pub(crate) octo_region_input:
++        std::collections::HashMap<RegionHandle, super::octo_region_input::RegionInput>,
++    pub(crate) octo_region_foci: Vec<RegionHandle>,
++    pub(crate) octo_region_watch: std::collections::HashSet<RegionHandle>,
++    pub(crate) octo_region_wheel: std::collections::HashSet<RegionHandle>,
++    pub(crate) octo_propagate_clicks: std::collections::HashSet<FrameHandle>,
++    pub(crate) octo_press: Option<super::octo_region_input::Press>,
++    pub(crate) octo_press_buttons: std::collections::HashSet<String>,
++    pub(crate) octo_sources: super::octo_region_input::Sources,
+     pub(crate) octo_insert_top: std::collections::HashSet<FrameHandle>,
+     pub(crate) octo_sliders: FastHashMap<FrameHandle, (bool, i8)>,
+     pub(crate) octo_own_alpha_regions: std::collections::HashSet<RegionHandle>,
+@@ -1607,6 +1619,14 @@ impl Model {
+             octo_propagate_keys: Default::default(),
+             octo_links_off: Default::default(),
+             octo_read_only: Default::default(),
++            octo_region_input: Default::default(),
++            octo_region_foci: Vec::new(),
++            octo_region_watch: Default::default(),
++            octo_region_wheel: Default::default(),
++            octo_propagate_clicks: Default::default(),
++            octo_press: None,
++            octo_press_buttons: Default::default(),
++            octo_sources: Default::default(),
+             octo_insert_top: Default::default(),
+             octo_sliders: FastHashMap::default(),
+             octo_own_alpha_regions: Default::default(),
+@@ -2511,7 +2531,7 @@ impl Model {
+     }
+ 
+     /// The region's own shown bit (`+0xc4`): not hidden, and linked to its owner.
+-    fn region_shown_bit(&self, rh: RegionHandle) -> bool {
++    pub(crate) fn region_shown_bit(&self, rh: RegionHandle) -> bool {
+         self.arena.region(rh).is_some_and(|r| !r.detached)
+             && self.region_data.get(&rh).is_none_or(|d| !d.hidden)
+     }
+diff --git a/crates/benilla-ui/src/script/object.rs b/crates/benilla-ui/src/script/object.rs
+index 48e10d9b4..a7e184179 100644
+--- a/crates/benilla-ui/src/script/object.rs
++++ b/crates/benilla-ui/src/script/object.rs
+@@ -1263,6 +1263,7 @@ pub(super) fn create_frame(
+     if frame_kind == FrameKind::Minimap {
+         super::minimap::build_engine_children(lua, h);
+     }
++    super::octo_region_input::note_source(lua, id, true);
+ 
+     // The wrapper exists, published under its name, before the template's `OnLoad` runs inside
+     // this call, so the handler can reach the frame by name.
+diff --git a/crates/benilla-ui/src/script/object/events_regions.rs b/crates/benilla-ui/src/script/object/events_regions.rs
+index 2a9ef7a0b..36b0c1ed1 100644
+--- a/crates/benilla-ui/src/script/object/events_regions.rs
++++ b/crates/benilla-ui/src/script/object/events_regions.rs
+@@ -451,6 +451,7 @@ fn create_region(
+         model.region_id(rh)
+     };
+ 
++    crate::script::octo_region_input::note_source(lua, id, false);
+     let wrapper = region_wrapper(lua, id)?;
+     // `SetName 0x76c650` refuses null or `""` (`0x76c664`), so an empty name leaves it unnamed.
+     if let Some(name) = name.filter(|n| !n.is_empty()) {
+diff --git a/crates/benilla-ui/src/script/object/movable.rs b/crates/benilla-ui/src/script/object/movable.rs
+index 5b66ad5a8..fd3cff5ab 100644
+--- a/crates/benilla-ui/src/script/object/movable.rs
++++ b/crates/benilla-ui/src/script/object/movable.rs
+@@ -36,6 +36,11 @@ pub(crate) struct FrameMove {
+ }
+ 
+ impl FrameMove {
++    /// octo/classicapi: the frame in hand (`IsDragging`).
++    pub(crate) fn octo_frame(&self) -> FrameHandle {
++        self.frame
++    }
++
+     /// The frame being dragged.
+     pub(crate) fn frame(self) -> FrameHandle {
+         self.frame
+diff --git a/crates/benilla-ui/src/script/octo_region_input.rs b/crates/benilla-ui/src/script/octo_region_input.rs
+new file mode 100644
+index 000000000..e9cb618c9
+--- /dev/null
++++ b/crates/benilla-ui/src/script/octo_region_input.rs
+@@ -0,0 +1,597 @@
++//! octo/classicapi: textures and font strings that take the mouse (`frame/RegionInput.cpp`,
++//! `frame/RegionScripts.cpp`), and clicks a frame or a region passes on to the next one under the
++//! cursor (`frame/MouseInput.cpp`). A region stands over the frames of its owner's level and
++//! below, by strata, level, layer and link order. Every walk here answers "nothing to do" while no
++//! addon has used any of it, and the 1.12 path runs as it is.
++
++use mlua::{IntoLua, Lua, MultiValue, Value};
++
++use super::pointer::{frame_contains, point_in_rect};
++use super::{button, event, Model, UiScript};
++use crate::order;
++use crate::widget::{ButtonState, FrameHandle, FrameKind, RegionHandle, RegionKind};
++
++/// What a region takes of the mouse.
++#[derive(Clone, Debug, Default, PartialEq)]
++pub(crate) struct RegionInput {
++    pub(crate) motion: bool,
++    pub(crate) click: bool,
++    pub(crate) wheel: bool,
++    pub(crate) propagates_motion: bool,
++    pub(crate) propagates_clicks: bool,
++    pub(crate) pass: Vec<String>,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum Target {
++    Frame(FrameHandle),
++    Region(RegionHandle),
++}
++
++/// The press whose release is outstanding: a region that took it (`None` once it died), and the
++/// ones the click went on to.
++#[derive(Clone, Debug, Default)]
++pub(crate) struct Press {
++    pub(crate) region: Option<RegionHandle>,
++    pub(crate) by_region: bool,
++    pub(crate) extras: Vec<Target>,
++}
++
++/// Which half of the mouse a walk asks for.
++#[derive(Clone, Copy)]
++pub(crate) enum Half<'a> {
++    Motion,
++    Click(&'a str),
++    Wheel,
++}
++
++/// The Lua side's dispatchers (`ui/lua/regions.lua`).
++pub(crate) const RUN: &str = "__classicapi_region_run";
++const MOUSE: &str = "__classicapi_region_mouse";
++
++fn region_contains(model: &Model, rh: RegionHandle, x: f32, y: f32) -> bool {
++    model.region_draws(rh)
++        && model
++            .region_rect(rh)
++            .is_some_and(|r| point_in_rect(r, x, y))
++        && model
++            .arena
++            .region(rh)
++            .is_some_and(|r| super::clip::inside_clipping(model, r.owner, x, y))
++}
++
++/// The regions under the point that take `half`, top first.
++pub(crate) fn candidates(model: &Model, half: Half<'_>, x: f32, y: f32) -> Vec<RegionHandle> {
++    let mut out: Vec<RegionHandle> = model
++        .octo_region_input
++        .iter()
++        .filter(|(_, s)| match half {
++            Half::Motion => s.motion,
++            Half::Click(b) => s.click && !s.pass.iter().any(|p| p == b),
++            Half::Wheel => s.wheel,
++        })
++        .map(|(rh, _)| *rh)
++        .filter(|rh| region_contains(model, *rh, x, y))
++        .collect();
++    let key = |rh: &RegionHandle| {
++        let r = model.arena.region(*rh)?;
++        let f = model.arena.frame(r.owner)?;
++        Some((
++            f.strata as u8,
++            f.level,
++            r.draw_layer as u8,
++            r.kind == RegionKind::FontString,
++            r.sub_level,
++            r.decl_seq,
++        ))
++    };
++    out.sort_by(|a, b| key(b).cmp(&key(a)));
++    out
++}
++
++/// Whether region `rh` stands over frame `f`: its owner's strata and level are no lower.
++pub(crate) fn above(model: &Model, rh: RegionHandle, f: FrameHandle) -> bool {
++    let of = |h: FrameHandle| model.arena.frame(h).map(|f| (f.strata as u8, f.level));
++    let owner = model.arena.region(rh).and_then(|r| of(r.owner));
++    owner.is_some() && owner >= of(f)
++}
++
++fn region_id(model: &mut Model, rh: RegionHandle) -> u32 {
++    model.region_id(rh)
++}
++
++/// Run region script `script` with `args`; nothing without one.
++pub(crate) fn run(lua: &Lua, rh: RegionHandle, script: &str, args: Vec<Value>) {
++    let Ok(Value::Function(f)) = lua.globals().get::<Value>(RUN) else {
++        return;
++    };
++    let id = {
++        let mut model = lua.app_data_mut::<Model>().expect("model app_data");
++        if model.arena.region(rh).is_none() {
++            return;
++        }
++        region_id(&mut model, rh)
++    };
++    let fired = super::region::region_wrapper(lua, id).and_then(|w| {
++        let mut all = MultiValue::from_vec(args);
++        all.push_front(script.into_lua(lua)?);
++        all.push_front(Value::Table(w));
++        f.call::<()>(all)
++    });
++    if let Err(e) = fired {
++        lua.app_data_mut::<Model>()
++            .expect("model app_data")
++            .record_lua_error(&e);
++    }
++}
++
++/// `GLOBAL_REGION_MOUSE_DOWN` / `_UP` with the frame or region the edge goes to, nil for the world.
++fn announce(lua: &Lua, down: bool, target: Option<Target>, button: &Value) {
++    let Ok(Value::Function(f)) = lua.globals().get::<Value>(MOUSE) else {
++        return;
++    };
++    let wrapper = match target {
++        Some(Target::Region(rh)) => {
++            let id = {
++                let mut model = lua.app_data_mut::<Model>().expect("model app_data");
++                region_id(&mut model, rh)
++            };
++            super::region::region_wrapper(lua, id).ok()
++        }
++        Some(Target::Frame(h)) => {
++            let id = {
++                let mut model = lua.app_data_mut::<Model>().expect("model app_data");
++                let world = model
++                    .arena
++                    .frame(h)
++                    .is_none_or(|f| f.kind == FrameKind::WorldFrame);
++                (!world).then(|| model.frame_id(h))
++            };
++            id.and_then(|id| super::object::frame_wrapper(lua, id).ok())
++        }
++        None => None,
++    };
++    let wrapper = wrapper.map_or(Value::Nil, Value::Table);
++    if let Err(e) = f.call::<()>((down, wrapper, button.clone())) {
++        lua.app_data_mut::<Model>()
++            .expect("model app_data")
++            .record_lua_error(&e);
++    }
++}
++
++/// A press's slot run on `target` outside the engine's own press: its `OnMouseDown`, and a
++/// Button's Down click and pushed look. `at` is the point a Button tests.
++pub(crate) fn press(lua: &Lua, target: Target, button: &str, at: (f32, f32)) {
++    let Ok(btn) = button.into_lua(lua) else { return };
++    let h = match target {
++        Target::Region(rh) => return run(lua, rh, "OnMouseDown", vec![btn]),
++        Target::Frame(h) => h,
++    };
++    let (id, inside) = {
++        let mut model = lua.app_data_mut::<Model>().expect("model app_data");
++        if model.arena.frame(h).is_none() {
++            return;
++        }
++        let inside = button::is_enabled(&model, h)
++            && button::wants_press_visual(&model, h, button)
++            && frame_contains(&model, h, at.0, at.1);
++        (model.frame_id(h), inside)
++    };
++    fire(lua, id, "OnMouseDown", vec![btn]);
++    if !inside {
++        return;
++    }
++    let clicks = {
++        let model = lua.app_data_ref::<Model>().expect("model app_data");
++        button::wants_click(&model, h, &format!("{button}Down"))
++    };
++    if clicks {
++        let _click = super::protected::raise(lua, super::protected::Event::Click);
++        button::click_button(lua, id, button, false);
++    }
++    let mut model = lua.app_data_mut::<Model>().expect("model app_data");
++    button::edge(&mut model, h, ButtonState::on_mouse_down);
++}
++
++/// A release's slot run on `target` the same way: `OnMouseUp` (a region's with whether the cursor
++/// is on it), then a pushed Button's click under the point.
++pub(crate) fn release(lua: &Lua, target: Target, button: &str, at: (f32, f32), over: bool) {
++    let Ok(btn) = button.into_lua(lua) else { return };
++    let h = match target {
++        Target::Region(rh) => {
++            let inside = over || {
++                let model = lua.app_data_ref::<Model>().expect("model app_data");
++                region_contains(&model, rh, at.0, at.1)
++            };
++            return run(lua, rh, "OnMouseUp", vec![btn, Value::Boolean(inside)]);
++        }
++        Target::Frame(h) => h,
++    };
++    let id = {
++        let mut model = lua.app_data_mut::<Model>().expect("model app_data");
++        if model.arena.frame(h).is_none() {
++            return;
++        }
++        model.frame_id(h)
++    };
++    fire(lua, id, "OnMouseUp", vec![btn]);
++    let clicks = {
++        let model = lua.app_data_ref::<Model>().expect("model app_data");
++        let is_button = model.arena.frame(h).is_some_and(|f| {
++            matches!(f.kind_state, crate::widget::KindState::Button(_))
++        });
++        is_button
++            && button::release_may_click(&model, h)
++            && frame_contains(&model, h, at.0, at.1)
++            && button::wants_click(&model, h, &format!("{button}Up"))
++    };
++    if clicks {
++        let _click = super::protected::raise(lua, super::protected::Event::Click);
++        button::click_button(lua, id, button, false);
++    }
++    let mut model = lua.app_data_mut::<Model>().expect("model app_data");
++    button::edge(&mut model, h, ButtonState::on_mouse_up);
++}
++
++fn fire(lua: &Lua, id: u32, script: &str, args: Vec<Value>) {
++    if let Err(e) = event::fire_widget_handler(lua, id, script, args) {
++        lua.app_data_mut::<Model>()
++            .expect("model app_data")
++            .record_lua_error(&e);
++    }
++}
++
++/// A frame's show or hide reaches its shown regions' `OnShow` / `OnHide`.
++pub(super) fn on_visibility(lua: &Lua, h: FrameHandle, visible: bool) {
++    let regions: Vec<RegionHandle> = {
++        let model = lua.app_data_ref::<Model>().expect("model app_data");
++        if model.octo_region_watch.is_empty() {
++            return;
++        }
++        let Some(f) = model.arena.frame(h) else { return };
++        f.regions
++            .iter()
++            .copied()
++            .filter(|rh| model.octo_region_watch.contains(rh) && model.region_shown_bit(*rh))
++            .collect()
++    };
++    let script = if visible { "OnShow" } else { "OnHide" };
++    for rh in regions {
++        run(lua, rh, script, Vec::new());
++    }
++}
++
++impl UiScript {
++    /// Who a click of `button` goes to, top first: each frame that takes clicks and does not let
++    /// the button through, the regions standing over it before it, down to the first that does not
++    /// pass clicks on. `None` while nothing changes the 1.12 rule: the press goes to the hover.
++    pub(super) fn octo_click_targets(&self, x: f32, y: f32, button: &str) -> Option<Vec<Target>> {
++        let model = self.model_ref();
++        if model.octo_click_off.is_empty()
++            && model.octo_motion_off.is_empty()
++            && model.octo_pass_buttons.is_empty()
++            && model.octo_propagate_clicks.is_empty()
++            && model.octo_region_input.is_empty()
++        {
++            return None;
++        }
++        let regions = candidates(&model, Half::Click(button), x, y);
++        let mut next = 0usize;
++        let mut out: Vec<Target> = Vec::new();
++        let sorted = order::mouse_pick_order(&model.arena);
++        loop {
++            let frame = order::hit_test(&sorted, |fh| {
++                !out.contains(&Target::Frame(fh))
++                    && !model.nameplates.vetoes(fh)
++                    && !model.octo_click_off.contains(&fh)
++                    && !model
++                        .octo_pass_buttons
++                        .get(&fh)
++                        .is_some_and(|b| b.iter().any(|b| b == button))
++                    && frame_contains(&model, fh, x, y)
++            });
++            while let Some(&rh) = regions.get(next) {
++                if frame.is_some_and(|f| !above(&model, rh, f)) {
++                    break;
++                }
++                next += 1;
++                out.push(Target::Region(rh));
++                if !model.octo_region_input.get(&rh).is_some_and(|s| s.propagates_clicks) {
++                    return Some(out);
++                }
++            }
++            let Some(f) = frame else { return Some(out) };
++            out.push(Target::Frame(f));
++            if !model.octo_propagate_clicks.contains(&f) || out.len() > 32 {
++                return Some(out);
++            }
++        }
++    }
++
++    /// The motion's holders over and at the frame `hit`: the regions that hold it, and the frame,
++    /// unless a region over it keeps the motion.
++    pub(super) fn octo_region_motion(
++        &self,
++        x: f32,
++        y: f32,
++        hit: Option<FrameHandle>,
++    ) -> (Vec<RegionHandle>, Option<FrameHandle>) {
++        let model = self.model_ref();
++        if model.octo_region_input.is_empty() {
++            return (Vec::new(), hit);
++        }
++        let mut foci = Vec::new();
++        let mut at = hit;
++        let mut kept = hit;
++        let mut passed: Vec<FrameHandle> = Vec::new();
++        let regions = candidates(&model, Half::Motion, x, y);
++        let sorted = order::mouse_pick_order(&model.arena);
++        for rh in regions {
++            // Down to the frame the region stands over; one that keeps the motion ends the walk.
++            while let Some(f) = at.filter(|f| !above(&model, rh, *f)) {
++                if !model.octo_propagate_motion.contains(&f) {
++                    return (foci, kept);
++                }
++                passed.push(f);
++                at = order::hit_test(&sorted, |fh| {
++                    !passed.contains(&fh)
++                        && !model.octo_motion_off.contains(&fh)
++                        && frame_contains(&model, fh, x, y)
++                });
++            }
++            foci.push(rh);
++            if !model.octo_region_input.get(&rh).is_some_and(|s| s.propagates_motion) {
++                // Only frames the motion had already passed keep it.
++                kept = kept.filter(|k| passed.contains(k));
++                break;
++            }
++        }
++        (foci, kept)
++    }
++
++    /// The region foci moved to `now`: `OnLeave` on the ones left, `OnEnter` on the new, each with
++    /// `true` for a move of the mouse.
++    pub(super) fn octo_region_focus(&self, now: Vec<RegionHandle>, entering: bool) {
++        if !entering {
++            let left: Vec<RegionHandle> = {
++                let model = self.model_ref();
++                let gone = |rh: &&RegionHandle| !now.contains(rh);
++                model.octo_region_foci.iter().filter(gone).copied().collect()
++            };
++            self.model_mut().octo_region_foci.retain(|rh| now.contains(rh));
++            for rh in left {
++                run(&self.lua, rh, "OnLeave", vec![Value::Boolean(true)]);
++            }
++            return;
++        }
++        let fresh: Vec<RegionHandle> = {
++            let mut model = self.model_mut();
++            let fresh = now
++                .iter()
++                .copied()
++                .filter(|rh| !model.octo_region_foci.contains(rh))
++                .collect();
++            model.octo_region_foci = now;
++            fresh
++        };
++        for rh in fresh {
++            run(&self.lua, rh, "OnEnter", vec![Value::Boolean(true)]);
++        }
++    }
++
++    /// A press a region takes, or one more button while a region holds a press: answers true, and
++    /// the engine's own press does not run. `targets` is [`Self::octo_click_targets`]'s.
++    pub(super) fn octo_region_press(
++        &mut self,
++        targets: Option<&[Target]>,
++        button: &str,
++        at: (f32, f32),
++    ) -> bool {
++        let held = self.model_ref().octo_press.as_ref().is_some_and(|p| p.by_region);
++        if !held {
++            let Some([Target::Region(rh), rest @ ..]) = targets else {
++                return false;
++            };
++            self.model_mut().octo_press = Some(Press {
++                region: Some(*rh),
++                by_region: true,
++                extras: rest.to_vec(),
++            });
++        }
++        let Some(p) = self.model_ref().octo_press.clone() else { return false };
++        self.model_mut().octo_press_buttons.insert(button.to_string());
++        let first = p.region.map(Target::Region);
++        self.octo_announce(true, first, button);
++        for t in first.into_iter().chain(p.extras) {
++            press(&self.lua, t, button, at);
++        }
++        true
++    }
++
++    /// The release of a press a region took; false when none did.
++    pub(super) fn octo_region_release(&mut self, button: &str, at: (f32, f32)) -> bool {
++        let Some(p) = self.model_ref().octo_press.clone().filter(|p| p.by_region) else {
++            return false;
++        };
++        if !self.model_mut().octo_press_buttons.remove(button) {
++            return false;
++        }
++        let first = p.region.map(Target::Region);
++        self.octo_announce(false, first, button);
++        for t in first.into_iter().chain(p.extras) {
++            release(&self.lua, t, button, at, false);
++        }
++        let mut model = self.model_mut();
++        if model.octo_press_buttons.is_empty() {
++            model.octo_press = None;
++        }
++        true
++    }
++
++    /// The frames and regions a frame's press or release goes on to.
++    pub(super) fn octo_press_extras(&mut self, down: bool, button: &str, at: (f32, f32)) {
++        let Some(p) = self.model_ref().octo_press.clone().filter(|p| !p.by_region) else {
++            return;
++        };
++        for t in p.extras {
++            if down {
++                press(&self.lua, t, button, at);
++            } else {
++                release(&self.lua, t, button, at, false);
++            }
++        }
++    }
++
++    pub(super) fn octo_announce(&self, down: bool, target: Option<Target>, button: &str) {
++        if let Ok(b) = button.into_lua(&self.lua) {
++            announce(&self.lua, down, target, &b);
++        }
++    }
++
++    /// The first region over `frame` (all when `None`) that takes the wheel and has a script for
++    /// it runs it; `from` keeps the place in the walk.
++    pub(super) fn octo_region_wheel(
++        &self,
++        regions: &[RegionHandle],
++        from: &mut usize,
++        frame: Option<FrameHandle>,
++        delta: f64,
++    ) -> bool {
++        while let Some(&rh) = regions.get(*from) {
++            if frame.is_some_and(|f| !above(&self.model_ref(), rh, f)) {
++                return false;
++            }
++            *from += 1;
++            if self.model_ref().octo_region_wheel.contains(&rh) {
++                run(&self.lua, rh, "OnMouseWheel", vec![Value::Number(delta)]);
++                return true;
++            }
++        }
++        false
++    }
++}
++
++/// `FocusEnter` / `FocusExit` (`frame/ScriptedInput.cpp`): what the cursor entering or leaving
++/// the object runs.
++pub(crate) fn focus(lua: &Lua, target: Target, enter: bool, motion: bool) {
++    match target {
++        Target::Region(rh) => {
++            let script = if enter { "OnEnter" } else { "OnLeave" };
++            run(lua, rh, script, vec![Value::Boolean(motion)]);
++        }
++        Target::Frame(h) => {
++            let id = {
++                let mut model = lua.app_data_mut::<Model>().expect("model app_data");
++                if model.arena.frame(h).is_none() {
++                    return;
++                }
++                button::hover_notify_runs(&model, Some(h)).then(|| model.frame_id(h))
++            };
++            if !enter {
++                super::mouseover::leave(lua, h, id);
++            } else if let Some(id) = id {
++                super::mouseover::enter(lua, h, id);
++            }
++        }
++    }
++}
++
++/// The middle of a target's rect, where a scripted click lands.
++pub(crate) fn middle(model: &Model, target: Target) -> (f32, f32) {
++    let r = match target {
++        Target::Region(rh) => model.region_rect(rh),
++        Target::Frame(h) => model.frame_rect(h).map(|r| super::clip::hit_rect(model, h, r)),
++    };
++    r.map_or((0.0, 0.0), |r| {
++        ((r.left + r.right) * 0.5, (r.bottom + r.top) * 0.5)
++    })
++}
++
++/// The motion's holders, top first.
++pub(crate) fn foci(model: &Model) -> Vec<Target> {
++    let frames = model.mouseover.into_iter().chain(model.octo_motion_foci.iter().copied());
++    let mut regions = model.octo_region_foci.iter().copied().peekable();
++    let mut out = Vec::new();
++    for f in frames {
++        while let Some(rh) = regions.next_if(|rh| above(model, *rh, f)) {
++            out.push(Target::Region(rh));
++        }
++        out.push(Target::Frame(f));
++    }
++    out.extend(regions.map(Target::Region));
++    out
++}
++
++/// Where a frame or region came from (`frame/SourceLocation.cpp`): `file:line` of the Lua call,
++/// or of the XML element. The files are kept once each.
++#[derive(Clone, Default)]
++pub(crate) struct Sources {
++    files: std::collections::HashMap<String, std::rc::Rc<str>>,
++    at: std::collections::HashMap<u32, (std::rc::Rc<str>, u32)>,
++    /// The element the loader is building.
++    pub(crate) xml: Option<(std::rc::Rc<str>, u32)>,
++    /// `AddSourceLocationExclude`'s file names, lower case.
++    pub(crate) excludes: Vec<String>,
++}
++
++impl Sources {
++    pub(crate) fn file(&mut self, name: &str) -> std::rc::Rc<str> {
++        if let Some(f) = self.files.get(name) {
++            return f.clone();
++        }
++        let f: std::rc::Rc<str> = name.into();
++        self.files.insert(name.to_string(), f.clone());
++        f
++    }
++
++    pub(crate) fn get(&self, id: u32) -> Option<String> {
++        self.at.get(&id).map(|(f, l)| format!("{f}:{l}"))
++    }
++}
++
++/// Record where object `id` is created: for a frame the Lua caller, else the XML element; for a
++/// region the element first.
++pub(super) fn note_source(lua: &Lua, id: u32, frame: bool) {
++    let (xml, excludes) = {
++        let model = lua.app_data_ref::<Model>().expect("model app_data");
++        (model.octo_sources.xml.clone(), model.octo_sources.excludes.clone())
++    };
++    let caller = if frame || xml.is_none() { caller(lua, &excludes) } else { None };
++    let mut model = lua.app_data_mut::<Model>().expect("model app_data");
++    let at = match caller {
++        Some((file, line)) => (model.octo_sources.file(&file), line),
++        None => match xml {
++            Some(at) => at,
++            None => return,
++        },
++    };
++    model.octo_sources.at.insert(id, at);
++}
++
++/// The nearest Lua level that comes from a file, else the nearest with a line at all.
++fn caller(lua: &Lua, excludes: &[String]) -> Option<(String, u32)> {
++    let mut nearest = None;
++    for level in 0..32 {
++        let found = lua.inspect_stack(level, |d| {
++            let line = d.current_line().and_then(|l| u32::try_from(l).ok())?;
++            let source = d.source().source?.to_string();
++            (line > 0).then_some((source, line))
++        });
++        let Some(found) = found else { break };
++        let Some((source, line)) = found else { continue };
++        // This port's own Lua stands for the DLL's native functions.
++        if source.starts_with("@ClassicAPI\\") {
++            continue;
++        }
++        let base = source.rsplit(['\\', '/']).next().unwrap_or("");
++        if excludes.iter().any(|e| base.eq_ignore_ascii_case(e)) {
++            continue;
++        }
++        let name = super::stdlib::chunk_id(&source);
++        if source.starts_with('@') {
++            return Some((name, line));
++        }
++        nearest.get_or_insert((name, line));
++    }
++    nearest
++}
+diff --git a/crates/benilla-ui/src/script/pointer.rs b/crates/benilla-ui/src/script/pointer.rs
+index a94911cac..205e5739a 100644
+--- a/crates/benilla-ui/src/script/pointer.rs
++++ b/crates/benilla-ui/src/script/pointer.rs
+@@ -244,6 +244,7 @@ impl UiScript {
+             // current mouseover are all unchanged, and no capture, drag, minimap blip, or focused
+             // editbox can react to the move, the hover walk would produce the identical frame.
+             if model.hover_cache == Some(key)
++                && model.octo_region_input.is_empty()
+                 && model.minimap_blip.is_none()
+                 && model.mouse_capture.is_none()
+                 && model.slider_drag.is_none()
+@@ -263,6 +264,9 @@ impl UiScript {
+         // A drag-active EditBox extends its selection on every move (`0x77a860`).
+         editbox::drag_update(&self.lua, x, y);
+         let (new_handle, minimap_missed) = self.hover_walk(x, y);
++        // octo/classicapi: textures and font strings that take the motion, over the frame.
++        let (octo_foci, new_handle) = self.octo_region_motion(x, y, new_handle);
++        let octo_under = octo_foci.first().copied();
+         let new_id = new_handle.and_then(|h| self.model_ref().frame_to_id.get(&h).copied());
+         // The Minimap's probe runs in the sweep, ahead of the leave and the enter.
+         if minimap_missed {
+@@ -363,6 +367,7 @@ impl UiScript {
+                 super::mouseover::leave(&self.lua, h, script);
+             }
+         }
++        self.octo_region_focus(octo_foci.clone(), false);
+         let ids = |hs: Vec<FrameHandle>| -> Vec<(FrameHandle, Option<u32>)> {
+             let model = self.model_ref();
+             hs.into_iter()
+@@ -383,30 +388,13 @@ impl UiScript {
+                 super::mouseover::enter(&self.lua, h, id);
+             }
+         }
+-        new_id
+-    }
+-
+-    /// octo/classicapi (`frame/MouseInput.cpp`): the top frame under the cursor that takes a click
+-    /// of `button`, whatever holds the motion. `None` while no frame has its clicks or motion off
+-    /// or lets a button through: the press then goes to the hover, as ever.
+-    fn octo_click_target(&self, x: f32, y: f32, button: &str) -> Option<Option<FrameHandle>> {
+-        let model = self.model_ref();
+-        if model.octo_click_off.is_empty()
+-            && model.octo_motion_off.is_empty()
+-            && model.octo_pass_buttons.is_empty()
+-        {
+-            return None;
+-        }
+-        let sorted = order::mouse_pick_order(&model.arena);
+-        Some(order::hit_test(&sorted, |fh| {
+-            !model.nameplates.vetoes(fh)
+-                && !model.octo_click_off.contains(&fh)
+-                && !model
+-                    .octo_pass_buttons
+-                    .get(&fh)
+-                    .is_some_and(|b| b.iter().any(|b| b == button))
+-                && frame_contains(&model, fh, x, y)
+-        }))
++        self.octo_region_focus(octo_foci, true);
++        // A region that keeps the motion covers what is under it, as its frame would.
++        new_id.or_else(|| {
++            let model = self.model_ref();
++            let owner = model.arena.region(octo_under?)?.owner;
++            model.frame_to_id.get(&owner).copied()
++        })
+     }
+ 
+     /// octo/classicapi: the later clients' motion propagation. While the hovered frame passes
+@@ -644,7 +632,24 @@ impl UiScript {
+             }
+         }
+         let hit_id = self.hit_test(x, y);
+-        let octo_click = down.then(|| self.octo_click_target(x, y, button)).flatten();
++        // octo/classicapi: who the click goes to, when an addon changed that.
++        let octo_targets = down.then(|| self.octo_click_targets(x, y, button)).flatten();
++        let free = {
++            let model = self.model_ref();
++            model.mouse_down_on.is_empty() && model.moving.is_none() && !relative_mode
++        };
++        if down && free && self.octo_region_press(octo_targets.as_deref(), button, (x, y)) {
++            self.model_mut().cursor_pos = (x, y);
++            return PointerTarget::Ui;
++        }
++        if !down && self.octo_region_release(button, (x, y)) {
++            self.model_mut().cursor_pos = (x, y);
++            return PointerTarget::Ui;
++        }
++        let octo_click = octo_targets.as_ref().map(|t| match t.first() {
++            Some(super::octo_region_input::Target::Frame(h)) => Some(*h),
++            _ => None,
++        });
+         // ── The press target: the capture, else the hover ──────────────────────────────────────
+         //
+         // The press handler `0x7662c0` takes `root+0x80` first (`0x76637f`) and the hover
+@@ -713,6 +718,22 @@ impl UiScript {
+             self.world_frame_slot(button, true);
+             return PointerTarget::World;
+         }
++        if down {
++            let mut model = self.model_mut();
++            let extras = match octo_targets {
++                Some(t) if t.len() > 1 && model.mouse_down_on.is_empty() => t[1..].to_vec(),
++                _ => Vec::new(),
++            };
++            if !extras.is_empty() {
++                model.octo_press = Some(super::octo_region_input::Press {
++                    region: None,
++                    by_region: false,
++                    extras,
++                });
++            } else if model.mouse_down_on.is_empty() {
++                model.octo_press = None;
++            }
++        }
+         let press_id: Option<u32> =
+             press_target.and_then(|h| self.model_ref().frame_to_id.get(&h).copied());
+         // ── The raise, first ────────────────────────────────────────────────────────────────────
+@@ -910,6 +931,13 @@ impl UiScript {
+         // 1 (`0x76c08f`) before the `OnMouseUp` leg (`0x76c099`). So a drag release fires no
+         // `OnMouseUp`; a release of a button the frame does not drag, or of a drag that never
+         // started, still does.
++        // octo/classicapi: GLOBAL_REGION_MOUSE_DOWN / _UP ahead of the frame's own script.
++        {
++            let id = if down { press_id } else { captured_id };
++            let h = id.and_then(|id| self.model_ref().id_to_frame.get(&id).copied());
++            let target = h.map(super::octo_region_input::Target::Frame);
++            self.octo_announce(down, target, button);
++        }
+         if down {
+             if let Some(id) = press_id {
+                 if let Err(e) =
+@@ -966,6 +994,14 @@ impl UiScript {
+         if let Some(h) = released {
+             self.release_slot(h, button, (x, y), now, &btn);
+         }
++        // octo/classicapi: then the frames and regions the click goes on to.
++        self.octo_press_extras(down, button, (x, y));
++        if !down {
++            let mut model = self.model_mut();
++            if model.mouse_down_on.is_empty() && model.octo_press_buttons.is_empty() {
++                model.octo_press = None;
++            }
++        }
+         // The event is the frame's it went to, the press's target (the capture, else the hover,
+         // `0x76637f`) or the release's capture (`0x76642b`), not the frame under the cursor. The
+         // world frame's slot runs its `OnMouseDown` without consuming (`0x483c40`), then the
+diff --git a/crates/benilla-ui/src/script/stdlib.rs b/crates/benilla-ui/src/script/stdlib.rs
+index 8a2c64fd3..c84fc0426 100644
+--- a/crates/benilla-ui/src/script/stdlib.rs
++++ b/crates/benilla-ui/src/script/stdlib.rs
+@@ -894,7 +894,7 @@ impl TimeWriter<'_> {
+ /// `luaO_chunkid` (`0x6f5c40`), for `debugstack`'s `short_src`. An `@` name longer than
+ /// [`CHUNKID_KEEP`] keeps only its tail behind `"..."`, so a long addon path loses the `\AddOns\`
+ /// that corpus libraries search for.
+-fn chunk_id(source: &str) -> String {
++pub(super) fn chunk_id(source: &str) -> String {
+     if let Some(rest) = source.strip_prefix('=') {
+         // A `=name` chunk is taken verbatim, clipped to the buffer from the front.
+         return rest.chars().take(LUA_IDSIZE - 1).collect();
+diff --git a/crates/benilla-ui/src/script/visibility.rs b/crates/benilla-ui/src/script/visibility.rs
+index 486782790..fbb5af920 100644
+--- a/crates/benilla-ui/src/script/visibility.rs
++++ b/crates/benilla-ui/src/script/visibility.rs
+@@ -297,6 +297,7 @@ fn notify(lua: &Lua, h: FrameHandle, visible: bool) {
+     }
+     super::editbox::visibility_focus(lua, h, visible);
+     super::messageframe::on_visibility(lua, h, visible);
++    super::octo_region_input::on_visibility(lua, h, visible);
+ }
+ 
+ /// Open or close a frame's load window: the pre-load hook's `+0x114 = 1` (`0x7697c2`) and the
+diff --git a/crates/benilla-ui/src/script/wheel.rs b/crates/benilla-ui/src/script/wheel.rs
+index 7e6754a3d..46e59052a 100644
+--- a/crates/benilla-ui/src/script/wheel.rs
++++ b/crates/benilla-ui/src/script/wheel.rs
+@@ -65,7 +65,26 @@ impl UiScript {
+         world_binds: bool,
+     ) -> WheelWalk {
+         let order = walk_order(&self.model_ref());
++        // octo/classicapi: textures and font strings that take the wheel, each before the frames
++        // it stands over.
++        let octo_regions = {
++            use super::octo_region_input::{candidates, Half};
++            let model = self.model_ref();
++            if model.octo_region_input.is_empty() {
++                Vec::new()
++            } else {
++                candidates(&model, Half::Wheel, x, y)
++            }
++        };
++        let mut octo_next = 0usize;
++        let octo_sign = if delta >= 0.0 { 1.0 } else { -1.0 };
+         for fh in order {
++            if octo_next < octo_regions.len()
++                && frame_contains(&self.model_ref(), fh, x, y)
++                && self.octo_region_wheel(&octo_regions, &mut octo_next, Some(fh), octo_sign)
++            {
++                return WheelWalk::Frame;
++            }
+             let (id, world) = {
+                 let model = self.model_ref();
+                 if !frame_contains(&model, fh, x, y) {
+@@ -102,6 +121,9 @@ impl UiScript {
+                 }
+             }
+         }
++        if self.octo_region_wheel(&octo_regions, &mut octo_next, None, octo_sign) {
++            return WheelWalk::Frame;
++        }
+         WheelWalk::Declined
+     }
+ }
+-- 
+2.98.0
+
