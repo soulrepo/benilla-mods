@@ -96,7 +96,8 @@ test("NP_PreserveGreaterDemonAutocast: a Doomguard's reaction is kept and given 
     function() check_eq("passive kept", GetCVar("NP_DoomguardAutocastData"), "9:100663296") PetAggressiveMode() return 0.4 end,
     function() check_eq("aggressive takes its place", GetCVar("NP_DoomguardAutocastData"), "7:100663298") end,
     gm_at("pet", ".die"),
-    until_(function() return not UnitExists("pet") or UnitIsDead("pet") end, 5),
+    -- The dead wolf goes first: the next possession is told by a pet that is there again.
+    until_(function() return not UnitExists("pet") end, 15, "the first pet is gone"),
     wait(1),
     function() ClearTarget() SetCVar("NP_DoomguardAutocastData", "3:3238002695,9:100663296") end,
     target_mob(),
