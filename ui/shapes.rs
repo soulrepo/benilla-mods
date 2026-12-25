@@ -3,7 +3,7 @@
 //! and moved corners (`texture/Transform.cpp`). `lua/shapes.lua` checks the arguments; the core
 //! draws them (`script/octo_draw.rs`).
 
-use mlua::{Lua, Table, Value};
+use mlua::{Lua, ObjectLike, Table, Value};
 
 use crate::layout::Point;
 use crate::order::ZTarget;
@@ -136,6 +136,36 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
                 })
             },
         )?,
+    )?;
+    // __classicapi_alpha_gradient(fontString[, true]) → start, length; -1, 0 unset; `true` clears it.
+    g.set(
+        "__classicapi_alpha_gradient",
+        lua.create_function(|lua, (t, clear): (Table, Option<bool>)| {
+            let rh = region_handle_of(lua, &t)?;
+            let mut model = lua.app_data_mut::<Model>().expect("model app_data");
+            let Some(d) = model.region_data.get_mut(&rh) else {
+                return Ok((-1.0, 0.0));
+            };
+            let was = d.alpha_gradient;
+            if clear == Some(true) && was.is_some() {
+                d.alpha_gradient = None;
+                model.paint_dirty_regions.push(rh);
+            }
+            Ok(was.unwrap_or((-1.0, 0.0)))
+        })?,
+    )?;
+    // __classicapi_wrapped_width(fontString) → the widest line it is laid out in.
+    g.set(
+        "__classicapi_wrapped_width",
+        lua.create_function(|lua, t: Table| {
+            t.call_method::<Value>("GetStringWidth", ())?; // measures a stale one
+            let rh = region_handle_of(lua, &t)?;
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            let d = model.region_data.get(&rh);
+            Ok(d.filter(|d| d.text.as_deref().is_some_and(|t| !t.is_empty()))
+                .and_then(|d| d.measured)
+                .map_or(0.0, |m| m.w))
+        })?,
     )?;
     // __classicapi_line_template(line, names)
     g.set(

@@ -354,3 +354,27 @@ for _, kind in ipairs({ "Frame", "Button", "CheckButton", "EditBox", "ScrollFram
         m.CreateLine, m.CreateMaskTexture = create_line, create_mask
     end
 end
+
+-- ── FontString: the fading reveal and the wrapped width ─────────────────────────────────────
+
+local str = getmetatable(host:CreateFontString()).__index
+local stockGradient = str.SetAlphaGradient
+local GRADIENT = "Usage: local isWithinText = self:SetAlphaGradient(start, length)"
+local function int_arg(v)
+    if v == nil then error(GRADIENT, 3) end
+    v = tonumber(v)
+    if not (v and v >= -2147483648 and v <= 2147483647) then
+        error("outside of expected range -2147483648 to 2147483647 - " .. GRADIENT, 3)
+    end
+    return v < 0 and math.ceil(v) or math.floor(v)
+end
+function str.SetAlphaGradient(self, start, length)
+    start, length = int_arg(start), int_arg(length)
+    if length < 1 then
+        error(label(self) .. ":SetAlphaGradient(): length must be greater than 0", 2)
+    end
+    return stockGradient(self, start, length) and true or false
+end
+function str.GetAlphaGradient(self) return __classicapi_alpha_gradient(self) end
+function str.ClearAlphaGradient(self) __classicapi_alpha_gradient(self, true) end
+function str.GetWrappedWidth(self) return __classicapi_wrapped_width(self) end

@@ -76,6 +76,28 @@ test("shaped textures", {
         check_eq("reset", ({ at:GetTexCoord() })[8], 1)
         check_eq("still its atlas", at:GetAtlas(), "shape-test")
         at:Hide()
+        -- Text: an indent, the wrapped width, the reveal.
+        local text = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        text:SetPoint("BOTTOM", 60, 10) text:SetWidth(120) text:SetJustifyH("LEFT")
+        text:SetText("One two three four five six seven eight nine ten")
+        check_eq("indent off", text:GetIndentedWordWrap(), nil)
+        local lines = text:GetNumLines()
+        text:SetIndentedWordWrap(true)
+        check_eq("indent on", text:GetIndentedWordWrap(), 1)
+        local w = text:GetWrappedWidth()
+        check("wrapped", w > 40 and w <= 121 and text:GetStringWidth() > w, w)
+        check_eq("no reveal", text:GetAlphaGradient(), -1)
+        check_eq("within", text:SetAlphaGradient(4, 9), true)
+        check_eq("reveal", ({ text:GetAlphaGradient() })[2], 9)
+        text:ClearAlphaGradient()
+        check_eq("cleared", text:GetAlphaGradient(), -1)
+        check("no length", not pcall(text.SetAlphaGradient, text, 0, 0))
+        local font = CreateFont("ShapeTestFont")
+        font:CopyFontObject(GameFontNormal)
+        font:SetIndentedWordWrap(true)
+        local follows = f:CreateFontString()
+        follows:SetFontObject(font)
+        check_eq("from its font", follows:GetIndentedWordWrap(), 1)
         return 1
     end,
     function(c) Screenshot() return 1 end,

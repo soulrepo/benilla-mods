@@ -1,0 +1,771 @@
+From ff997ac717043845c7c72932dea3cb4ce108ec75 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 15:49:39 +0100
+Subject: [PATCH] octo/classicapi: indented word wrap
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/combat_text/mod.rs     |  1 +
+ crates/benilla-app/src/game_tip.rs            |  1 +
+ crates/benilla-app/src/nameplates.rs          |  1 +
+ crates/benilla-app/src/perf/hud.rs            |  1 +
+ .../benilla-app/src/ui_script/extract/mod.rs  |  3 ++
+ .../benilla-app/src/ui_script/extract/text.rs |  2 ++
+ crates/benilla-app/src/ui_text/engine/mod.rs  |  4 +++
+ .../benilla-app/src/ui_text/layout/measure.rs |  4 +++
+ crates/benilla-app/src/ui_text/layout/mod.rs  | 13 ++++++--
+ crates/benilla-app/src/ui_text/layout/wrap.rs | 11 ++++++-
+ .../src/ui_text/layout/wrap_laws.rs           |  1 +
+ crates/benilla-app/src/ui_text/measurer.rs    |  3 ++
+ crates/benilla-app/src/ui_text/mod.rs         |  5 +++
+ .../benilla-ui/src/script/editbox/relayout.rs |  1 +
+ crates/benilla-ui/src/script/editbox/seam.rs  |  3 ++
+ crates/benilla-ui/src/script/extract.rs       |  7 ++++
+ crates/benilla-ui/src/script/font.rs          | 28 ++++++++++++++++
+ crates/benilla-ui/src/script/font_block.rs    | 32 +++++++++++++++++++
+ crates/benilla-ui/src/script/layout.rs        |  1 +
+ .../benilla-ui/src/script/messageframe/mod.rs |  8 +++++
+ crates/benilla-ui/src/script/region.rs        |  2 +-
+ .../src/script/tests/reference_surface.rs     |  2 +-
+ crates/benilla-ui/src/script/types.rs         | 18 ++++++++++-
+ 23 files changed, 145 insertions(+), 7 deletions(-)
+
+diff --git a/crates/benilla-app/src/combat_text/mod.rs b/crates/benilla-app/src/combat_text/mod.rs
+index 9f69de8d5..b24b1817a 100644
+--- a/crates/benilla-app/src/combat_text/mod.rs
++++ b/crates/benilla-app/src/combat_text/mod.rs
+@@ -290,6 +290,7 @@ pub(crate) fn float_combat_text(
+                 outline: Outline::None,
+                 monochrome: false,
+                 spacing: 0.0, // one line
++                indented: false,
+                 shadow_x: 0.0,
+                 alpha_gradient: None,
+                 non_space_wrap: false,
+diff --git a/crates/benilla-app/src/game_tip.rs b/crates/benilla-app/src/game_tip.rs
+index d33d0cd6a..6414f29f2 100644
+--- a/crates/benilla-app/src/game_tip.rs
++++ b/crates/benilla-app/src/game_tip.rs
+@@ -205,6 +205,7 @@ pub(crate) fn tip_glyphs(
+         outline: Outline::None,
+         monochrome: false,
+         spacing: p.spacing,
++        indented: false,
+         // A set shadow seeds each row's pen (`0x5cddb1`); the layout is built at the first draw
+         // (`0x5cd6a0`), after `0x5c27a0` has set it.
+         shadow_x: p.shadow.x,
+diff --git a/crates/benilla-app/src/nameplates.rs b/crates/benilla-app/src/nameplates.rs
+index 27f7ec31d..f8d92320e 100644
+--- a/crates/benilla-app/src/nameplates.rs
++++ b/crates/benilla-app/src/nameplates.rs
+@@ -356,6 +356,7 @@ fn build_name_mesh(atlas: &mut UiFontAtlas, lines: &[String], font: Option<&str>
+                 outline: Outline::None,
+                 monochrome: false,
+                 spacing: 0.0, // one line
++                indented: false,
+                 shadow_x: 0.0,
+                 alpha_gradient: None,
+                 non_space_wrap: false,
+diff --git a/crates/benilla-app/src/perf/hud.rs b/crates/benilla-app/src/perf/hud.rs
+index 89c59ec99..e5b7a94e0 100644
+--- a/crates/benilla-app/src/perf/hud.rs
++++ b/crates/benilla-app/src/perf/hud.rs
+@@ -203,6 +203,7 @@ pub(super) fn pill_quads(
+                 outline: Outline::None,
+                 monochrome: false,
+                 spacing: 0.0,
++                indented: false,
+                 shadow_x: 0.0,
+                 alpha_gradient: None,
+                 non_space_wrap: false,
+diff --git a/crates/benilla-app/src/ui_script/extract/mod.rs b/crates/benilla-app/src/ui_script/extract/mod.rs
+index 03b8dc3b4..259960b63 100644
+--- a/crates/benilla-app/src/ui_script/extract/mod.rs
++++ b/crates/benilla-app/src/ui_script/extract/mod.rs
+@@ -720,6 +720,7 @@ pub(super) fn tick_script(
+                                 outline: r.outline, // the outline biases the stepped width
+                                 monochrome: false,
+                                 spacing: 0.0, // the gap moves rows, never counts them
++                                indented: r.indented,
+                                 // The drawn shadow seeds each row, as the draw's does.
+                                 shadow_x: r.shadow_x * s * r.scale,
+                                 alpha_gradient: None,
+@@ -2265,6 +2266,7 @@ fn convert_entry_whole(
+             outline,
+             monochrome,
+             spacing,
++            indented,
+             alpha_gradient,
+             world_seat,
+             edit_line,
+@@ -2290,6 +2292,7 @@ fn convert_entry_whole(
+                     outline: *outline,
+                     monochrome: *monochrome,
+                     spacing: *spacing,
++                    indented: *indented,
+                     alpha_gradient: *alpha_gradient,
+                     world_seat: *world_seat,
+                     edit_line: *edit_line,
+diff --git a/crates/benilla-app/src/ui_script/extract/text.rs b/crates/benilla-app/src/ui_script/extract/text.rs
+index 1dc310a52..e090121c7 100644
+--- a/crates/benilla-app/src/ui_script/extract/text.rs
++++ b/crates/benilla-app/src/ui_script/extract/text.rs
+@@ -28,6 +28,7 @@ pub(super) struct TextStyle<'a> {
+     pub monochrome: bool,
+     /// The gap between lines, frame-local, scaled like the font height.
+     pub spacing: f32,
++    pub indented: bool,
+     pub alpha_gradient: Option<(f32, f32)>,
+     /// The V-plate's name and level, seated on the plate's device-snapped overlay, not the UI grid.
+     pub world_seat: bool,
+@@ -94,6 +95,7 @@ pub(super) fn emit(
+         outline: style.outline,
+         monochrome: style.monochrome,
+         spacing: style.spacing * host.scale * host.font_scale,
++        indented: style.indented,
+         // A set shadow seeds each row's pen at its drawn offset (`0x5cddb1`, `0x7726a4`).
+         shadow_x: style
+             .shadow
+diff --git a/crates/benilla-app/src/ui_text/engine/mod.rs b/crates/benilla-app/src/ui_text/engine/mod.rs
+index 593f9be28..4e458d4ba 100644
+--- a/crates/benilla-app/src/ui_text/engine/mod.rs
++++ b/crates/benilla-app/src/ui_text/engine/mod.rs
+@@ -1022,6 +1022,7 @@ mod line_law_tests {
+                     outline,
+                     monochrome: false,
+                     spacing: 0.0,
++                    indented: false,
+                     shadow_x: 0.0,
+                     alpha_gradient: None,
+                     non_space_wrap: false,
+@@ -1073,6 +1074,7 @@ mod line_law_tests {
+             outline: Outline::None,
+             monochrome: false,
+             spacing: 0.0,
++            indented: false,
+             shadow_x: 0.0,
+             alpha_gradient: None,
+             non_space_wrap: false,
+@@ -1109,6 +1111,7 @@ mod line_law_tests {
+                 outline: Outline::None,
+                 monochrome: false,
+                 spacing: 0.0,
++                indented: false,
+                 shadow_x: 0.0,
+                 alpha_gradient: None,
+                 non_space_wrap: false,
+@@ -1783,6 +1786,7 @@ mod ppem_tests {
+             outline: benilla_ui::script::Outline::None,
+             monochrome: false,
+             spacing: 0.0,
++            indented: false,
+             shadow_x: 0.0,
+             alpha_gradient: None,
+             non_space_wrap: false,
+diff --git a/crates/benilla-app/src/ui_text/layout/measure.rs b/crates/benilla-app/src/ui_text/layout/measure.rs
+index e1894065b..e7c087b0f 100644
+--- a/crates/benilla-app/src/ui_text/layout/measure.rs
++++ b/crates/benilla-app/src/ui_text/layout/measure.rs
+@@ -33,6 +33,8 @@ pub(super) struct Resolved {
+     /// x offset ([`FontSpec::shadow_x`], [`shadow_px`]), as the line builder is handed both
+     /// (`0x5cddb1`, `0x5c7470` @`0x5c749d`–`0x5c74f2`).
+     pub(super) seed: f32,
++    /// benilla-octo (ClassicAPI): what the lines after the first are in by, in device px.
++    pub(super) indent: f32,
+ }
+ 
+ /// `n` lines' height, `n·S + (n−1)·gap` (`0x5c2070`); 0 for none.
+@@ -57,6 +59,7 @@ pub(super) fn resolve(e: &mut TextEngine, font: &FontSpec) -> Resolved {
+         gap: super::line_gap(font.spacing, e.dpi()),
+         lead,
+         seed: lead + shadow_px(font.shadow_x, e.dpi()),
++        indent: if font.indented { 15.0 } else { 0.0 },
+     }
+ }
+ 
+@@ -247,6 +250,7 @@ pub(super) fn wrap_lines(
+     wrap::wrap_text(
+         lines,
+         row_limit(max_width, e.dpi()),
++        r.indent,
+         non_space_wrap,
+         max_rows,
+         &mut EnginePricer::new(e, r),
+diff --git a/crates/benilla-app/src/ui_text/layout/mod.rs b/crates/benilla-app/src/ui_text/layout/mod.rs
+index 49660f760..a0ab12716 100644
+--- a/crates/benilla-app/src/ui_text/layout/mod.rs
++++ b/crates/benilla-app/src/ui_text/layout/mod.rs
+@@ -71,6 +71,9 @@ pub(crate) struct FontSpec<'a> {
+     /// The gap between lines in logical px, scaled like [`Self::height`]; the line step adds it
+     /// rounded up to a whole device pixel ([`line_gap`]).
+     pub spacing: f32,
++    /// benilla-octo (ClassicAPI, `text/IndentedWordWrap.cpp`): every line after the first wraps
++    /// 15 device pixels narrower, a left or right one drawn as far in.
++    pub indented: bool,
+     /// The drawn shadow's x offset in this spec's px, 0 for none: it seeds each laid-out row's pen
+     /// (`0x5cddb1` passes it whenever a shadow is set, `0x5cd650`), so it moves the wrap and the
+     /// justify. The draw scales it with the frame (`0x7726a4`: `[fs+0x108]·[fs+0x7c]`).
+@@ -279,7 +282,7 @@ fn layout_text_quads_inner(
+     // `SetAlphaGradient`'s character index counts drawn characters, markup stripped; it trails the
+     // engine's source count by at most the newline count, a frame or two on the reveal's tail.
+     let mut char_index: usize = 0;
+-    for (line, next) in &render_lines {
++    for (row, (line, next)) in render_lines.iter().enumerate() {
+         // First pass: lay the line at origin 0.
+         let mut pending: Vec<PendingGlyph> = Vec::new();
+         // The line's link x-ranges, one per link: a link's runs are contiguous.
+@@ -342,10 +345,11 @@ fn layout_text_quads_inner(
+         // builder's width (`0x5c7470` → `0x5cddf9`), not the pen's: the seed, and the last glyph
+         // at its ink when nothing follows it in the source line.
+         let line_width = measure::row_width(e, r, line, *next);
++        let indent = if row > 0 { r.indent / dpi } else { 0.0 };
+         let origin_x = match justify.h {
+-            JustifyH::Left => rect.min.x,
++            JustifyH::Left => rect.min.x + indent,
+             JustifyH::Center => rect.min.x + (rect.width() - line_width) * 0.5,
+-            JustifyH::Right => rect.max.x - line_width,
++            JustifyH::Right => rect.max.x - line_width - indent,
+         };
+         // The line's rounded device anchors; `thick_rise` (logical px) rounds with the baseline.
+         let origin_dev_x = (origin_x * dpi).round();
+@@ -488,6 +492,7 @@ mod measure_fits_render {
+             outline: Outline::None,
+             monochrome: false,
+             spacing: 0.0,
++            indented: false,
+             shadow_x: 0.0,
+             alpha_gradient: None,
+             non_space_wrap: false,
+@@ -1068,6 +1073,7 @@ mod ellipsis_cost {
+             outline: Outline::None,
+             monochrome: false,
+             spacing: 0.0,
++            indented: false,
+             shadow_x: 0.0,
+             alpha_gradient: None,
+             non_space_wrap: false,
+@@ -1130,6 +1136,7 @@ fn a_name_laid_out_again() {
+         outline: Outline::Normal,
+         monochrome: false,
+         spacing: 0.0,
++        indented: false,
+         shadow_x: 0.0,
+         alpha_gradient: None,
+         non_space_wrap: false,
+diff --git a/crates/benilla-app/src/ui_text/layout/wrap.rs b/crates/benilla-app/src/ui_text/layout/wrap.rs
+index 939c628a4..53cbeeddd 100644
+--- a/crates/benilla-app/src/ui_text/layout/wrap.rs
++++ b/crates/benilla-app/src/ui_text/layout/wrap.rs
+@@ -172,6 +172,7 @@ impl<'a> Text<'a> {
+ pub(super) fn wrap_text<P: RowPricer>(
+     lines: &[Vec<ColorRun>],
+     limit: f32,
++    indent: f32,
+     non_space_wrap: bool,
+     max_rows: usize,
+     pricer: &mut P,
+@@ -182,6 +183,8 @@ pub(super) fn wrap_text<P: RowPricer>(
+     let mut bailed_at = None;
+     let mut start = 0usize;
+     while rows.len() < max_rows {
++        // benilla-octo (ClassicAPI): an indented text's lines after the first are narrower.
++        let limit = if rows.is_empty() { limit } else { limit - indent };
+         let Some((first, ..)) = text.at(start) else {
+             break;
+         };
+@@ -308,7 +311,7 @@ mod wrap_tests {
+         max_rows: usize,
+         pricer: &mut P,
+     ) -> Vec<Row> {
+-        wrap_text(lines, limit, nsw, max_rows, pricer).rows
++        wrap_text(lines, limit, 0.0, nsw, max_rows, pricer).rows
+     }
+ 
+     fn line(text: &str) -> Vec<ColorRun> {
+@@ -357,6 +360,12 @@ mod wrap_tests {
+         assert!(rows.iter().all(|r| r.chars().count() <= 12));
+     }
+ 
++    #[test]
++    fn an_indent_narrows_the_lines_after_the_first() {
++        let rows = wrap_text(&[line("aa bb cc dd")], 5.0, 2.0, true, usize::MAX, &mut Units::default());
++        assert_eq!(texts(&rows.rows), ["aa bb", "cc", "dd"]);
++    }
++
+     #[test]
+     fn short_line_stays_single() {
+         assert_eq!(wrap("Buy now", 100.0), ["Buy now"]);
+diff --git a/crates/benilla-app/src/ui_text/layout/wrap_laws.rs b/crates/benilla-app/src/ui_text/layout/wrap_laws.rs
+index 4d61dc06f..6baaa8eb2 100644
+--- a/crates/benilla-app/src/ui_text/layout/wrap_laws.rs
++++ b/crates/benilla-app/src/ui_text/layout/wrap_laws.rs
+@@ -12,6 +12,7 @@ fn spec(non_space_wrap: bool, max_lines: u32) -> FontSpec<'static> {
+         outline: Outline::None,
+         monochrome: false,
+         spacing: 0.0,
++        indented: false,
+         shadow_x: 0.0,
+         alpha_gradient: None,
+         non_space_wrap,
+diff --git a/crates/benilla-app/src/ui_text/measurer.rs b/crates/benilla-app/src/ui_text/measurer.rs
+index 829ccd2b2..91a6bd81e 100644
+--- a/crates/benilla-app/src/ui_text/measurer.rs
++++ b/crates/benilla-app/src/ui_text/measurer.rs
+@@ -52,6 +52,7 @@ fn request_spec(r: &MeasureRequest, rs: f32) -> super::FontSpec<'_> {
+         monochrome: false,
+         // The gap between wrapped lines, scaled as the height is (`0x5c2070`).
+         spacing: r.spacing * rs,
++        indented: r.indented,
+         // The drawn rows' seed rides the frame scale, as the draw's does (`0x7726a4`).
+         shadow_x: r.shadow_x * rs,
+         alpha_gradient: None, // alpha never changes metrics
+@@ -104,6 +105,7 @@ pub(crate) fn editbox_advances(
+         monochrome: false,
+         // A multiline box's row pitch adds the gap (`0x77d161`).
+         spacing: req.spacing * seam * req.scale,
++        indented: req.indented,
+         // The draw's row seed, at the box's drawn scale.
+         shadow_x: req.shadow_x * seam * req.scale,
+         alpha_gradient: None, // alpha never changes metrics
+@@ -326,6 +328,7 @@ mod tests {
+             wrap_width: wrap,
+             outline: benilla_ui::script::Outline::None,
+             spacing: 0.0,
++            indented: false,
+             shadow_x: 0.0,
+             non_space_wrap: false,
+             max_lines: 0,
+diff --git a/crates/benilla-app/src/ui_text/mod.rs b/crates/benilla-app/src/ui_text/mod.rs
+index 18aa4b04d..7cbe4690e 100644
+--- a/crates/benilla-app/src/ui_text/mod.rs
++++ b/crates/benilla-app/src/ui_text/mod.rs
+@@ -118,6 +118,7 @@ struct Remembered {
+     outline: Outline,
+     /// The line gap moves the fit, so it moves the answer.
+     spacing: f32,
++    indented: bool,
+     /// So do the flag that stops the fit walk and the line limit.
+     non_space_wrap: bool,
+     max_lines: u32,
+@@ -150,6 +151,7 @@ impl EllipsisMemo {
+             && e.height == font.height
+             && e.outline == font.outline
+             && e.spacing.to_bits() == font.spacing.to_bits()
++            && e.indented == font.indented
+             && e.non_space_wrap == font.non_space_wrap
+             && e.max_lines == font.max_lines)
+             .then_some(&e.display)
+@@ -177,6 +179,7 @@ impl EllipsisMemo {
+                 height: font.height,
+                 outline: font.outline,
+                 spacing: font.spacing,
++                indented: font.indented,
+                 non_space_wrap: font.non_space_wrap,
+                 max_lines: font.max_lines,
+                 display,
+@@ -203,6 +206,7 @@ mod ellipsis_memo_tests {
+             outline,
+             monochrome: false,
+             spacing: 0.0,
++            indented: false,
+             shadow_x: 0.0,
+             alpha_gradient: None,
+             non_space_wrap: false,
+@@ -398,6 +402,7 @@ mod ellipsis_gate_tests {
+             outline: Outline::None,
+             monochrome: false,
+             spacing: 0.0,
++            indented: false,
+             shadow_x: 0.0,
+             alpha_gradient: None,
+             non_space_wrap: false,
+diff --git a/crates/benilla-ui/src/script/editbox/relayout.rs b/crates/benilla-ui/src/script/editbox/relayout.rs
+index 452d925ab..1b45565c9 100644
+--- a/crates/benilla-ui/src/script/editbox/relayout.rs
++++ b/crates/benilla-ui/src/script/editbox/relayout.rs
+@@ -233,6 +233,7 @@ pub(super) fn line_height(lua: &Lua, h: FrameHandle, rh: RegionHandle) -> Option
+             outline: d.outline,
+             // One line has no gap: `0x5c2070` charges `(N−1)·gap`.
+             spacing: d.line_gap(),
++            indented: false,
+             shadow_x: d.shadow_x(model.layout_units()),
+             // One unwrapped line: neither moves its height.
+             non_space_wrap: false,
+diff --git a/crates/benilla-ui/src/script/editbox/seam.rs b/crates/benilla-ui/src/script/editbox/seam.rs
+index bf2d5e63f..3a2ff70d0 100644
+--- a/crates/benilla-ui/src/script/editbox/seam.rs
++++ b/crates/benilla-ui/src/script/editbox/seam.rs
+@@ -173,6 +173,7 @@ fn stale_advances(
+     let outline = d.map(|d| d.outline).unwrap_or_default();
+     // A multi-line box steps its rows by the font height plus the gap (`0x77d133`-`0x77d161`).
+     let spacing = d.map_or(0.0, super::super::RegionData::line_gap);
++    let indented = d.is_some_and(|d| d.indented);
+     let shadow_x = d.map_or(0.0, |d| d.shadow_x(model.layout_units()));
+     // The host measures at the drawn raster size, so the advances land on the drawn glyphs.
+     let scale = model
+@@ -196,6 +197,7 @@ fn stale_advances(
+     height.map(f32::to_bits).hash(&mut hasher);
+     (outline as u8).hash(&mut hasher);
+     spacing.to_bits().hash(&mut hasher);
++    indented.hash(&mut hasher);
+     shadow_x.to_bits().hash(&mut hasher);
+     wrap_width.map(f32::to_bits).hash(&mut hasher);
+     scale.to_bits().hash(&mut hasher);
+@@ -218,6 +220,7 @@ fn stale_advances(
+         height,
+         outline,
+         spacing,
++        indented,
+         shadow_x,
+         scale,
+         text: display,
+diff --git a/crates/benilla-ui/src/script/extract.rs b/crates/benilla-ui/src/script/extract.rs
+index b98046383..05e6df484 100644
+--- a/crates/benilla-ui/src/script/extract.rs
++++ b/crates/benilla-ui/src/script/extract.rs
+@@ -474,6 +474,7 @@ fn eval_paint_target(
+                             outline: data.outline,
+                             monochrome: data.monochrome,
+                             spacing,
++                            indented: data.indented,
+                             alpha_gradient: data.alpha_gradient,
+                             world_seat: owner
+                                 .is_some_and(|o| super::nameplate::is_world_seated(model, o)),
+@@ -761,6 +762,7 @@ impl<'a> QuadSink<'a> {
+         outline: crate::script::Outline,
+         monochrome: bool,
+         spacing: f32,
++        indented: bool,
+         alpha_gradient: Option<(f32, f32)>,
+         world_seat: bool,
+         edit_line: bool,
+@@ -792,6 +794,7 @@ impl<'a> QuadSink<'a> {
+                 outline: dst_outline,
+                 monochrome: dst_mono,
+                 spacing: dst_spacing,
++                indented: dst_indented,
+                 alpha_gradient: dst_ag,
+                 world_seat: dst_ws,
+                 edit_line: dst_el,
+@@ -811,6 +814,7 @@ impl<'a> QuadSink<'a> {
+                 *dst_outline = outline;
+                 *dst_mono = monochrome;
+                 *dst_spacing = spacing;
++                *dst_indented = indented;
+                 *dst_ag = alpha_gradient;
+                 *dst_ws = world_seat;
+                 *dst_el = edit_line;
+@@ -832,6 +836,7 @@ impl<'a> QuadSink<'a> {
+                 outline,
+                 monochrome,
+                 spacing,
++                indented,
+                 alpha_gradient,
+                 world_seat,
+                 edit_line,
+@@ -863,6 +868,7 @@ impl<'a> QuadSink<'a> {
+                     outline,
+                     monochrome,
+                     spacing,
++                    indented,
+                     alpha_gradient,
+                     world_seat,
+                     edit_line,
+@@ -2190,6 +2196,7 @@ impl UiScript {
+                                 data.outline,
+                                 data.monochrome,
+                                 spacing,
++                                data.indented,
+                                 data.alpha_gradient,
+                                 // The owner's property: an addon's strings on a plate slide with
+                                 // it.
+diff --git a/crates/benilla-ui/src/script/font.rs b/crates/benilla-ui/src/script/font.rs
+index 068a6174b..535e07c9f 100644
+--- a/crates/benilla-ui/src/script/font.rs
++++ b/crates/benilla-ui/src/script/font.rs
+@@ -318,6 +318,11 @@ fn apply(d: &mut RegionData, fo: &FontObject, groups: FontMask) {
+             d.spacing = sp;
+         }
+     }
++    if g.has(FontMask::INDENTED) {
++        if let Some(on) = fo.indented {
++            d.indented = on;
++        }
++    }
+ }
+ 
+ /// The groups whose value `fo` has set: what a block written whole holds.
+@@ -329,6 +334,7 @@ fn held(fo: &FontObject) -> FontMask {
+         (FontMask::COLOR, fo.color.is_some()),
+         (FontMask::SHADOW, fo.shadow.is_some()),
+         (FontMask::SPACING, fo.spacing.is_some()),
++        (FontMask::INDENTED, fo.indented.is_some()),
+     ] {
+         if on {
+             m.set(g);
+@@ -369,6 +375,7 @@ fn differs(a: &FontObject, b: &FontObject, groups: FontMask) -> FontMask {
+             FontMask::SPACING,
+             close(a.spacing.map(Len::Script), b.spacing.map(Len::Script)),
+         ),
++        (FontMask::INDENTED, a.indented == b.indented),
+     ] {
+         if groups.has(g) && !eq {
+             m.set(g);
+@@ -397,6 +404,9 @@ fn copy_groups(dst: &mut FontObject, src: &FontObject, groups: FontMask) {
+     if groups.has(FontMask::SPACING) {
+         dst.spacing = src.spacing;
+     }
++    if groups.has(FontMask::INDENTED) {
++        dst.indented = src.indented;
++    }
+ }
+ 
+ /// The groups of `wrote` a write stores and holds anew: those whose value differs, and those not
+@@ -944,6 +954,24 @@ pub(super) fn install_shared(lua: &Lua, m: &Table, resolve: ResolveFont) -> mlua
+         })?,
+     )?;
+ 
++    // benilla-octo (ClassicAPI, fontstring/IndentedWordWrap.cpp): 1 or nil.
++    m.set(
++        "SetIndentedWordWrap",
++        lua.create_function(move |lua, (this, mut args): (Table, MultiValue)| {
++            let id = resolve(lua, &this, &mut args)?;
++            let on = crate::script::binding_abi::bool_or_default(args.front(), true);
++            edit(lua, id, FontMask::INDENTED, |fo| fo.indented = Some(on));
++            Ok(())
++        })?,
++    )?;
++    m.set(
++        "GetIndentedWordWrap",
++        lua.create_function(move |lua, (this, mut args): (Table, MultiValue)| {
++            let on = read(lua, resolve(lua, &this, &mut args)?).indented.unwrap_or(false);
++            Ok(on.then_some(1i64))
++        })?,
++    )?;
++
+     // ── justification ───────────────────────────────────────────────────────────────────────
+     // Parsing is [`crate::justify`]'s, shared with the FontString pair: `SStrCmpI` over the whole
+     // string, no trim. `None` means the font does not specify the axis (inheritance), not a
+diff --git a/crates/benilla-ui/src/script/font_block.rs b/crates/benilla-ui/src/script/font_block.rs
+index a98ea3cb2..ea965ebdc 100644
+--- a/crates/benilla-ui/src/script/font_block.rs
++++ b/crates/benilla-ui/src/script/font_block.rs
+@@ -594,6 +594,38 @@ pub(super) fn install(
+             Ok(model.layout_units().round_trip(spacing))
+         })?,
+     )?;
++    // benilla-octo (ClassicAPI, fontstring/IndentedWordWrap.cpp): 1 or nil.
++    m.set(
++        "SetIndentedWordWrap",
++        lua.create_function(move |lua, (this, args): (Table, mlua::MultiValue)| {
++            let on = crate::script::binding_abi::bool_or_default(args.front(), true);
++            let rh = resolve(lua, &this)?;
++            let changed = {
++                let mut model = lua.app_data_mut::<Model>().expect("model");
++                let d = model.region_data.entry(rh).or_default();
++                let changed = d.indented != on;
++                d.indented = on;
++                d.font_mask.clear(super::FontMask::INDENTED);
++                model.touch_measure(rh);
++                if changed && kind == FontKind::FontString {
++                    model.clear_region_valid(rh);
++                }
++                changed
++            };
++            match on_font_change.filter(|_| changed) {
++                Some(notify) => notify(lua, &this),
++                None => Ok(()),
++            }
++        })?,
++    )?;
++    m.set(
++        "GetIndentedWordWrap",
++        lua.create_function(move |lua, this: Table| {
++            let rh = resolve(lua, &this)?;
++            let model = lua.app_data_ref::<Model>().expect("model");
++            Ok(model.region_data.get(&rh).is_some_and(|d| d.indented).then_some(1i64))
++        })?,
++    )?;
+ 
+     Ok(())
+ }
+diff --git a/crates/benilla-ui/src/script/layout.rs b/crates/benilla-ui/src/script/layout.rs
+index aaa35695a..e2a186c26 100644
+--- a/crates/benilla-ui/src/script/layout.rs
++++ b/crates/benilla-ui/src/script/layout.rs
+@@ -2991,6 +2991,7 @@ pub(super) fn measure_request_at(
+         wrap_width,
+         outline,
+         spacing,
++        indented: model.region_data.get(&rh).is_some_and(|d| d.indented),
+         shadow_x,
+         non_space_wrap,
+         max_lines,
+diff --git a/crates/benilla-ui/src/script/messageframe/mod.rs b/crates/benilla-ui/src/script/messageframe/mod.rs
+index dd9a7d862..fff9f5310 100644
+--- a/crates/benilla-ui/src/script/messageframe/mod.rs
++++ b/crates/benilla-ui/src/script/messageframe/mod.rs
+@@ -263,6 +263,8 @@ pub(super) struct MessageFont {
+     pub(super) justify_h: JustifyH,
+     /// The font's spacing as set, a negative included (`+0x50`).
+     pub(super) spacing: f32,
++    /// benilla-octo (ClassicAPI): `SetIndentedWordWrap`.
++    pub(super) indented: bool,
+ }
+ 
+ /// `0x766750`: a length snapped to whole pixels, here of the 768-tall root grid, the device pixel
+@@ -442,6 +444,7 @@ impl UiScript {
+                 monochrome: d.monochrome,
+                 justify_h: d.justify.paint_h(),
+                 spacing: d.spacing,
++                indented: d.indented,
+             })
+             .unwrap_or(MessageFont {
+                 path: None,
+@@ -451,6 +454,7 @@ impl UiScript {
+                 monochrome: false,
+                 justify_h: crate::justify::Justify::default().paint_h(),
+                 spacing: 0.0,
++                indented: false,
+             })
+     }
+ 
+@@ -504,6 +508,7 @@ impl UiScript {
+         font.path.hash(&mut hasher);
+         font.height.map(f32::to_bits).hash(&mut hasher);
+         font.spacing.to_bits().hash(&mut hasher);
++        font.indented.hash(&mut hasher);
+         (font.outline as u8).hash(&mut hasher);
+         hasher.finish()
+     }
+@@ -555,6 +560,7 @@ impl UiScript {
+                     .map(f32::to_bits)
+                     .hash(&mut h);
+                 wrap_width.to_bits().hash(&mut h);
++                font_d.is_some_and(|d| d.indented).hash(&mut h);
+                 (font_d.map_or_else(Outline::default, |d| d.outline) as u8).hash(&mut h);
+                 font_d
+                     .and_then(|d| d.font_shadow)
+@@ -593,6 +599,7 @@ impl UiScript {
+                     font: font.path.clone(),
+                     height: font.height,
+                     wrap_width,
++                    indented: font.indented,
+                     outline: font.outline,
+                     shadow_x: font
+                         .shadow
+@@ -786,6 +793,7 @@ impl UiScript {
+                 font.monochrome,
+                 // The line string's own field, clamped; the host snaps it.
+                 font.spacing.max(0.0),
++                font.indented,
+                 None,
+                 false, // interface, not world
+                 false,
+diff --git a/crates/benilla-ui/src/script/region.rs b/crates/benilla-ui/src/script/region.rs
+index 6a549b759..5634c2c74 100644
+--- a/crates/benilla-ui/src/script/region.rs
++++ b/crates/benilla-ui/src/script/region.rs
+@@ -770,7 +770,7 @@ fn install_region_methods(lua: &Lua) -> mlua::Result<()> {
+         }
+         // benilla-octo (ClassicAPI, fontstring/WordWrap.cpp): 4.3.4's word-wrap pair, FontString only.
+         if key == REG_FONTSTRING_METHODS {
+-            for name in ["SetWordWrap", "CanWordWrap"] {
++            for name in ["SetWordWrap", "CanWordWrap", "SetIndentedWordWrap", "GetIndentedWordWrap"] {
+                 let f: Value = m.get(name)?;
+                 leaf.set(name, f)?;
+             }
+diff --git a/crates/benilla-ui/src/script/tests/reference_surface.rs b/crates/benilla-ui/src/script/tests/reference_surface.rs
+index 4cc2fceeb..36bd3f6e8 100644
+--- a/crates/benilla-ui/src/script/tests/reference_surface.rs
++++ b/crates/benilla-ui/src/script/tests/reference_surface.rs
+@@ -1485,7 +1485,7 @@ fn every_installed_region_method_lands_in_a_leaf() {
+     known.extend(TEXTURE_ONLY_METHODS);
+     known.extend(FONTSTRING_ONLY_METHODS);
+     // benilla-octo: ClassicAPI's word-wrap pair, added to the FontString leaf in `region.rs`.
+-    known.extend(["SetWordWrap", "CanWordWrap"]);
++    known.extend(["SetWordWrap", "CanWordWrap", "SetIndentedWordWrap", "GetIndentedWordWrap"]);
+ 
+     let mut orphans: Vec<String> = Vec::new();
+     for pair in full.pairs::<String, mlua::Value>() {
+diff --git a/crates/benilla-ui/src/script/types.rs b/crates/benilla-ui/src/script/types.rs
+index 20c9725d0..0847ed6e1 100644
+--- a/crates/benilla-ui/src/script/types.rs
++++ b/crates/benilla-ui/src/script/types.rs
+@@ -185,6 +185,9 @@ pub enum QuadContent {
+         /// The gap between lines in logical px, never negative: the line step is the font height
+         /// plus this, rounded up to a whole device pixel (`LayoutLines` `0x5cdc20`).
+         spacing: f32,
++        /// benilla-octo (ClassicAPI, text/IndentedWordWrap.cpp): lines after the first are 15
++        /// pixels in.
++        indented: bool,
+         /// `SetAlphaGradient`: before `start` opaque, the next `length` characters fading from 1
+         /// to 0, the rest invisible.
+         alpha_gradient: Option<(f32, f32)>,
+@@ -379,6 +382,8 @@ pub struct FontObject {
+     pub justify: Option<crate::justify::Justify>,
+     /// The gap between lines (`spacing=`, `SetSpacing`), stored as given (`+0x50`).
+     pub spacing: Option<f32>,
++    /// benilla-octo (ClassicAPI): `SetIndentedWordWrap`, `indented=`.
++    pub indented: Option<bool>,
+ }
+ 
+ /// One entry of [`UiScript::extract`](super::UiScript::extract)'s render list, in the client's
+@@ -553,6 +558,8 @@ pub(crate) struct RegionData {
+     /// stores it raw (`0x79fb40`). A line string reads it through [`Self::line_gap`]; the plain
+     /// message frame's pitch reads it raw (`0x785f06`).
+     pub(crate) spacing: f32,
++    /// benilla-octo (ClassicAPI): `SetIndentedWordWrap`.
++    pub(crate) indented: bool,
+     /// The host-measured size of a FontString with no explicit height.
+     pub(crate) measured: Option<MeasuredText>,
+ }
+@@ -576,7 +583,9 @@ impl FontMask {
+     pub(crate) const SHADOW: FontMask = FontMask(0x8);
+     /// The line spacing (`0x7708fd`).
+     pub(crate) const SPACING: FontMask = FontMask(0x10);
+-    pub(crate) const ALL: FontMask = FontMask(0x1f);
++    /// benilla-octo (ClassicAPI): the indent of wrapped lines.
++    pub(crate) const INDENTED: FontMask = FontMask(0x20);
++    pub(crate) const ALL: FontMask = FontMask(0x3f);
+     pub(crate) const NONE: FontMask = FontMask(0);
+ 
+     /// Whether every bit of `g` is set.
+@@ -760,6 +769,7 @@ impl RegionData {
+         self.font_shadow.map(|s| s.offset[0]).hash(&mut hasher);
+         // The flag moves the wrap and `maxLines` the cut text the height is measured from.
+         self.non_space_wrap.hash(&mut hasher);
++        self.indented.hash(&mut hasher);
+         self.shown_max_lines().hash(&mut hasher);
+         scale.to_bits().hash(&mut hasher);
+         hasher.finish()
+@@ -781,6 +791,8 @@ pub struct EditBoxAdvanceRequest {
+     /// The gap between a multiline box's rows, in frame-local units: the row pitch is the height
+     /// plus it (`0x77d133`-`0x77d161`).
+     pub spacing: f32,
++    /// benilla-octo (ClassicAPI): lines after the first are 15 pixels in.
++    pub indented: bool,
+     /// The shadow's x offset in UI units, 0 for none: it seeds each drawn row's pen.
+     pub shadow_x: f32,
+     /// The box's `effective_scale`. The host measures at `height × scale × seam` but divides by
+@@ -838,6 +850,8 @@ pub struct MeasureRequest {
+     /// The gap between wrapped lines in frame-local units ([`RegionData::line_gap`]), scaled like
+     /// the height: the measure is `N·S + (N−1)·gap` (`0x5c2070`).
+     pub spacing: f32,
++    /// benilla-octo (ClassicAPI): lines after the first are 15 pixels in.
++    pub indented: bool,
+     /// The shadow's x offset in UI units, 0 for none: `GetStringWidth` seeds its line with it,
+     /// unscaled by the frame (`0x772890` hands `[fs+0x108]` to the kernel as it is).
+     pub shadow_x: f32,
+@@ -868,6 +882,8 @@ pub struct LineMeasureRequest {
+     /// The frame's inner width: already scale-multiplied, unlike `height`, the font's own size.
+     pub wrap_width: f32,
+     pub outline: Outline,
++    /// benilla-octo (ClassicAPI): lines after the first are 15 pixels in.
++    pub indented: bool,
+     /// The font's shadow x offset in UI units, 0 for none: it seeds each drawn row's pen.
+     pub shadow_x: f32,
+     /// As for [`MeasureRequest::scale`].
+-- 
+2.98.0
+
