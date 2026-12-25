@@ -1,0 +1,407 @@
+From 6a2d8315d0b6a3d4d5f4d76a41ee548fb6ba6760 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 15:00:07 +0100
+Subject: [PATCH] octo/classicapi: a frame's alpha under its parent's, keys
+ passed on, links switched off
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/extract.rs       |   8 +-
+ crates/benilla-ui/src/script/hyperlink.rs     |  14 +-
+ crates/benilla-ui/src/script/keyboard.rs      |  12 +-
+ crates/benilla-ui/src/script/model.rs         |  17 +++
+ crates/benilla-ui/src/script/nameplate.rs     |   1 +
+ .../src/script/object/frame_state.rs          |   4 +-
+ crates/benilla-ui/src/widget/mod.rs           |   6 +
+ crates/benilla-ui/src/widget/propagation.rs   | 132 +++++++++++++++++-
+ 8 files changed, 183 insertions(+), 11 deletions(-)
+
+diff --git a/crates/benilla-ui/src/script/extract.rs b/crates/benilla-ui/src/script/extract.rs
+index 4382bbc69..ef5fcda74 100644
+--- a/crates/benilla-ui/src/script/extract.rs
++++ b/crates/benilla-ui/src/script/extract.rs
+@@ -404,7 +404,7 @@ fn eval_paint_target(
+                 return SingleTarget::NeedsFull;
+             };
+             let region_tex = data.tex.id();
+-            let alpha = owner_frame.map_or(1.0, |f| crate::color::alpha_f32(f.alpha))
++            let alpha = owner_frame.map_or(1.0, |f| model.octo_owner_alpha(rh, f.alpha))
+                 * data.alpha.map_or(1.0, crate::color::alpha_f32);
+             if !is_text && data.tex_coord_modifies_rect {
+                 rect = rect.map(|r| modified_rect(r, data.tex_coords));
+@@ -530,7 +530,7 @@ fn eval_paint_target(
+                                 .map(|g| g.vertex_colors()),
+                             blend: drawn_blend(
+                                 data.blend,
+-                                owner_frame.map_or(1.0, |f| crate::color::alpha_f32(f.alpha)),
++                                owner_frame.map_or(1.0, |f| model.octo_owner_alpha(rh, f.alpha)),
+                                 data.alpha.map_or(1.0, crate::color::alpha_f32),
+                                 data.vertex_color.map(crate::color::Rgba8::to_f32),
+                                 data.gradient.map(|g| g.vertex_colors()),
+@@ -2066,7 +2066,7 @@ impl UiScript {
+                         }
+                         // One hop (region combine `0x772180`): the region's alpha times its
+                         // owner's byte, which `SetAlpha 0x76a690` already carries down the tree.
+-                        let alpha = owner_frame.map_or(1.0, |f| crate::color::alpha_f32(f.alpha))
++                        let alpha = owner_frame.map_or(1.0, |f| model.octo_owner_alpha(rh, f.alpha))
+                             * data.alpha.map_or(1.0, crate::color::alpha_f32);
+                         if !is_text && data.tex_coord_modifies_rect {
+                             rect = rect.map(|r| modified_rect(r, data.tex_coords));
+@@ -2247,7 +2247,7 @@ impl UiScript {
+                                     .map(|g| g.vertex_colors()),
+                                 drawn_blend(
+                                     data.blend,
+-                                    owner_frame.map_or(1.0, |f| crate::color::alpha_f32(f.alpha)),
++                                    owner_frame.map_or(1.0, |f| model.octo_owner_alpha(rh, f.alpha)),
+                                     data.alpha.map_or(1.0, crate::color::alpha_f32),
+                                     data.vertex_color.map(crate::color::Rgba8::to_f32),
+                                     data.gradient.map(|g| g.vertex_colors()),
+diff --git a/crates/benilla-ui/src/script/hyperlink.rs b/crates/benilla-ui/src/script/hyperlink.rs
+index 801c9f8dd..6771fde6b 100644
+--- a/crates/benilla-ui/src/script/hyperlink.rs
++++ b/crates/benilla-ui/src/script/hyperlink.rs
+@@ -57,7 +57,9 @@ pub(super) fn hover(lua: &Lua, h: FrameHandle, enter: bool) -> bool {
+     } else {
+         "OnHyperlinkLeave"
+     };
+-    fire(lua, owner, script, &[&link]);
++    if !(enter && octo_links_off(lua, owner)) {
++        fire(lua, owner, script, &[&link]);
++    }
+     true
+ }
+ 
+@@ -68,10 +70,18 @@ pub(super) fn click(lua: &Lua, h: FrameHandle, button: &str) -> bool {
+     else {
+         return false;
+     };
+-    fire(lua, owner, "OnHyperlinkClick", &[&link, &text, button]);
++    if !octo_links_off(lua, owner) {
++        fire(lua, owner, "OnHyperlinkClick", &[&link, &text, button]);
++    }
+     true
+ }
+ 
++/// octo/classicapi: `SetHyperlinksEnabled(false)` holds back the enter and the click.
++fn octo_links_off(lua: &Lua, owner: FrameHandle) -> bool {
++    let model = lua.app_data_ref::<Model>().expect("model");
++    model.octo_links_off.contains(&owner)
++}
++
+ fn fire(lua: &Lua, owner: FrameHandle, script: &str, args: &[&str]) {
+     let id = {
+         let mut model = lua.app_data_mut::<Model>().expect("model");
+diff --git a/crates/benilla-ui/src/script/keyboard.rs b/crates/benilla-ui/src/script/keyboard.rs
+index 65d40dd67..31cec2977 100644
+--- a/crates/benilla-ui/src/script/keyboard.rs
++++ b/crates/benilla-ui/src/script/keyboard.rs
+@@ -136,6 +136,12 @@ fn frame_takes(lua: &Lua, h: FrameHandle, channel: Channel, arg: &str) -> bool {
+     false
+ }
+ 
++/// octo/classicapi: whether the frame that took an input lets it go on (`FrameOnChar_h`).
++fn octo_propagates(lua: &Lua, h: FrameHandle) -> bool {
++    let model = lua.app_data_ref::<Model>().expect("model app_data");
++    model.octo_propagate_keys.contains(&h)
++}
++
+ /// The char walk (`0x765df0`): whether a frame or a box took the character.
+ fn walk_char(lua: &Lua, text: &str) -> bool {
+     let order = {
+@@ -147,7 +153,7 @@ fn walk_char(lua: &Lua, text: &str) -> bool {
+             if super::editbox::takes_event(lua, h) && super::editbox::char_input(lua, text) {
+                 return true;
+             }
+-        } else if frame_takes(lua, h, Channel::Char, text) {
++        } else if frame_takes(lua, h, Channel::Char, text) && !octo_propagates(lua, h) {
+             return true;
+         }
+     }
+@@ -165,11 +171,11 @@ fn walk_key(lua: &Lua, key: &str) -> KeyWalk {
+             if box_declines(lua, h, key) || !super::editbox::takes_event(lua, h) {
+                 continue;
+             }
+-            if super::editbox::key_input(lua, key) {
++            if super::editbox::key_input(lua, key) && !octo_propagates(lua, h) {
+                 remember(lua, key, h);
+                 return KeyWalk::Box;
+             }
+-        } else if frame_takes(lua, h, Channel::KeyDown, key) {
++        } else if frame_takes(lua, h, Channel::KeyDown, key) && !octo_propagates(lua, h) {
+             return KeyWalk::Frame;
+         }
+     }
+diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
+index 0a5d14598..a16d572aa 100644
+--- a/crates/benilla-ui/src/script/model.rs
++++ b/crates/benilla-ui/src/script/model.rs
+@@ -463,6 +463,12 @@ pub(crate) struct Model {
+     /// octo/classicapi: frames that pass mouse motion on (`SetPropagateMouseMotion`), and the
+     /// frames under [`Self::mouseover`] that the motion reached, which also hold the hover.
+     pub(crate) octo_propagate_motion: std::collections::HashSet<FrameHandle>,
++    /// octo/classicapi: frames whose keys go on to the next taker (`SetPropagateKeyboardInput`),
++    /// text frames with their links off (`SetHyperlinksEnabled`), and regions drawn as if their
++    /// frame were opaque (`SetIgnoreParentAlpha`).
++    pub(crate) octo_propagate_keys: std::collections::HashSet<FrameHandle>,
++    pub(crate) octo_links_off: std::collections::HashSet<FrameHandle>,
++    pub(crate) octo_own_alpha_regions: std::collections::HashSet<RegionHandle>,
+     pub(crate) octo_motion_foci: Vec<FrameHandle>,
+     /// octo/classicapi: frames that clip what they hold (`SetClipsChildren`), and each frame's
+     /// alpha gradient (`SetAlphaGradient`): `[left, top, right, bottom]` fade lengths in its own
+@@ -1323,6 +1329,14 @@ pub(crate) struct Model {
+ }
+ 
+ impl Model {
++    /// octo/classicapi: the share of its frame's alpha a region draws at.
++    pub(crate) fn octo_owner_alpha(&self, rh: RegionHandle, byte: u8) -> f32 {
++        if self.octo_own_alpha_regions.contains(&rh) {
++            return 1.0;
++        }
++        crate::color::alpha_f32(byte)
++    }
++
+     /// The `LoggingChat` (`combat` false) or `LoggingCombat` flag.
+     pub(crate) fn logging(&self, combat: bool) -> bool {
+         if combat {
+@@ -1584,6 +1598,9 @@ impl Model {
+             key_consumers: HashMap::new(),
+             mouseover: None,
+             octo_propagate_motion: Default::default(),
++            octo_propagate_keys: Default::default(),
++            octo_links_off: Default::default(),
++            octo_own_alpha_regions: Default::default(),
+             octo_motion_foci: Vec::new(),
+             octo_clip_children: Default::default(),
+             octo_alpha_gradients: FastHashMap::default(),
+diff --git a/crates/benilla-ui/src/script/nameplate.rs b/crates/benilla-ui/src/script/nameplate.rs
+index e4e177aba..f6f9fb37c 100644
+--- a/crates/benilla-ui/src/script/nameplate.rs
++++ b/crates/benilla-ui/src/script/nameplate.rs
+@@ -1030,6 +1030,7 @@ impl Plate {
+         // Anonymous, as the reference's name is zeroed (`0x76c50b`): plate addons reject a named
+         // `WorldFrame` child.
+         let frame = model.arena.create(FrameKind::Button, None, Some(world));
++        model.arena.octo_mark_plate(frame);
+         let strata = model
+             .arena
+             .frame(world)
+diff --git a/crates/benilla-ui/src/script/object/frame_state.rs b/crates/benilla-ui/src/script/object/frame_state.rs
+index eaf602ca8..cf4fa5397 100644
+--- a/crates/benilla-ui/src/script/object/frame_state.rs
++++ b/crates/benilla-ui/src/script/object/frame_state.rs
+@@ -509,7 +509,9 @@ pub(super) fn install(lua: &Lua, m: &Table) -> mlua::Result<()> {
+             let alpha = model
+                 .arena
+                 .frame(h)
+-                .map_or(1.0, |f| crate::color::alpha_f64(f.alpha));
++                .map_or(1.0, |f| {
++                    crate::color::alpha_f64(model.arena.octo_own_alpha(h).unwrap_or(f.alpha))
++                });
+             vm.push(mlua::benilla_lua::Value::Num(alpha));
+             Ok(1)
+         })?,
+diff --git a/crates/benilla-ui/src/widget/mod.rs b/crates/benilla-ui/src/widget/mod.rs
+index fe9af7466..c2289fb1e 100644
+--- a/crates/benilla-ui/src/widget/mod.rs
++++ b/crates/benilla-ui/src/widget/mod.rs
+@@ -331,6 +331,8 @@ pub struct ChildWalk {
+ /// head insert walked tail to head, the same order as the ascending [`Frame::insertion_seq`].
+ #[derive(Clone)]
+ pub struct WidgetArena {
++    /// octo/classicapi: with ClassicAPI on, a frame draws at its own alpha times its parent's.
++    octo_alpha: Option<propagation::OctoAlpha>,
+     frames: Arena<Frame>,
+     regions: Arena<Region>,
+     names: HashMap<String, FrameHandle>,
+@@ -428,6 +430,7 @@ pub fn mouse_enabled_by_ctor(kind: FrameKind) -> bool {
+ impl WidgetArena {
+     pub fn new() -> WidgetArena {
+         WidgetArena {
++            octo_alpha: None,
+             frames: Arena::new(),
+             regions: Arena::new(),
+             names: HashMap::new(),
+@@ -911,6 +914,8 @@ impl WidgetArena {
+         if visible && mouse_enabled_by_ctor(kind) {
+             self.bump_pick_order();
+         }
++        // octo/classicapi: the ctor's `SetParent` passes the alpha hook too.
++        self.octo_alpha_again(handle);
+         handle
+     }
+ 
+@@ -972,6 +977,7 @@ impl WidgetArena {
+             }
+         }
+         self.frames.remove(h.index, h.generation);
++        self.octo_alpha_gone(h);
+         self.bump_draw_order();
+         if had_paint {
+             self.bump_paint_order();
+diff --git a/crates/benilla-ui/src/widget/propagation.rs b/crates/benilla-ui/src/widget/propagation.rs
+index 400298605..7b2fb46b1 100644
+--- a/crates/benilla-ui/src/widget/propagation.rs
++++ b/crates/benilla-ui/src/widget/propagation.rs
+@@ -4,6 +4,15 @@ use crate::order::Strata;
+ 
+ use super::{ChildWalk, FrameHandle, KindState, RegionHandle, WidgetArena, SCALE_EPS};
+ 
++/// octo/classicapi: what the later clients' frame alpha keeps (`frame/Alpha.cpp`).
++#[derive(Clone, Default)]
++pub(super) struct OctoAlpha {
++    /// The alpha each frame was given, 255 for one that was given none.
++    own: std::collections::HashMap<FrameHandle, u8>,
++    ignoring: std::collections::HashSet<FrameHandle>,
++    plates: std::collections::HashSet<FrameHandle>,
++}
++
+ impl WidgetArena {
+     // ── Visibility ───────────────────────────────────────────────────────────────────────────────
+ 
+@@ -349,6 +358,13 @@ impl WidgetArena {
+     /// ancestor's next. A frame whose byte is already `alpha` ends the walk there, its subtree
+     /// untouched (`0x76a69a`), at every level.
+     pub fn set_alpha(&mut self, h: FrameHandle, alpha: u8) {
++        if self.octo_alpha.is_some() {
++            return self.octo_set_alpha(h, alpha);
++        }
++        self.walk_alpha(h, alpha);
++    }
++
++    fn walk_alpha(&mut self, h: FrameHandle, alpha: u8) {
+         if self.frame(h).is_none_or(|f| f.alpha == alpha) {
+             return;
+         }
+@@ -356,7 +372,120 @@ impl WidgetArena {
+         f.alpha = alpha;
+         let children = self.frame(h).expect("just wrote it").children.clone();
+         for c in children {
+-            self.set_alpha(c, alpha);
++            self.walk_alpha(c, alpha);
++        }
++    }
++
++    // octo/classicapi: `frame/Alpha.cpp`. `Frame::alpha` stays the byte drawn; a frame's own is
++    // kept beside it. A name plate and what is under it keep 1.12's walk, except that a frame a
++    // script gave an alpha there no longer takes the plate's.
++
++    /// Turn the later clients' alpha on.
++    pub(crate) fn octo_alpha_on(&mut self) {
++        self.octo_alpha.get_or_insert_with(Default::default);
++    }
++
++    pub(crate) fn octo_mark_plate(&mut self, h: FrameHandle) {
++        if let Some(a) = &mut self.octo_alpha {
++            a.plates.insert(h);
++        }
++    }
++
++    pub(super) fn octo_alpha_gone(&mut self, h: FrameHandle) {
++        if let Some(a) = &mut self.octo_alpha {
++            a.own.remove(&h);
++            a.ignoring.remove(&h);
++            a.plates.remove(&h);
++        }
++    }
++
++    /// Whether `h` is a name plate or under one.
++    fn octo_on_plate(&self, h: FrameHandle) -> bool {
++        let Some(a) = self.octo_alpha.as_ref().filter(|a| !a.plates.is_empty()) else {
++            return false;
++        };
++        let mut at = Some(h);
++        while let Some(f) = at {
++            if a.plates.contains(&f) {
++                return true;
++            }
++            at = self.frame(f).and_then(|f| f.parent);
++        }
++        false
++    }
++
++    /// The byte `GetAlpha` reads: a frame's own, or the drawn one on a name plate.
++    pub(crate) fn octo_own_alpha(&self, h: FrameHandle) -> Option<u8> {
++        let a = self.octo_alpha.as_ref()?;
++        (!self.octo_on_plate(h)).then(|| a.own.get(&h).copied().unwrap_or(255))
++    }
++
++    pub(crate) fn octo_ignores_parent_alpha(&self, h: FrameHandle) -> bool {
++        self.octo_alpha.as_ref().is_some_and(|a| a.ignoring.contains(&h))
++    }
++
++    pub(crate) fn octo_ignore_parent_alpha(&mut self, h: FrameHandle, ignore: bool) {
++        self.octo_alpha_on();
++        let a = self.octo_alpha.as_mut().expect("just made");
++        let changed = if ignore { a.ignoring.insert(h) } else { a.ignoring.remove(&h) };
++        if changed {
++            self.octo_alpha_again(h);
++        }
++    }
++
++    /// Draw `h` anew under its parent: a new parent, or a frame that starts or stops ignoring it.
++    pub(super) fn octo_alpha_again(&mut self, h: FrameHandle) {
++        if self.octo_alpha.is_some() && !self.octo_on_plate(h) {
++            let parent = self.frame(h).and_then(|f| f.parent);
++            let under = parent.and_then(|p| self.frame(p)).map_or(255, |p| p.alpha);
++            self.octo_draw_alpha(h, under);
++        }
++    }
++
++    fn octo_set_alpha(&mut self, h: FrameHandle, alpha: u8) {
++        if self.frame(h).is_none() {
++            return;
++        }
++        let plate = self.octo_alpha.as_ref().is_some_and(|a| a.plates.contains(&h));
++        if !plate {
++            self.octo_alpha.as_mut().expect("on").own.insert(h, alpha);
++        }
++        if !self.octo_on_plate(h) {
++            return self.octo_alpha_again(h);
++        }
++        if !plate {
++            return self.walk_alpha(h, alpha);
++        }
++        if self.frame(h).is_some_and(|f| f.alpha == alpha) {
++            return;
++        }
++        self.frame_mut(h).expect("live").alpha = alpha;
++        for c in self.frame(h).expect("live").children.clone() {
++            if !self.octo_alpha.as_ref().is_some_and(|a| a.own.contains_key(&c)) {
++                self.walk_alpha(c, alpha);
++            }
++        }
++    }
++
++    /// Draw `h` at its own alpha times `under`, its parent's drawn one, and hand that down.
++    fn octo_draw_alpha(&mut self, h: FrameHandle, under: u8) {
++        let Some(a) = &self.octo_alpha else { return };
++        let own = a.own.get(&h).copied().unwrap_or(255);
++        let drawn = if a.ignoring.contains(&h) {
++            own
++        } else {
++            (u32::from(own) * u32::from(under) / 255) as u8
++        };
++        if self.frame(h).is_none_or(|f| f.alpha == drawn) {
++            return;
++        }
++        self.frame_mut(h).expect("live").alpha = drawn;
++        for c in self.frame(h).expect("live").children.clone() {
++            if self.octo_alpha.as_ref().is_some_and(|a| a.plates.contains(&c)) {
++                self.octo_set_alpha(c, drawn);
++            } else {
++                self.octo_draw_alpha(c, drawn);
++            }
+         }
+     }
+ 
+@@ -436,6 +565,7 @@ impl WidgetArena {
+             self.bump_paint_order();
+         }
+         self.set_scroll_flags(h, member, None);
++        self.octo_alpha_again(h);
+     }
+ 
+     /// `SetScrollChild` (`0x786ce0`) on the ScrollFrame `sf`: the old child's subtree leaves the
+-- 
+2.98.0
+

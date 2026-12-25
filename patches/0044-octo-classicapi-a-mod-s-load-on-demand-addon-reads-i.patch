@@ -1,4 +1,4 @@
-From 11cc593050ef2d91a7911df6baf17709bef0ab56 Mon Sep 17 00:00:00 2001
+From 1261091f67f480acdd53f2c8e31dc1aae4956037 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 14:28:44 +0100
 Subject: [PATCH] octo/classicapi: a mod's load-on-demand addon reads its files

@@ -1,4 +1,4 @@
-From 6d126a219a0f70ce39276a53ecddcf37b33c6a75 Mon Sep 17 00:00:00 2001
+From ffe05842fd2edc3f705352a8f500eb27ca81cf68 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 21:58:44 +0100
 Subject: [PATCH] octo/classicapi: benilla-ui depends on miniz_oxide
@@ -11,7 +11,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 3 insertions(+)
 
 diff --git a/Cargo.lock b/Cargo.lock
-index dad61e8df..70eb08565 100644
+index 908636d2b..c412fffc6 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -669,6 +669,7 @@ dependencies = [

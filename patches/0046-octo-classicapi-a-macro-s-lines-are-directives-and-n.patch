@@ -1,4 +1,4 @@
-From 66d9ee6eacbae02733accf3b641d28fca0799a11 Mon Sep 17 00:00:00 2001
+From ed912c8f0c632723c23c652eef33cf9e32a00f2c Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 16:17:57 +0100
 Subject: [PATCH] octo/classicapi: a macro's # lines are directives and never

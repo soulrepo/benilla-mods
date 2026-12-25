@@ -1,4 +1,4 @@
-From 854e8f28940adbe80926ccc27aeb67919a9789b3 Mon Sep 17 00:00:00 2001
+From b17c16db6b87192d6bc9ce92f65fa32fe12e090a Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:37:57 +0100
 Subject: [PATCH] octo/classicapi: inherit=prepend/append handlers run (a 5.0

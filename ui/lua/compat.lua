@@ -292,14 +292,12 @@ do
         end
         methods.GetUnscaledWidth = methods.GetUnscaledWidth or function(self) return self:GetWidth() end
         methods.GetUnscaledHeight = methods.GetUnscaledHeight or function(self) return self:GetHeight() end
-        methods.SetIgnoreParentAlpha = methods.SetIgnoreParentAlpha or noop
         -- IsMouseOver([top, bottom, left, right]): the cursor inside the region's rect, each edge
         -- moved out by its offset (top and right up and right, bottom and left down and left).
         methods.IsMouseOver = methods.IsMouseOver or __classicapi_is_mouse_over
         methods.SetIgnoreParentScale = methods.SetIgnoreParentScale or noop
         methods.SetSnapToPixelGrid = methods.SetSnapToPixelGrid or noop
         methods.SetTexelSnappingBias = methods.SetTexelSnappingBias or noop
-        methods.SetPropagateKeyboardInput = methods.SetPropagateKeyboardInput or noop
         if methods.SetTextFontObject and not methods.SetNormalFontObject then
             methods.SetNormalFontObject = function(self, font) return self:SetTextFontObject(font) end
             methods.GetNormalFontObject = methods.GetNormalFontObject
