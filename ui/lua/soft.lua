@@ -8,12 +8,13 @@ local M = C_PlayerInteractionManager
 -- InteractUnit(token): "softinteract" / "anyinteract" the soft-interact object (anyinteract falls
 -- back to the target), "mouseover" the unit under the cursor; any other unit token, guid or name of
 -- a unit nearby is right-clicked itself (unit/Interact.cpp).
-M.InteractUnit = function(token, exact)
-    if type(token) ~= "string" and type(token) ~= "number" then
-        error("Usage: C_PlayerInteractionManager.InteractUnit(unit[, exactMatch[, looseTargeting]])", 2)
-    end
+local function interact(token, exact, loose)
     local lower = string.lower(token)
     if lower == "anyleftinteract" then return false end
+    -- A loose interaction through a soft token says so first, once it names an object.
+    if loose and (string.find(lower, "^soft") or string.find(lower, "^any")) and UnitGUID(lower) then
+        __classicapi_fire("PLAYER_SOFT_TARGET_INTERACTION")
+    end
     if lower == "mouseover" then
         __classicapi_interact(2)
         return UnitExists("mouseover") ~= nil
@@ -29,11 +30,17 @@ M.InteractUnit = function(token, exact)
     end
     return __classicapi_interact_guid(guid)
 end
+M.InteractUnit = function(token, exact, loose)
+    if type(token) ~= "string" and type(token) ~= "number" then
+        error("Usage: C_PlayerInteractionManager.InteractUnit(unit[, exactMatch[, looseTargeting]])", 2)
+    end
+    return interact(tostring(token), exact, loose == nil or (loose and loose ~= 0))
+end
 function InteractUnit(token, exact)
     if type(token) ~= "string" and type(token) ~= "number" then
         error("Usage: InteractUnit(unitToken[, exactMatch])", 2)
     end
-    return M.InteractUnit(token, exact) and 1 or nil
+    return interact(tostring(token), exact, false) and 1 or nil
 end
 
 function ClassicAPI_InteractTarget() M.InteractUnit("anyinteract") end

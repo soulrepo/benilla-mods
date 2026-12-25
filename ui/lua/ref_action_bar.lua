@@ -3,7 +3,7 @@
 -- IsItemAction, HasBonusActionBar, IsStackableAction, and the C_ActionBar entries beside the two
 -- the Rust half installs (action.rs creates the table).
 
-local MAX_SLOTS = 120
+local MAX_SLOTS = 360
 
 local function Flag(on)
     if on then return 1 end

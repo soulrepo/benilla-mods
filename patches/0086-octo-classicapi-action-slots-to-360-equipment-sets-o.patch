@@ -1,0 +1,1580 @@
+From 1d24bc0c43ea4ebb1bb007c01b01f24443974be5 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 21:46:07 +0100
+Subject: [PATCH] octo/classicapi: action slots to 360, equipment sets on bars,
+ targeting and unselectable events, addons unloading
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/cursor.rs              |   1 +
+ .../src/lanes/account_data_live_tests.rs      |   8 +-
+ crates/benilla-app/src/local_state.rs         |  13 +-
+ crates/benilla-app/src/portrait/panes.rs      |   4 +-
+ .../benilla-app/src/portrait/panes_tests.rs   |   3 +-
+ crates/benilla-app/src/sound/ui.rs            |   1 +
+ crates/benilla-app/src/spell/cast_send.rs     |   1 +
+ crates/benilla-app/src/spell/net.rs           |   8 +-
+ crates/benilla-app/src/spell/targeting/mod.rs |   4 +
+ crates/benilla-app/src/ui_action/drain.rs     |  38 ++--
+ crates/benilla-app/src/ui_action/mod.rs       | 164 +++++++++++++++++-
+ crates/benilla-app/src/ui_action/ranks.rs     |  17 +-
+ crates/benilla-app/src/ui_action/recount.rs   |   6 +-
+ .../benilla-app/src/ui_action/spell_slots.rs  |  58 +++++--
+ crates/benilla-app/src/ui_action/state.rs     |  22 +--
+ .../benilla-app/src/ui_action/state_tests.rs  |   6 +-
+ crates/benilla-app/src/ui_logout.rs           |   7 +
+ crates/benilla-app/src/ui_script/addons.rs    |  14 +-
+ .../benilla-app/src/ui_script/extract/mod.rs  |   1 +
+ crates/benilla-app/src/ui_script/lifecycle.rs |  31 +++-
+ crates/benilla-app/src/ui_script/mod.rs       |  41 ++++-
+ .../src/ui_script/world_entry_tests.rs        |  28 ++-
+ crates/benilla-app/src/ui_text/layout/wrap.rs |   4 +-
+ .../src/messages/action_bar.rs                |   7 +-
+ crates/benilla-ui/src/script/action.rs        |  59 ++++++-
+ crates/benilla-ui/src/script/container.rs     |   1 +
+ crates/benilla-ui/src/script/cursor.rs        |  41 ++++-
+ crates/benilla-ui/src/script/cursor/bar.rs    |  51 +++++-
+ crates/benilla-ui/src/script/cursor/doll.rs   |   1 +
+ crates/benilla-ui/src/script/mod.rs           |   5 +-
+ crates/benilla-ui/src/script/pointer.rs       |   3 +
+ 31 files changed, 542 insertions(+), 106 deletions(-)
+
+diff --git a/crates/benilla-app/src/cursor.rs b/crates/benilla-app/src/cursor.rs
+index 7972b9262..1c85edbc0 100644
+--- a/crates/benilla-app/src/cursor.rs
++++ b/crates/benilla-app/src/cursor.rs
+@@ -26,6 +26,7 @@ fn payload_icon(script: &benilla_ui::script::UiScript, covered: bool) -> Option<
+         CursorPayload::Spell(s) => s.texture,
+         CursorPayload::Action(a) => a.texture,
+         CursorPayload::Macro(m) => m.texture,
++        CursorPayload::Set(s) => s.texture,
+         CursorPayload::PetAction(p) => p.texture,
+         // Mode 10: the stabled pet's family icon; a non-empty path gates the grab.
+         CursorPayload::StablePet(p) => Some(p.texture),
+diff --git a/crates/benilla-app/src/lanes/account_data_live_tests.rs b/crates/benilla-app/src/lanes/account_data_live_tests.rs
+index 2026ef241..5d110228a 100644
+--- a/crates/benilla-app/src/lanes/account_data_live_tests.rs
++++ b/crates/benilla-app/src/lanes/account_data_live_tests.rs
+@@ -61,9 +61,9 @@ impl Client {
+     }
+ 
+     /// The bar's words, `(wire slot, word)` in slot order.
+-    fn bar(&self) -> Vec<(u8, u32)> {
++    fn bar(&self) -> Vec<(u16, u32)> {
+         let slots = self.app.world().resource::<crate::ui_action::ActionSlots>();
+-        let mut words: Vec<(u8, u32)> = slots
++        let mut words: Vec<(u16, u32)> = slots
+             .buttons
+             .values()
+             .map(|b| (b.slot, (u32::from(b.kind) << 24) | b.action))
+@@ -311,7 +311,7 @@ const OLD_CHARACTER_FILE: &str = "MACRO 2 \"Bravo\" Ability_Ambush\n/say b\nEND\
+ /// and a word past 36, each `(wire slot, word)`.
+ fn old_bar() -> SessionEvent {
+     let buttons = [
+-        (0u8, 0x4000_0013u32),
++        (0u16, 0x4000_0013u32),
+         (1, 0x4000_0015),
+         (2, 0x4000_0014),
+         (3, 0x4000_0016),
+@@ -333,7 +333,7 @@ fn old_bar() -> SessionEvent {
+ const MOVED: [(u8, u32); 4] = [(0, 0x4100_0001), (1, 0x4100_0003), (2, 0x4100_0002), (3, 0)];
+ 
+ /// The bar after the moves: the account macro and the word past 36 stay.
+-const MOVED_BAR: [(u8, u32); 5] = [
++const MOVED_BAR: [(u16, u32); 5] = [
+     (0, 0x4100_0001),
+     (1, 0x4100_0003),
+     (2, 0x4100_0002),
+diff --git a/crates/benilla-app/src/local_state.rs b/crates/benilla-app/src/local_state.rs
+index fc327d531..659d978d5 100644
+--- a/crates/benilla-app/src/local_state.rs
++++ b/crates/benilla-app/src/local_state.rs
+@@ -160,6 +160,12 @@ pub(crate) fn octo_friend_notes_path(realm: &str, character: &str) -> Option<Pat
+     character_path(CharacterFile::FriendNotes, realm, character)
+ }
+ 
++/// benilla-octo (ClassicAPI): `benilla-config/action-slots/<realm>-<character>.txt`, the DLL's
++/// per-character `ClassicAPI_ActionSlots.txt`.
++pub(crate) fn octo_action_slots_path(realm: &str, character: &str) -> Option<PathBuf> {
++    character_path(CharacterFile::ActionSlots, realm, character)
++}
++
+ /// benilla-octo (ClassicAPI): `benilla-config/name-cache` and the realm's file in it, the DLL's
+ /// `WTF\ClassicAPI\NameCache-<realm>.txt`.
+ pub(crate) fn octo_player_names_path(realm: &str) -> Option<(PathBuf, PathBuf)> {
+@@ -337,10 +343,12 @@ pub(crate) enum CharacterFile {
+     BindingsCache,
+     /// benilla-octo (ClassicAPI): [`octo_friend_notes_path`].
+     FriendNotes,
++    /// benilla-octo (ClassicAPI): [`octo_action_slots_path`].
++    ActionSlots,
+ }
+ 
+ impl CharacterFile {
+-    pub(crate) const ALL: [CharacterFile; 10] = [
++    pub(crate) const ALL: [CharacterFile; 11] = [
+         CharacterFile::AddonState,
+         CharacterFile::Macros,
+         CharacterFile::Bindings,
+@@ -351,6 +359,7 @@ impl CharacterFile {
+         CharacterFile::ConfigCache,
+         CharacterFile::BindingsCache,
+         CharacterFile::FriendNotes,
++        CharacterFile::ActionSlots,
+     ];
+ 
+     /// The folder under the home, and the suffix of the key (none for a folder).
+@@ -366,6 +375,7 @@ impl CharacterFile {
+             CharacterFile::ConfigCache => ("config-cache", ".wtf"),
+             CharacterFile::BindingsCache => ("bindings", ".wtf"),
+             CharacterFile::FriendNotes => ("friend-notes", ".txt"),
++            CharacterFile::ActionSlots => ("action-slots", ".txt"),
+         }
+     }
+ }
+@@ -579,6 +589,7 @@ mod tests {
+                 config_cache_character_path(realm, character),
+                 bindings_cache_character_path(realm, character),
+                 octo_friend_notes_path(realm, character),
++                octo_action_slots_path(realm, character),
+             ]
+             .map(Option::unwrap)
+         };
+diff --git a/crates/benilla-app/src/portrait/panes.rs b/crates/benilla-app/src/portrait/panes.rs
+index 2e0a91d3e..3c2348b88 100644
+--- a/crates/benilla-app/src/portrait/panes.rs
++++ b/crates/benilla-app/src/portrait/panes.rs
+@@ -462,7 +462,7 @@ pub(super) struct PaneWorld<'w, 's> {
+     creatures: Option<Res<'w, Creatures>>,
+     bake: Res<'w, DressUpBake>,
+     visuals: Option<Res<'w, crate::creature_anim::SpellVisuals>>,
+-    asset_server: Res<'w, AssetServer>,
++    asset_server: Option<Res<'w, AssetServer>>,
+ }
+ 
+ /// The render resources a pane build spends.
+@@ -1140,7 +1140,7 @@ fn build(
+             continue;
+         };
+         let (arm, tint, alpha) =
+-            crate::entities::attach::octo_kit(c, id, kit, &v.0, fx, &world.asset_server)?;
++            crate::entities::attach::octo_kit(c, id, kit, &v.0, fx, world.asset_server.as_deref()?)?;
+         if let Some(rgb) = tint {
+             for (c, t) in color.iter_mut().zip(rgb) {
+                 *c = f32::from(t) / 255.0;
+diff --git a/crates/benilla-app/src/portrait/panes_tests.rs b/crates/benilla-app/src/portrait/panes_tests.rs
+index 7fd1b0c40..de0572990 100644
+--- a/crates/benilla-app/src/portrait/panes_tests.rs
++++ b/crates/benilla-app/src/portrait/panes_tests.rs
+@@ -619,6 +619,7 @@ fn a_drawn_pane_composites_its_own_target_at_its_own_rect() {
+                 built: None,
+                 stand_in: None,
+                 turn: Turn::default(),
++                shots: Vec::new(),
+             },
+         );
+         requests.insert(
+@@ -683,7 +684,7 @@ impl Harness {
+             .init_resource::<PaneDisplays>()
+             .init_resource::<Booths>()
+             .init_resource::<BoothPanes>()
+-            .init_resource::<super::octo_display::OctoDisplays>()
++            .init_resource::<crate::portrait::octo_display::OctoDisplays>()
+             .init_resource::<DressUpBake>()
+             .init_resource::<GxAspect>()
+             .init_resource::<crate::net::GuidIndex>()
+diff --git a/crates/benilla-app/src/sound/ui.rs b/crates/benilla-app/src/sound/ui.rs
+index 94eb0917f..75d9a461b 100644
+--- a/crates/benilla-app/src/sound/ui.rs
++++ b/crates/benilla-app/src/sound/ui.rs
+@@ -248,6 +248,7 @@ fn gesture_plan(payload: &CursorPayload, gesture: CursorGesture) -> (Option<u32>
+         CursorPayload::Money(_) => (None, Some(LOOTWINDOWCOINSOUND)),
+         CursorPayload::Spell(_)
+         | CursorPayload::Macro(_)
++        | CursorPayload::Set(_)
+         | CursorPayload::PetAction(_)
+         | CursorPayload::StablePet(_) => (
+             None,
+diff --git a/crates/benilla-app/src/spell/cast_send.rs b/crates/benilla-app/src/spell/cast_send.rs
+index 5fae65fbe..f26083a7e 100644
+--- a/crates/benilla-app/src/spell/cast_send.rs
++++ b/crates/benilla-app/src/spell/cast_send.rs
+@@ -573,6 +573,7 @@ impl CastLadder<'_, '_> {
+                 None => record_packet(spell_id, commit, Some(bound)),
+             },
+         });
++        super::targeting::OCTO_PLACED.store(spell_id, std::sync::atomic::Ordering::Relaxed);
+         self.ground.clear();
+         self.reports.changed();
+     }
+diff --git a/crates/benilla-app/src/spell/net.rs b/crates/benilla-app/src/spell/net.rs
+index 278db5564..d18664994 100644
+--- a/crates/benilla-app/src/spell/net.rs
++++ b/crates/benilla-app/src/spell/net.rs
+@@ -221,7 +221,12 @@ fn on_action_buttons(
+ 
+ /// The learn, then the registrar's tail at the packet: the form list's edge (`0x4b2904`), the
+ /// learn's line, then the book's signals (`0x4b2b5a`-`0x4b2ba1`).
+-fn on_spell_learned(In(ev): In<SessionEvent>, mut l: Lifecycle, mut book: BookSignals) {
++fn on_spell_learned(
++    In(ev): In<SessionEvent>,
++    mut l: Lifecycle,
++    mut book: BookSignals,
++    mut bar: crate::ui_action::SpellSlots,
++) {
+     if let SessionEvent::SpellLearned { spell_id } = ev {
+         let line = learned_spell(spell_id, &mut l.actions, l.spells.as_deref());
+         l.learned.registered(spell_id, l.spells.as_deref());
+@@ -234,6 +239,7 @@ fn on_spell_learned(In(ev): In<SessionEvent>, mut l: Lifecycle, mut book: BookSi
+             l.spells.as_deref(),
+             line,
+         );
++        bar.octo_learned(spell_id, book.lane());
+     }
+ }
+ 
+diff --git a/crates/benilla-app/src/spell/targeting/mod.rs b/crates/benilla-app/src/spell/targeting/mod.rs
+index c31392ca5..301183900 100644
+--- a/crates/benilla-app/src/spell/targeting/mod.rs
++++ b/crates/benilla-app/src/spell/targeting/mod.rs
+@@ -390,6 +390,10 @@ impl PickBind<'_, '_> {
+ #[derive(Resource, Default)]
+ pub(crate) struct SpellTargeting(Option<Targeting>);
+ 
++/// The spell whose targeting last ended in a bind and its send, not a cancel (octo: a mod that
++/// tells the two apart reads and clears it).
++pub(crate) static OCTO_PLACED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++
+ /// A word taken out of [`SpellTargeting`] while a merge reports ([`SpellTargeting::take_word`]).
+ pub(crate) struct StandingWord(Option<Targeting>);
+ 
+diff --git a/crates/benilla-app/src/ui_action/drain.rs b/crates/benilla-app/src/ui_action/drain.rs
+index 45c11c396..8f82af758 100644
+--- a/crates/benilla-app/src/ui_action/drain.rs
++++ b/crates/benilla-app/src/ui_action/drain.rs
+@@ -416,9 +416,8 @@ fn press_slot(
+     } = p;
+     let selection = &targeting.selection;
+     let action = press.action;
+-    let slot = match u8::try_from(action.saturating_sub(1)) {
+-        Ok(s) => s,
+-        Err(_) => return UseOutcome::Done,
++    let Some(slot) = super::octo_slot(action) else {
++        return UseOutcome::Done;
+     };
+     match slots.buttons.get(&slot) {
+         Some(b) if b.kind == ACTION_KIND_SPELL && b.action == SPELL_ATTACK => {
+@@ -608,7 +607,7 @@ impl ActionBarSteps<'_> {
+ 
+     /// The word the 1-based `lua_id` holds.
+     pub(crate) fn button(&self, lua_id: u32) -> Option<&ActionButton> {
+-        let slot = u8::try_from(lua_id.checked_sub(1)?).ok()?;
++        let slot = super::octo_slot(lua_id)?;
+         self.slots.as_deref()?.buttons.get(&slot)
+     }
+ 
+@@ -648,31 +647,28 @@ impl ActionBarSteps<'_> {
+     /// already mirrors: `CMSG_SET_ACTION_BUTTON` sent, ahead of the `ACTIONBAR_SLOT_CHANGED` the
+     /// VM signals after it, and the slot stored (`0x4e590a`).
+     pub(crate) fn set(&mut self, lua_id: u32, packed: u32) {
+-        let Ok(slot) = u8::try_from(lua_id.saturating_sub(1)) else {
++        let Some(slot) = super::octo_slot(lua_id) else {
+             debug!("ui_action: set_action_button lua id {lua_id} out of range — ignored");
+             return;
+         };
+         debug!(
+             "ui_action: set_action_button lua {lua_id} (wire slot {slot}) packed {packed:#010x}"
+         );
+-        let _ = self.net.0.send(ClientCommand::SetActionButton {
+-            button: slot,
+-            packed,
+-        });
++        // octo/classicapi: only what the server stores is sent.
++        if let Some((button, packed)) = ActionSlots::octo_send(slot, packed) {
++            let _ = self
++                .net
++                .0
++                .send(ClientCommand::SetActionButton { button, packed });
++        }
+         let Some(slots) = self.slots.as_deref_mut() else {
+             return;
+         };
+-        if packed == 0 {
+-            slots.buttons.remove(&slot);
+-        } else {
+-            slots.buttons.insert(
+-                slot,
+-                ActionButton {
+-                    slot,
+-                    action: packed & 0x00FF_FFFF,
+-                    kind: (packed >> 24) as u8,
+-                },
+-            );
+-        }
++        let word = (packed != 0).then_some(ActionButton {
++            slot,
++            action: packed & 0x00FF_FFFF,
++            kind: (packed >> 24) as u8,
++        });
++        slots.octo_store(slot, word);
+     }
+ }
+diff --git a/crates/benilla-app/src/ui_action/mod.rs b/crates/benilla-app/src/ui_action/mod.rs
+index 0b69a3b5b..0b8382856 100644
+--- a/crates/benilla-app/src/ui_action/mod.rs
++++ b/crates/benilla-app/src/ui_action/mod.rs
+@@ -79,20 +79,100 @@ pub(crate) const SPELL_ATTACK: u32 = 6603;
+ #[derive(Resource, Default)]
+ pub(crate) struct ActionSlots {
+     /// Wire slot (0-based) to its packed action; the Lua action id is slot + 1.
+-    pub buttons: HashMap<u8, ActionButton>,
++    pub buttons: HashMap<u16, ActionButton>,
+     /// `0xc4c2b4`: the words `SMSG_ACTION_BUTTONS` staged (`0x5e6680`), empty ones left out,
+     /// which only our player's arrival loads into the bar ([`Self::load_staged`]). No game entry
+     /// clears them.
+-    pub(crate) staged: HashMap<u8, ActionButton>,
++    pub(crate) staged: HashMap<u16, ActionButton>,
+     /// Whether the staged words are this login's and wait for our player's arrival to load them:
+     /// set by `SMSG_ACTION_BUTTONS`, cleared by the load and by the game entry.
+     unloaded: bool,
+     /// Whether this login's bar holds what the arrival loaded: set by the load, cleared by the
+     /// game entry, which empties the bar.
+     loaded: bool,
++    /// octo/classicapi: the character's file of what the server does not hold
++    /// ([`Self::octo_save`]), `None` with no character.
++    pub(crate) octo_file: Option<std::path::PathBuf>,
++}
++
++/// octo/classicapi: the action slots, 1..=360 as Lua action ids: 1.12's 120, which the server
++/// stores, and the 240 past them kept on this machine (`action/Extended.cpp`).
++pub(crate) const OCTO_SLOTS: u32 = 360;
++/// The first wire slot the server does not store.
++pub(crate) const OCTO_FIRST: u16 = 120;
++
++/// octo/classicapi: the wire slot of the 1-based Lua `action`, `None` past the slots.
++pub(crate) fn octo_slot(action: u32) -> Option<u16> {
++    (1..=OCTO_SLOTS).contains(&action).then(|| (action - 1) as u16)
++}
++
++/// octo/classicapi: whether `kind` is an equipment set's word (`0x20000000 | setID`), which no
++/// 1.12 server takes: the server holds an empty slot in its place (`equipmentset/Action.cpp`).
++pub(crate) fn octo_set_word(kind: u8) -> bool {
++    kind & 0xf0 == benilla_ui::script::OCTO_KIND_SET
+ }
+ 
+ impl ActionSlots {
++    /// octo/classicapi: what `CMSG_SET_ACTION_BUTTON` carries for a write of `packed` to `slot`:
++    /// `None` for a slot past the server's, 0 for an equipment set.
++    pub(crate) fn octo_send(slot: u16, packed: u32) -> Option<(u8, u32)> {
++        let button = u8::try_from(slot).ok().filter(|_| slot < OCTO_FIRST)?;
++        let set = octo_set_word((packed >> 24) as u8);
++        Some((button, if set { 0 } else { packed }))
++    }
++
++    /// octo/classicapi: a slot write stored, and the character's file with it when the write is one
++    /// the server does not hold. Before the arrival's load the file is not read yet, and is left.
++    pub(crate) fn octo_store(&mut self, slot: u16, word: Option<ActionButton>) {
++        let old = match word {
++            Some(w) => self.buttons.insert(slot, w),
++            None => self.buttons.remove(&slot),
++        };
++        let ours = |w: Option<ActionButton>| w.is_some_and(|w| octo_set_word(w.kind));
++        if self.loaded && old != word && (slot >= OCTO_FIRST || ours(old) || ours(word)) {
++            self.octo_save();
++        }
++    }
++
++    /// octo/classicapi: the file: a line `<slot> <word>` for each occupied slot past 120 and each
++    /// equipment set, the slot 1-based (`ClassicAPI_ActionSlots.txt`).
++    fn octo_save(&self) {
++        let Some(path) = &self.octo_file else { return };
++        let mut held: Vec<&ActionButton> = self
++            .buttons
++            .values()
++            .filter(|b| b.slot >= OCTO_FIRST || octo_set_word(b.kind))
++            .collect();
++        held.sort_unstable_by_key(|b| b.slot);
++        let mut text = String::from("# Action slots 121-360 and equipment sets: <slot> <word>\n");
++        for b in held {
++            let word = (u32::from(b.kind) << 24) | b.action;
++            text.push_str(&format!("{} 0x{word:08X}\n", b.slot + 1));
++        }
++        if let Err(e) = crate::local_state::write_atomic(path, &text) {
++            warn!("ui_action: saving {}: {e}", path.display());
++        }
++    }
++
++    /// octo/classicapi: the file's words into the slots this login's bar left empty, the 1-based
++    /// ids stored. A set word the server's bar has an action over is dropped.
++    fn octo_load(&mut self) -> Vec<u32> {
++        let text = self
++            .octo_file
++            .as_ref()
++            .and_then(|p| std::fs::read_to_string(p).ok())
++            .unwrap_or_default();
++        let mut stored = Vec::new();
++        for b in octo_parse(&text) {
++            if self.staged.contains_key(&b.slot) || self.buttons.contains_key(&b.slot) {
++                continue;
++            }
++            self.buttons.insert(b.slot, b);
++            stored.push(u32::from(b.slot) + 1);
++        }
++        stored
++    }
++
+     /// `SMSG_ACTION_BUTTONS`'s 120 words staged, every one replaced (`0x5e6680` into `0xc4c2b4`);
+     /// the bar itself waits for our player's arrival.
+     pub(crate) fn stage(&mut self, buttons: impl IntoIterator<Item = ActionButton>) {
+@@ -113,7 +193,7 @@ impl ActionSlots {
+     /// held. The 1-based ids stored, in slot order.
+     pub(crate) fn load_staged(&mut self, knows: impl Fn(u32) -> bool) -> Vec<u32> {
+         self.unloaded = false;
+-        self.loaded = true;
++        let first = !std::mem::replace(&mut self.loaded, true);
+         let mut staged: Vec<ActionButton> = self.staged.values().copied().collect();
+         staged.sort_by_key(|b| b.slot);
+         let mut loaded = Vec::new();
+@@ -125,6 +205,9 @@ impl ActionSlots {
+             self.buttons.insert(b.slot, b);
+             loaded.push(u32::from(b.slot) + 1);
+         }
++        if first {
++            loaded.extend(self.octo_load());
++        }
+         loaded
+     }
+ 
+@@ -143,6 +226,27 @@ impl ActionSlots {
+     }
+ }
+ 
++/// octo/classicapi: the words of a character's file ([`ActionSlots::octo_save`]) that a slot takes:
++/// a spell, macro, item or set word past 120, a set word alone before.
++fn octo_parse(text: &str) -> Vec<ActionButton> {
++    text.lines()
++        .filter_map(|line| {
++            let (slot, word) = line.trim().split_once(' ')?;
++            let slot = octo_slot(slot.parse().ok()?)?;
++            let word = u32::from_str_radix(word.trim().strip_prefix("0x")?, 16).ok()?;
++            let kind = (word >> 24) as u8;
++            let known = matches!(kind & 0xf0, 0x00 | 0x40 | 0x80);
++            (word != 0 && (octo_set_word(kind) || (known && slot >= OCTO_FIRST))).then_some(
++                ActionButton {
++                    slot,
++                    action: word & 0x00ff_ffff,
++                    kind,
++                },
++            )
++        })
++        .collect()
++}
++
+ /// The known spells and the book's lists the registrar keeps, which the learn, unlearn and
+ /// supersede handlers write at their packet, the bar's slots apart ([`ActionSlots`]).
+ #[derive(Resource, Default)]
+@@ -344,7 +448,7 @@ impl Spells {
+ /// test that places a slot outside the verbs.
+ #[cfg(test)]
+ pub(crate) fn hold_for_test(world: &mut World, action: u32, kind: u8, id: u32) {
+-    let slot = u8::try_from(action - 1).expect("a bar slot");
++    let slot = octo_slot(action).expect("a bar slot");
+     world.resource_mut::<ActionSlots>().buttons.insert(
+         slot,
+         ActionButton {
+@@ -610,3 +714,55 @@ fn load_spells(mut commands: Commands, assets: Option<Res<WorldAssets>>) {
+         Err(e) => warn!("ui_action: Spell.dbc failed to load — bar icons disabled: {e:#}"),
+     }
+ }
++
++/// octo/classicapi: the slots past the server's and the equipment sets.
++#[cfg(test)]
++mod octo_tests {
++    use super::*;
++
++    fn word(slot: u16, packed: u32) -> Option<ActionButton> {
++        Some(ActionButton {
++            slot,
++            action: packed & 0x00ff_ffff,
++            kind: (packed >> 24) as u8,
++        })
++    }
++
++    /// The server hears nothing of a slot past 120 and an empty slot for a set; both come back
++    /// from the character's file at the next login, a set only where the server's bar is empty.
++    #[test]
++    fn what_the_server_does_not_hold_comes_back_from_the_file() {
++        assert_eq!(ActionSlots::octo_send(5, 133), Some((5, 133)));
++        assert_eq!(ActionSlots::octo_send(5, 0x2000_0003), Some((5, 0)));
++        assert_eq!(ActionSlots::octo_send(120, 133), None);
++
++        let file = std::env::temp_dir().join(format!("octo-slots-{}.txt", std::process::id()));
++        let _ = std::fs::remove_file(&file);
++        let mut bar = ActionSlots {
++            octo_file: Some(file.clone()),
++            ..default()
++        };
++        // Before the arrival's load the file is not touched.
++        bar.octo_store(130, word(130, 133));
++        assert!(!file.exists());
++        bar.load_staged(|_| true);
++        bar.octo_store(5, word(5, 0x2000_0003));
++        bar.octo_store(6, word(6, 0x2000_0004));
++        bar.octo_store(359, word(359, 0x8000_0076));
++        bar.octo_store(7, word(7, 116));
++
++        bar.game_entry();
++        bar.stage(word(6, 116));
++        assert_eq!(bar.load_staged(|_| true), [7, 6, 131, 360]);
++        assert_eq!(bar.buttons.get(&5), word(5, 0x2000_0003).as_ref());
++        assert_eq!(bar.buttons.get(&6), word(6, 116).as_ref());
++        assert!(!bar.buttons.contains_key(&7));
++        // A worldport's bar leaves them as they are.
++        bar.octo_store(359, None);
++        bar.stage(word(6, 116));
++        assert_eq!(bar.load_staged(|_| true), [7]);
++        assert!(!bar.buttons.contains_key(&359));
++        assert_eq!(octo_parse("# x\n0 0x85\n361 0x85\n12 0x85\n121 0x30000001\n").len(), 0);
++        let _ = std::fs::remove_file(&file);
++    }
++}
+diff --git a/crates/benilla-app/src/ui_action/ranks.rs b/crates/benilla-app/src/ui_action/ranks.rs
+index 231e20aff..5d6831c6c 100644
+--- a/crates/benilla-app/src/ui_action/ranks.rs
++++ b/crates/benilla-app/src/ui_action/ranks.rs
+@@ -28,7 +28,7 @@ pub(crate) fn normalize_ranks(
+     commands: &NetCommands,
+ ) {
+     // Resolve, then write.
+-    let fixes: Vec<(u8, u32)> = slots
++    let fixes: Vec<(u16, u32)> = slots
+         .staged
+         .values()
+         .filter(|b| b.kind == ACTION_KIND_SPELL)
+@@ -45,10 +45,11 @@ pub(crate) fn normalize_ranks(
+         button.action = top;
+         let packed = top | (u32::from(button.kind) << 24);
+         info!("ui_action: bar slot {slot} rank-normalized {was} -> {top}");
+-        let _ = commands.0.send(ClientCommand::SetActionButton {
+-            button: slot,
+-            packed,
+-        });
++        if let Some((button, packed)) = ActionSlots::octo_send(slot, packed) {
++            let _ = commands
++                .0
++                .send(ClientCommand::SetActionButton { button, packed });
++        }
+     }
+ }
+ 
+@@ -68,7 +69,7 @@ mod tests {
+         Some(data)
+     }
+ 
+-    fn spell_button(slot: u8, action: u32) -> ActionButton {
++    fn spell_button(slot: u16, action: u32) -> ActionButton {
+         ActionButton {
+             slot,
+             action,
+@@ -116,11 +117,11 @@ mod tests {
+         let buttons: Vec<ActionButton> = SS
+             .iter()
+             .enumerate()
+-            .map(|(i, &id)| spell_button(i as u8, id))
++            .map(|(i, &id)| spell_button(i as u16, id))
+             .collect();
+         // Rank 4 (spell 1759) known: ranks 1-3 move up to it, ranks 5-8 down.
+         let (store, sent) = normalize(&data, &buttons, &[1759]);
+-        for slot in 0..8u8 {
++        for slot in 0..8u16 {
+             assert_eq!(store.staged[&slot].action, 1759, "slot {slot}");
+         }
+         assert_eq!(sent.len(), 7, "one send per moved slot (slot 3 was right)");
+diff --git a/crates/benilla-app/src/ui_action/recount.rs b/crates/benilla-app/src/ui_action/recount.rs
+index f949207bd..d793ec1dc 100644
+--- a/crates/benilla-app/src/ui_action/recount.rs
++++ b/crates/benilla-app/src/ui_action/recount.rs
+@@ -13,8 +13,8 @@ use bevy::prelude::*;
+ 
+ use benilla_ui::script::ScriptValue;
+ 
+-/// The bar's 120 slots, as Lua action ids.
+-const ACTION_SLOTS: std::ops::RangeInclusive<u32> = 1..=120;
++/// The bar's 120 slots, as Lua action ids, and octo/classicapi's past them.
++const ACTION_SLOTS: std::ops::RangeInclusive<u32> = 1..=super::OCTO_SLOTS;
+ 
+ /// Our own player's arrival pass over the bar, run in the arrival's place
+ /// ([`crate::ui_world_enter`]): the 120 words written through `0x4e5d60` with no send and quiet
+@@ -114,7 +114,7 @@ mod tests {
+             .insert(ME, me);
+         let mut script = UiScript::new().unwrap();
+         for (action, entry) in [(50, POTION), (3, POTION), (7, ARROW)] {
+-            let slot = (action - 1) as u8;
++            let slot = (action - 1) as u16;
+             world
+                 .resource_mut::<crate::ui_action::ActionSlots>()
+                 .buttons
+diff --git a/crates/benilla-app/src/ui_action/spell_slots.rs b/crates/benilla-app/src/ui_action/spell_slots.rs
+index f7b21e240..c3f258bc8 100644
+--- a/crates/benilla-app/src/ui_action/spell_slots.rs
++++ b/crates/benilla-app/src/ui_action/spell_slots.rs
+@@ -43,7 +43,7 @@ impl SpellSlots<'_, '_> {
+     /// none while the template is not cached.
+     pub(crate) fn clear_spell(&mut self, spell: u32, lane: &mut NoticeLane) {
+         let records = self.macro_records();
+-        let mut cleared: Vec<u8> = self
++        let mut cleared: Vec<u16> = self
+             .slots
+             .buttons
+             .values()
+@@ -52,11 +52,38 @@ impl SpellSlots<'_, '_> {
+             .collect();
+         cleared.sort_unstable();
+         for slot in cleared {
++            // octo/classicapi: a slot past the server's keeps its word and is only repainted
++            // (`action/ExtendedUpkeep.cpp`).
++            if slot >= super::OCTO_FIRST {
++                lane.write(FieldNotice::ActionSlotChanged {
++                    action: u32::from(slot) + 1,
++                });
++                continue;
++            }
+             debug!("ui_action: unlearned spell {spell} clears wire slot {slot}");
+             self.write(slot, None, None, lane);
+         }
+     }
+ 
++    /// octo/classicapi: a learned `spell` repaints the slots past the server's that stand for it
++    /// (`action/ExtendedUpkeep.cpp` `RefreshSpell`).
++    pub(crate) fn octo_learned(&mut self, spell: u32, lane: &mut NoticeLane) {
++        let records = self.macro_records();
++        let mut held: Vec<u16> = self
++            .slots
++            .buttons
++            .values()
++            .filter(|b| b.slot >= super::OCTO_FIRST && self.slot_spell(b, &records) == Some(spell))
++            .map(|b| b.slot)
++            .collect();
++        held.sort_unstable();
++        for slot in held {
++            lane.write(FieldNotice::ActionSlotChanged {
++                action: u32::from(slot) + 1,
++            });
++        }
++    }
++
+     /// `ReplaceActionSpell 0x4e5e60(old, new)`: the 120 slots in order. A slot whose spell
+     /// (`0x4e5a50`) is `old` and whose word is a spell's (`0x4e5e89`) is cleared with a send, then
+     /// set to `new` with a send (`0x4e5e93`, `0x4e5ea0`), each signalled; one whose word is a
+@@ -85,7 +112,9 @@ impl SpellSlots<'_, '_> {
+                     "ui_action: superseded spell {old} -> {new} in wire slot {}",
+                     b.slot
+                 );
+-                self.write(b.slot, None, spells, lane);
++                if b.slot < super::OCTO_FIRST {
++                    self.write(b.slot, None, spells, lane);
++                }
+                 let word = ActionButton {
+                     slot: b.slot,
+                     action: new,
+@@ -143,29 +172,24 @@ impl SpellSlots<'_, '_> {
+     /// the slot's usable pair first (`0x4e5903`).
+     fn write(
+         &mut self,
+-        slot: u8,
++        slot: u16,
+         word: Option<ActionButton>,
+         spells: Option<&Spells>,
+         lane: &mut NoticeLane,
+     ) {
+         let packed = word.map_or(0, |w| w.action | (u32::from(w.kind) << 24));
+-        match word {
+-            Some(w) => {
+-                self.slots.buttons.insert(slot, w);
+-            }
+-            None => {
+-                self.slots.buttons.remove(&slot);
+-            }
+-        }
++        self.slots.octo_store(slot, word);
+         let action = u32::from(slot) + 1;
+         let shown = word.map(|w| self.spell_slot(w, spells));
+         if let Some(script) = self.script.as_deref_mut() {
+             script.set_action(action, shown);
+         }
+-        let _ = self.net.0.send(ClientCommand::SetActionButton {
+-            button: slot,
+-            packed,
+-        });
++        if let Some((button, packed)) = ActionSlots::octo_send(slot, packed) {
++            let _ = self
++                .net
++                .0
++                .send(ClientCommand::SetActionButton { button, packed });
++        }
+         lane.write(FieldNotice::ActionSlotChanged { action });
+     }
+ 
+@@ -212,7 +236,7 @@ mod tests {
+         let (tx, rx) = crossbeam_channel::unbounded();
+         let mut slots = ActionSlots::default();
+         for (slot, kind, action) in [
+-            (0u8, ACTION_KIND_SPELL, FIREBALL),
++            (0u16, ACTION_KIND_SPELL, FIREBALL),
+             (1, ACTION_KIND_SPELL, FROSTBOLT),
+             (2, ACTION_KIND_MACRO, 1),
+             (3, ACTION_KIND_MACRO, 2),
+@@ -265,7 +289,7 @@ mod tests {
+             .expect("the clear runs");
+ 
+         let slots = world.resource::<ActionSlots>();
+-        let mut left: Vec<u8> = slots.buttons.keys().copied().collect();
++        let mut left: Vec<u16> = slots.buttons.keys().copied().collect();
+         left.sort_unstable();
+         assert_eq!(left, [1, 3]);
+         let sent: Vec<(u8, u32)> = rx
+diff --git a/crates/benilla-app/src/ui_action/state.rs b/crates/benilla-app/src/ui_action/state.rs
+index 08ee249f3..5582b0844 100644
+--- a/crates/benilla-app/src/ui_action/state.rs
++++ b/crates/benilla-app/src/ui_action/state.rs
+@@ -393,11 +393,7 @@ impl ActionStates<'_, '_> {
+     /// writes inside their calls, `EditMacro`'s notifies (`0x4f1329` → `0x4e5cc0`), the spell
+     /// packets' clears and replaces, and the recounts (`0x4e5cb1`).
+     pub(crate) fn slot_written(&mut self, script: &mut benilla_ui::script::UiScript, action: u32) {
+-        let Some(slot) = action
+-            .checked_sub(1)
+-            .and_then(|s| u8::try_from(s).ok())
+-            .filter(|&s| s < 120)
+-        else {
++        let Some(slot) = super::octo_slot(action) else {
+             return;
+         };
+         let fresh = self
+@@ -452,7 +448,7 @@ impl ActionStates<'_, '_> {
+     /// nothing signalled: the bar and its tables outlive a VM (`0x4e4f50` runs only at the game
+     /// entry, `0x48f5a4`).
+     pub(crate) fn seed(&mut self, script: &mut benilla_ui::script::UiScript) {
+-        for action in 1..=120u32 {
++        for action in 1..=super::OCTO_SLOTS {
+             self.mirror(script, action);
+         }
+         let fresh = self.walk.all(script, &self.memory, Instant::now(), None).0;
+@@ -602,9 +598,7 @@ impl ActionStates<'_, '_> {
+     /// `IsUsableAction`'s pair for `action` as the bar's cache holds it (`0x4e5230`), an empty
+     /// slot's `(false, false)`.
+     fn usable_now(&self, action: u32) -> (bool, bool) {
+-        let occupied = action
+-            .checked_sub(1)
+-            .and_then(|s| u8::try_from(s).ok())
++        let occupied = super::octo_slot(action)
+             .is_some_and(|slot| self.walk.slots.buttons.contains_key(&slot));
+         if occupied {
+             self.memory.cache.pair(action)
+@@ -634,7 +628,7 @@ fn push(
+ ) {
+     let actions = match only {
+         Some(action) => action..=action,
+-        None => 1..=120,
++        None => 1..=super::OCTO_SLOTS,
+     };
+     for action in actions {
+         let new = fresh.get(&action).map(|st| {
+@@ -666,7 +660,7 @@ fn push(
+ impl ActionWalk<'_, '_> {
+     /// The word the bar holds at the 1-based `action`.
+     fn button(&self, action: u32) -> Option<&benilla_protocol::messages::ActionButton> {
+-        let slot = u8::try_from(action.checked_sub(1)?).ok()?;
++        let slot = super::octo_slot(action)?;
+         self.slots.buttons.get(&slot)
+     }
+ 
+@@ -811,7 +805,7 @@ impl ActionWalk<'_, '_> {
+         &self,
+         script: &benilla_ui::script::UiScript,
+         memory: &ActionStateMemory,
+-        only: Option<u8>,
++        only: Option<u16>,
+         now: Instant,
+         reactive: Option<&mut super::reactive::ReactiveList>,
+     ) -> (HashMap<u32, ActionState>, Vec<String>) {
+@@ -836,7 +830,7 @@ impl ActionWalk<'_, '_> {
+ 
+     /// One slot's state as of here ([`ActionStates::state_now`]).
+     fn state_now(&self, q: &ActionStateNow) -> Option<ActionState> {
+-        let slot = u8::try_from(q.action.checked_sub(1)?).ok()?;
++        let slot = super::octo_slot(q.action)?;
+         let button = self.slots.buttons.get(&slot)?;
+         let mut bound = crate::ui_macro::MacroBoundSpells::default();
+         if let (Some(id), Some((asked, Some(record)))) =
+@@ -1150,7 +1144,7 @@ impl ActionWalk<'_, '_> {
+ struct Walk<'a> {
+     bound: &'a crate::ui_macro::MacroBoundSpells,
+     counts: &'a dyn Fn(u32) -> u32,
+-    only: Option<u8>,
++    only: Option<u16>,
+     now: Instant,
+     clock: (Instant, f64),
+     /// A getter's read at its call ([`ActionStates::state_now`]), whose lookups are its own legs'.
+diff --git a/crates/benilla-app/src/ui_action/state_tests.rs b/crates/benilla-app/src/ui_action/state_tests.rs
+index f830a3458..6ba6a233b 100644
+--- a/crates/benilla-app/src/ui_action/state_tests.rs
++++ b/crates/benilla-app/src/ui_action/state_tests.rs
+@@ -163,7 +163,7 @@ fn a_bare_macro_reads_as_usable() {
+     let (tx, _rx) = crossbeam_channel::unbounded();
+     let mut app = App::new();
+     let mut slots = crate::ui_action::ActionSlots::default();
+-    for (slot, index) in [(0u8, 1u32), (1, 2), (2, 3)] {
++    for (slot, index) in [(0u16, 1u32), (1, 2), (2, 3)] {
+         slots.buttons.insert(
+             slot,
+             ActionButton {
+@@ -872,7 +872,7 @@ fn lost_control_greys_the_bar_but_the_immunity_spell() {
+     let mut app = App::new();
+     let mut slots = crate::ui_action::ActionSlots::default();
+     for (slot, action, kind) in [
+-        (0u8, FIREBALL, ACTION_KIND_SPELL),
++        (0u16, FIREBALL, ACTION_KIND_SPELL),
+         (1, WILL, ACTION_KIND_SPELL),
+         (2, 1, ACTION_KIND_MACRO),
+     ] {
+@@ -1074,7 +1074,7 @@ const OTHER: u64 = 0xB2;
+ /// The bar with `buttons` (wire slot, action, kind) on it and `spells` in the catalog: the
+ /// player [`PLAYER`] at the origin, guid [`ME`], and [`OTHER`] a [`MOB`] `x` yards east, nobody
+ /// selected.
+-fn bar_app(buttons: &[(u8, u32, u8)], spells: Spells, x: f32) -> App {
++fn bar_app(buttons: &[(u16, u32, u8)], spells: Spells, x: f32) -> App {
+     use benilla_protocol::messages::ActionButton;
+     use benilla_protocol::ObjectFields;
+     let (tx, _rx) = crossbeam_channel::unbounded();
+diff --git a/crates/benilla-app/src/ui_logout.rs b/crates/benilla-app/src/ui_logout.rs
+index 57974f85d..7d2db35e9 100644
+--- a/crates/benilla-app/src/ui_logout.rs
++++ b/crates/benilla-app/src/ui_logout.rs
+@@ -297,6 +297,13 @@ fn exit_on_logout_complete(
+ 
+ pub struct UiLogoutPlugin;
+ 
++impl LogoutState {
++    /// Whether the session ends to close the client (octo).
++    pub(crate) fn octo_quitting(&self) -> bool {
++        self.quitting
++    }
++}
++
+ impl Plugin for UiLogoutPlugin {
+     fn build(&self, app: &mut App) {
+         net::register(app);
+diff --git a/crates/benilla-app/src/ui_script/addons.rs b/crates/benilla-app/src/ui_script/addons.rs
+index a844351ca..c6db59996 100644
+--- a/crates/benilla-app/src/ui_script/addons.rs
++++ b/crates/benilla-app/src/ui_script/addons.rs
+@@ -2952,7 +2952,7 @@ mod tests {
+         let fresh = ("Realm".to_string(), "Fresh".to_string());
+         let mut script = UiScript::new().unwrap();
+         let _ = load_third_party(&mut script, Some(&fresh), &[], true);
+-        crate::ui_script::shutdown_ui_state(&mut script, Some(&fresh), false);
++        crate::ui_script::shutdown_ui_state(&mut script, Some(&fresh), false, false);
+         assert!(
+             !enable_state_path(Some(&fresh)).unwrap().exists(),
+             "a login and logout with no toggle creates no AddOns file"
+@@ -2973,7 +2973,7 @@ mod tests {
+             let mut script = UiScript::new().unwrap();
+             let _ = load_third_party(&mut script, Some(&id), &[], true);
+             script.run(lua).unwrap();
+-            crate::ui_script::shutdown_ui_state(&mut script, Some(&id), false);
++            crate::ui_script::shutdown_ui_state(&mut script, Some(&id), false, false);
+             assert_eq!(
+                 std::fs::read_to_string(&path).unwrap(),
+                 before,
+@@ -3007,7 +3007,7 @@ mod tests {
+             let _ = load_third_party(&mut script, Some(&id), roster, true);
+             let ran = script.eval::<bool>("return SharedRan == true").unwrap();
+             script.run(lua).unwrap();
+-            crate::ui_script::shutdown_ui_state(&mut script, Some(&id), false);
++            crate::ui_script::shutdown_ui_state(&mut script, Some(&id), false, false);
+             ran
+         };
+         assert!(session("Alice", &roster, ""), "enabled by default");
+@@ -3068,7 +3068,7 @@ mod tests {
+         script
+             .run("KeeperDB.count = 7 KeeperDB.note = 'hi' KeeperChar = 'mine'")
+             .unwrap();
+-        crate::ui_script::shutdown_ui_state(&mut script, Some(&id), false);
++        crate::ui_script::shutdown_ui_state(&mut script, Some(&id), false, false);
+ 
+         // ── session two: a fresh VM reads them back ──
+         let mut next = UiScript::new().unwrap();
+@@ -3121,7 +3121,7 @@ mod tests {
+         script
+             .run("GramDB = { ['on'] = true, ['n'] = 2, ['s'] = 'a\\\"b', ['t'] = { 1 } } GramChar = 5")
+             .unwrap();
+-        crate::ui_script::shutdown_ui_state(&mut script, Some(&id), false);
++        crate::ui_script::shutdown_ui_state(&mut script, Some(&id), false, false);
+ 
+         let account = std::fs::read_to_string(home.join("saved/Gram.lua")).unwrap();
+         let body = account.lines().skip(2).collect::<Vec<_>>().join("\n");
+@@ -3175,7 +3175,7 @@ mod tests {
+         let mut script = UiScript::new().unwrap();
+         script.set_screen_size(1024.0, 768.0);
+         let _ = load_third_party(&mut script, Some(&id), &[], true);
+-        crate::ui_script::shutdown_ui_state(&mut script, Some(&id), false);
++        crate::ui_script::shutdown_ui_state(&mut script, Some(&id), false, false);
+ 
+         let written = std::fs::read_to_string(home.join("saved/Last.lua")).unwrap();
+         assert!(
+@@ -3263,7 +3263,7 @@ mod tests {
+         script.set_screen_size(1024.0, 768.0);
+         let _ = load_third_party(&mut script, Some(&id), &[], true);
+         script.run("PerChar = 5").unwrap();
+-        crate::ui_script::shutdown_ui_state(&mut script, Some(&id), false);
++        crate::ui_script::shutdown_ui_state(&mut script, Some(&id), false, false);
+ 
+         let read = |f: &str| std::fs::read_to_string(saved.join(f)).ok();
+         assert_eq!(read("Foo.lua"), None, "a loaded addon declaring nothing");
+diff --git a/crates/benilla-app/src/ui_script/extract/mod.rs b/crates/benilla-app/src/ui_script/extract/mod.rs
+index 259960b63..6d9b9b7ac 100644
+--- a/crates/benilla-app/src/ui_script/extract/mod.rs
++++ b/crates/benilla-app/src/ui_script/extract/mod.rs
+@@ -1686,6 +1686,7 @@ pub(super) fn paint_script(
+                 CursorPayload::Spell(s) => s.texture,
+                 CursorPayload::Action(a) => a.texture,
+                 CursorPayload::Macro(m) => m.texture,
++                CursorPayload::Set(s) => s.texture,
+                 CursorPayload::PetAction(p) => p.texture,
+                 CursorPayload::StablePet(p) => Some(p.texture),
+                 CursorPayload::Merchant(m) => m.texture,
+diff --git a/crates/benilla-app/src/ui_script/lifecycle.rs b/crates/benilla-app/src/ui_script/lifecycle.rs
+index bb76a98f7..04c370f8e 100644
+--- a/crates/benilla-app/src/ui_script/lifecycle.rs
++++ b/crates/benilla-app/src/ui_script/lifecycle.rs
+@@ -215,13 +215,16 @@ fn new_vm<E: std::fmt::Display>(
+ /// of the frame's tick (`Startup`, `PreUpdate`, a state edge), which then adds the step. The reference's `GetTime` is `GetTickCount` × 0.001
+ /// (`0x515ea0`, via `0x42c010` → `0x42b790`), an OS clock that never restarts; ours lives in the
+ /// VM, rebuilt at every login and `ReloadUI`, and a clock back at zero puts every converted
+-/// cooldown start in the past, which stock `CooldownFrame_SetTimer` hides (`Cooldown.lua:3`).
++/// cooldown start in the past, which stock `CooldownFrame_SetTimer` hides (`Cooldown.lua:3`). So
++/// does a clock that starts at zero with the process, for every buff older than it: the pair runs
++/// from [`super::ClockBase`].
+ fn seed_vm_clock(world: &mut World, script: &mut UiScript) {
+-    let (anchor, now) = world
++    let (anchor, stepped) = world
+         .get_resource::<FrameStep>()
+         .copied()
+         .unwrap_or_default()
+         .before_step();
++    let now = stepped + world.get_resource::<super::ClockBase>().map_or(0.0, |b| b.0);
+     script.set_now(now);
+     if let Some(mut clock) = world.get_resource_mut::<UiClock>() {
+         *clock = UiClock {
+@@ -1011,8 +1014,11 @@ pub(crate) fn shutdown_ui_state(
+     script: &mut UiScript,
+     identity: Option<&(String, String)>,
+     layout_held: bool,
++    closing: bool,
+ ) {
+     script.fire_event("PLAYER_LOGOUT", vec![]);
++    // A mod's own event (octo), known only where the mod adds it.
++    script.fire_event("ADDONS_UNLOADING", vec![benilla_ui::script::ScriptValue::Bool(closing)]);
+     if !layout_held {
+         crate::ui_layout::save_now(script, identity);
+     }
+@@ -1101,12 +1107,14 @@ fn close_ui_session(world: &mut World, root: ShutdownRoot) {
+     let layout_held = world
+         .get_resource::<crate::account_data::AccountData>()
+         .is_some_and(|data| data.pending(crate::account_data::LAYOUT));
++    let closing = matches!(root, ShutdownRoot::WorldTeardown)
++        && world.get_resource::<crate::ui_logout::LogoutState>().is_some_and(|l| l.octo_quitting());
+     if !ui_never_loaded {
+         crate::script_calls::with_hosted_vm(world, |script| {
+             if let Some(script) = script {
+                 within(
+                     Origin::Allowed("ui_script::lifecycle::close_ui_session"),
+-                    || shutdown_ui_state(script, identity.as_ref(), layout_held),
++                    || shutdown_ui_state(script, identity.as_ref(), layout_held, closing),
+                 );
+             }
+         });
+@@ -1255,7 +1263,7 @@ pub(crate) fn shutdown_on_exit(
+         .is_some_and(|data| data.pending(crate::account_data::LAYOUT));
+     crate::script_calls::with_hosted_vm(world, |script| {
+         if let Some(script) = script {
+-            shutdown_ui_state(script, identity.as_ref(), layout_held);
++            shutdown_ui_state(script, identity.as_ref(), layout_held, true);
+         }
+     });
+     if silenced {
+@@ -2200,6 +2208,21 @@ mod tests {
+         );
+     }
+ 
++    /// A buff that ran before this client started: its start, `expirationTime - duration`, is still
++    /// above 0, or stock `CooldownFrame_SetTimer` and pfUI's buff bar hide its timer.
++    #[test]
++    fn a_buff_older_than_the_process_starts_above_zero() {
++        let mut world = World::new();
++        world.init_resource::<UiClock>();
++        world.init_resource::<super::super::ClockBase>();
++        let mut script = UiScript::new().unwrap();
++        seed_vm_clock(&mut world, &mut script);
++        assert_eq!(script.now(), world.resource::<UiClock>().ui_now);
++        // Rallying Cry of the Dragonslayer, 5217 s left of 7200.
++        let start = script.now() + 5217.0 - 7200.0;
++        assert!(start > 0.0, "the buff's start is {start}");
++    }
++
+     const CORPSE: u64 = 0xF130_0000_0000_0042;
+     const LEADER: u64 = 0x0000_0000_0000_0009;
+     const FRONT_EVENTS: [&str; 4] = [
+diff --git a/crates/benilla-app/src/ui_script/mod.rs b/crates/benilla-app/src/ui_script/mod.rs
+index 39e0c306b..0d2ec745c 100644
+--- a/crates/benilla-app/src/ui_script/mod.rs
++++ b/crates/benilla-app/src/ui_script/mod.rs
+@@ -221,10 +221,48 @@ pub(crate) struct UiClock {
+     ///
+     /// [`FrameStep::at`]: benilla_world::frame_pace::FrameStep::at
+     pub(crate) anchor: std::time::Instant,
+-    /// The VM clock after that tick, in seconds since this process started.
++    /// The VM clock after that tick, in seconds: [`ClockBase`] and the time this process has run.
+     pub(crate) ui_now: f64,
+ }
+ 
++/// What `GetTime` reads as this process starts, in seconds: how long the machine has been up, as
++/// the reference's `GetTickCount` (`0x42b790`) counts, so an aura or cooldown that began before the
++/// client did still has a start above 0. Deviation: a day is added, because a buff's time stands
++/// still while its character is offline, so after a reboot it can be older than the machine's
++/// uptime, and the reference then hides its timer.
++#[derive(Resource)]
++pub(crate) struct ClockBase(pub(crate) f64);
++
++impl Default for ClockBase {
++    fn default() -> Self {
++        Self(86_400.0 + machine_uptime())
++    }
++}
++
++/// Seconds since the machine started, its sleep counted as `GetTickCount` counts it; 0 where the
++/// platform's clock is not read.
++fn machine_uptime() -> f64 {
++    #[cfg(target_os = "linux")]
++    {
++        let mut t = libc::timespec {
++            tv_sec: 0,
++            tv_nsec: 0,
++        };
++        // SAFETY: the clock writes the timespec it is lent.
++        if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut t) } == 0 {
++            return t.tv_sec as f64 + t.tv_nsec as f64 * 1e-9;
++        }
++    }
++    #[cfg(windows)]
++    {
++        // SAFETY: the call takes nothing and only reads the tick count.
++        return unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() } as f64
++            * 0.001;
++    }
++    #[allow(unreachable_code)]
++    0.0
++}
++
+ /// [`UiClock`] as the call host reads it. The system that ticks the VM lends the host and writes
+ /// [`UiClock`], so the host reads this copy, made after each tick and at a new VM's seed: the last
+ /// tick's pair until the next, which maps an instant onto `GetTime` the same way, as both of its
+@@ -461,6 +499,7 @@ impl Plugin for UiScriptPlugin {
+             .init_resource::<PlayerUiClickConsumed>()
+             .init_resource::<PlayerUiPressConsumed>()
+             .init_resource::<UiClock>()
++            .init_resource::<ClockBase>()
+             .init_resource::<HostClock>()
+             .init_resource::<benilla_world::frame_pace::FrameStep>()
+             .init_resource::<AddOnIdentity>()
+diff --git a/crates/benilla-app/src/ui_script/world_entry_tests.rs b/crates/benilla-app/src/ui_script/world_entry_tests.rs
+index 2e110076a..f376bcd40 100644
+--- a/crates/benilla-app/src/ui_script/world_entry_tests.rs
++++ b/crates/benilla-app/src/ui_script/world_entry_tests.rs
+@@ -230,7 +230,7 @@ fn quitting_from_the_character_screen_does_not_blank_the_session_it_wrote() {
+         .remove_non_send_resource::<benilla_ui::script::UiScript>()
+         .expect("the glue VM is live at the character screen");
+     // At the character screen there is no active player and no world to sweep.
+-    super::shutdown_ui_state(&mut script, identity.as_ref(), false);
++    super::shutdown_ui_state(&mut script, identity.as_ref(), false, false);
+ 
+     assert_eq!(
+         std::fs::read_to_string(&saved).ok().as_deref(),
+@@ -377,7 +377,7 @@ fn a_shutdown_with_no_world_fires_logout_without_leaving_world() {
+         let mut script = app
+             .world_mut()
+             .non_send_resource_mut::<benilla_ui::script::UiScript>();
+-        super::shutdown_ui_state(&mut script, None, false);
++        super::shutdown_ui_state(&mut script, None, false, false);
+     };
+     let seen = |app: &App, global: &str| {
+         app.world()
+@@ -3334,3 +3334,27 @@ fn a_reload_releases_the_mouse_commands_and_the_mouselook() {
+     drop(world);
+     let _ = std::fs::remove_dir_all(&tmp);
+ }
++
++/// `ADDONS_UNLOADING(closingClient)` follows `PLAYER_LOGOUT` where a mod adds it (octo): false at a
++/// reload or a logout, true as the client closes.
++#[test]
++fn the_unload_event_follows_the_logout_and_says_whether_the_client_closes() {
++    let _l = ENV_LOCK
++        .lock()
++        .unwrap_or_else(std::sync::PoisonError::into_inner);
++    let (tmp, _c, _h) = hermetic_probe("unload");
++    for closing in [false, true] {
++        let mut script = benilla_ui::script::UiScript::new().expect("a VM");
++        script
++            .run(
++                "SEEN = '' local f = CreateFrame('Frame') f:RegisterEvent('PLAYER_LOGOUT') \
++                 f:RegisterEvent('ADDONS_UNLOADING') f:SetScript('OnEvent', function() \
++                 SEEN = SEEN .. event .. tostring(arg1) .. ';' end)",
++            )
++            .expect("the listener");
++        super::shutdown_ui_state(&mut script, None, false, closing);
++        let seen: String = script.eval("SEEN").expect("the record");
++        assert_eq!(seen, format!("PLAYER_LOGOUTnil;ADDONS_UNLOADING{closing};"));
++    }
++    let _ = std::fs::remove_dir_all(&tmp);
++}
+diff --git a/crates/benilla-app/src/ui_text/layout/wrap.rs b/crates/benilla-app/src/ui_text/layout/wrap.rs
+index 53cbeeddd..d9e4a2a36 100644
+--- a/crates/benilla-app/src/ui_text/layout/wrap.rs
++++ b/crates/benilla-app/src/ui_text/layout/wrap.rs
+@@ -807,12 +807,12 @@ mod wrap_tests {
+             wide: "W",
+             ..Units::default()
+         };
+-        let laid = wrap_text(&lines, 2.0, true, usize::MAX, &mut p);
++        let laid = wrap_text(&lines, 2.0, 0.0, true, usize::MAX, &mut p);
+         assert_eq!(texts(&laid.rows), [""]);
+         assert_eq!(laid.bailed_at, Some(1), "the glyph after the code");
+         // Without the code nothing is laid, and the row that bailed is the first.
+         let lines = fontstring_lines("Wcd", WHITE);
+-        let laid = wrap_text(&lines, 2.0, true, usize::MAX, &mut p);
++        let laid = wrap_text(&lines, 2.0, 0.0, true, usize::MAX, &mut p);
+         assert!(laid.rows.is_empty());
+         assert_eq!(laid.bailed_at, Some(0));
+     }
+diff --git a/crates/benilla-protocol/src/messages/action_bar.rs b/crates/benilla-protocol/src/messages/action_bar.rs
+index e4c00d27f..fd10c132c 100644
+--- a/crates/benilla-protocol/src/messages/action_bar.rs
++++ b/crates/benilla-protocol/src/messages/action_bar.rs
+@@ -15,8 +15,9 @@ pub const ACTION_KIND_ITEM: u8 = 0x80;
+ /// (`MasterPlayer::SendInitialActionButtons`); a zero word is an empty slot.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub struct ActionButton {
+-    /// The bar slot index (0..119). Slots 0–11 are the main bar's buttons 1–12.
+-    pub slot: u8,
++    /// The bar slot index (0..119). Slots 0–11 are the main bar's buttons 1–12. octo/classicapi:
++    /// 120..359 are the client's own, never sent.
++    pub slot: u16,
+     /// The spell/macro/item id (bits 0–23). A character macro's id, which has bit 24 set
+     /// (`benilla_ui::script::macro_slot_id`), keeps it in `kind`: 0x41, vmangos `ACTION_BUTTON_CMACRO`.
+     pub action: u32,
+@@ -32,7 +33,7 @@ pub(super) fn read_action_buttons(r: &mut &[u8]) -> io::Result<Vec<ActionButton>
+         let packed = read_u32_le(r)?;
+         if packed != 0 {
+             buttons.push(ActionButton {
+-                slot: slot.min(u8::MAX as u32) as u8,
++                slot: slot.min(u32::from(u16::MAX)) as u16,
+                 action: packed & 0x00FF_FFFF,
+                 kind: (packed >> 24) as u8,
+             });
+diff --git a/crates/benilla-ui/src/script/action.rs b/crates/benilla-ui/src/script/action.rs
+index 43e34679a..36a01c5c3 100644
+--- a/crates/benilla-ui/src/script/action.rs
++++ b/crates/benilla-ui/src/script/action.rs
+@@ -16,6 +16,38 @@ use super::Model;
+ pub(crate) const ACTION_KIND_SPELL: u8 = 0x00;
+ pub(crate) const ACTION_KIND_MACRO: u8 = 0x40;
+ pub(crate) const ACTION_KIND_ITEM: u8 = 0x80;
++/// octo/classicapi: an equipment set's kind byte, the word `0x20000000 | setID`
++/// (`equipmentset/Action.cpp`).
++pub const OCTO_KIND_SET: u8 = 0x20;
++
++/// octo/classicapi: the equipment sets, which the mod keeps; the bar and the cursor ask it for
++/// what a set's button shows and does. Each runs a script function, so no borrow of the model may
++/// be held.
++#[derive(Clone, Copy)]
++pub struct OctoSets {
++    /// The set's name and icon path, `None` for a set that is gone.
++    pub info: fn(&Lua, u32) -> Option<(String, String)>,
++    /// Whether the set can be put on now.
++    pub usable: fn(&Lua, u32) -> bool,
++    /// The press of its button.
++    pub wear: fn(&Lua, u32),
++}
++pub static OCTO_SETS: std::sync::RwLock<Option<OctoSets>> = std::sync::RwLock::new(None);
++
++pub(super) fn octo_sets() -> Option<OctoSets> {
++    OCTO_SETS.read().ok().and_then(|h| *h)
++}
++
++/// The set slot `action` holds, if a set's.
++pub(super) fn octo_slot_set(lua: &Lua, action: u32) -> Option<u32> {
++    let model = lua.app_data_ref::<Model>().expect("model app_data");
++    let slot = model.actions.get(&action)?;
++    (slot.kind & 0xf0 == OCTO_KIND_SET).then_some(slot.action)
++}
++
++pub(super) fn octo_set_info(lua: &Lua, set: u32) -> Option<(String, String)> {
++    octo_sets().and_then(|h| (h.info)(lua, set))
++}
+ 
+ /// The icon directory a macro's basename is formatted after (`0x84c988`, the string at
+ /// `0x84ca64`).
+@@ -199,6 +231,9 @@ impl super::live::LiveQuery for ActionConsumableNow {
+ /// macro slot's the attack faces of its bound spell ([`ActionAttackFaceNow`]), else its record's;
+ /// else the VM's copy of the slot; `None` for an empty slot. The pickup's cursor reads it too.
+ pub(super) fn slot_texture(lua: &Lua, action: u32) -> Option<String> {
++    if let Some(set) = octo_slot_set(lua, action) {
++        return octo_set_info(lua, set).map(|(_, icon)| icon);
++    }
+     let (mirror, bound) = {
+         let model = lua.app_data_ref::<Model>().expect("model app_data");
+         let slot = model.actions.get(&action)?;
+@@ -398,12 +433,13 @@ pub(crate) struct StoredActionState {
+ /// (`[0xb4d900] == 7` and `GetCursorAmmo` `0x495170`). Coins, a pet action, a vendor row, a
+ /// stabled pet and ammo fall through to using the slot (`0x4e5f52`).
+ fn places_held(held: &super::cursor::CursorPayload) -> bool {
+-    use super::cursor::CursorPayload::{Action, Item, Macro, Spell};
++    use super::cursor::CursorPayload::{Action, Item, Macro, Set, Spell};
+     match held {
+         Spell(s) => s.spell_id != 0,
+         Item(i) => i.guid != 0,
+         Macro(m) => m.id != 0,
+         Action(a) => a.action != 0,
++        Set(s) => s.id != 0,
+         _ => false,
+     }
+ }
+@@ -577,7 +613,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+             // `(spell, pet_book)` as the resolver leaves them.
+             let resolved = u32::try_from(slot)
+                 .ok()
+-                .filter(|s| (1..=120).contains(s))
++                .filter(|s| (1..=360).contains(s))
+                 .and_then(|s| model.actions.get(&s))
+                 .and_then(|a| match macro_slot_id(a.kind, a.action) {
+                     Some(id) => model.macros.by_id(id).map(|_| {
+@@ -628,6 +664,13 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+         "GetActionText",
+         lua.create_function(|lua, slot: Value| {
+             let slot = super::binding_abi::number_arg(lua, slot, "Usage: GetActionText(slot)")?;
++            let set = u32::try_from(slot).ok().and_then(|s| octo_slot_set(lua, s));
++            if let Some(set) = set {
++                return match octo_set_info(lua, set) {
++                    Some((name, _)) => Ok(Value::String(lua.create_string(&name)?)),
++                    None => Ok(Value::Nil),
++                };
++            }
+             let name = {
+                 let model = lua.app_data_ref::<Model>().expect("model app_data");
+                 u32::try_from(slot)
+@@ -666,7 +709,15 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+             if check_cursor && model.cursor.as_ref().is_some_and(places_held) {
+                 drop(model);
+                 super::cursor::place_action(lua, action)?;
++            } else if let Some(set) = {
++                drop(model);
++                octo_slot_set(lua, action)
++            } {
++                if let Some(h) = octo_sets() {
++                    (h.wear)(lua, set);
++                }
+             } else {
++                let model = lua.app_data_ref::<Model>().expect("model app_data");
+                 let item_locks = model.item_locks.iter().copied().collect();
+                 drop(model);
+                 super::calls::submit(
+@@ -743,6 +794,10 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+             // `is-number` else `Usage: IsUsableAction(slot)` (`0x84c0f0`, `0x4e744f`). The pair is
+             // the bar's cache (`0x4e5230`), as the last refresh or slot write stored it.
+             let action = binding_abi::index_arg32(lua, action, "Usage: IsUsableAction(slot)")?;
++            if let Some(set) = octo_slot_set(lua, action) {
++                let usable = octo_sets().is_some_and(|h| (h.usable)(lua, set));
++                return Ok((flag(usable), flag(false)));
++            }
+             let pair = super::live::ask(lua, &ActionUsableNow(action)).unwrap_or_else(|| {
+                 let model = lua.app_data_ref::<Model>().expect("model app_data");
+                 model
+diff --git a/crates/benilla-ui/src/script/container.rs b/crates/benilla-ui/src/script/container.rs
+index c317abf03..60892f192 100644
+--- a/crates/benilla-ui/src/script/container.rs
++++ b/crates/benilla-ui/src/script/container.rs
+@@ -696,6 +696,7 @@ fn pickup_container_item(
+         | Some(
+             CursorPayload::Spell(_)
+             | CursorPayload::Macro(_)
++            | CursorPayload::Set(_)
+             | CursorPayload::PetAction(_)
+             | CursorPayload::StablePet(_)
+             | CursorPayload::Money(_),
+diff --git a/crates/benilla-ui/src/script/cursor.rs b/crates/benilla-ui/src/script/cursor.rs
+index 7b671372c..ea371818f 100644
+--- a/crates/benilla-ui/src/script/cursor.rs
++++ b/crates/benilla-ui/src/script/cursor.rs
+@@ -20,7 +20,7 @@ pub(crate) mod money;
+ pub(super) mod pet;
+ pub(crate) mod swap;
+ 
+-pub(crate) use bar::{clear_macro_slots, place_action};
++pub(crate) use bar::{clear_macro_slots, octo_set_slots, place_action};
+ pub(crate) use drag::{
+     abandon_drag, maybe_start_drag, press_drag, take_drag, DragGesture, DragRelease,
+ };
+@@ -53,6 +53,16 @@ pub enum CursorPayload {
+     /// Mode 9, the equipped ammo lifted off the paper doll's ammo slot (`0x4c7600`). Like mode 1
+     /// it answers `CursorHasItem` (`0x4895da`).
+     Ammo(CursorAmmo),
++    /// octo/classicapi: an equipment set, from `C_EquipmentSet.PickupEquipmentSet` or its button
++    /// (`equipmentset/Action.cpp`'s cursor type 12).
++    Set(CursorSet),
++}
++
++/// octo/classicapi: an equipment set held on the cursor.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct CursorSet {
++    pub id: u32,
++    pub texture: Option<String>,
+ }
+ 
+ impl CursorPayload {
+@@ -114,6 +124,10 @@ impl CursorPayload {
+                 item_id: 0,
+                 texture: None,
+             }),
++            CursorPayload::Set(_) => CursorPayload::Set(CursorSet {
++                id: 0,
++                texture: None,
++            }),
+         }
+     }
+ }
+@@ -496,7 +510,7 @@ fn put_now(model: &mut Model, payload: CursorPayload) {
+         },
+         CursorPayload::Action(_) => Tail::Update { grid: true },
+         CursorPayload::Merchant(_) | CursorPayload::Ammo(_) => Tail::Update { grid: false },
+-        CursorPayload::Spell(_) | CursorPayload::Macro(_) => Tail::BarGrid,
++        CursorPayload::Spell(_) | CursorPayload::Macro(_) | CursorPayload::Set(_) => Tail::BarGrid,
+         CursorPayload::PetAction(_) => Tail::PetGrid,
+         CursorPayload::Money(_) => Tail::Money,
+         CursorPayload::StablePet(_) => Tail::Nothing,
+@@ -549,6 +563,7 @@ impl Setter {
+             CursorPayload::Spell(_)
+             | CursorPayload::Macro(_)
+             | CursorPayload::StablePet(_)
++            | CursorPayload::Set(_)
+             | CursorPayload::Action(_) => Setter::Free,
+         }
+     }
+@@ -766,6 +781,7 @@ fn world_drop(model: &Model) -> (WorldDrop, bool) {
+             CursorPayload::Spell(_)
+             | CursorPayload::Action(_)
+             | CursorPayload::Macro(_)
++            | CursorPayload::Set(_)
+             | CursorPayload::PetAction(_),
+             WorldPick::Terrain,
+         ) => (WorldDrop::Clear, true),
+@@ -776,6 +792,26 @@ fn world_drop(model: &Model) -> (WorldDrop, bool) {
+     }
+ }
+ 
++/// octo/classicapi: `C_EquipmentSet.PickupEquipmentSet`: the set on the cursor, whatever it held
++/// cleared; nothing for a set that is gone (`equipmentset/Action.cpp` `Pickup`).
++pub(crate) fn octo_pickup_set(lua: &Lua, id: u32) {
++    if let Some((_, icon)) = super::action::octo_set_info(lua, id) {
++        set_cursor(lua, true, Setter::Free, |_| {
++            Some(CursorPayload::Set(CursorSet {
++                id,
++                texture: Some(icon),
++            }))
++        });
++    }
++}
++
++/// octo/classicapi: a right press on the world with a set held drops it (`WorldButton_h`).
++pub(crate) fn octo_set_right_press(model: &mut Model) {
++    if matches!(model.cursor, Some(CursorPayload::Set(_))) {
++        clear_cursor(model);
++    }
++}
++
+ /// A left click on the world with a payload held, press and release both over the world and no
+ /// drag: the drop of [`world_drop`]'s leg; returns whether the click was the payload's.
+ pub(crate) fn world_drop_click(lua: &Lua, model: &mut Model) -> bool {
+@@ -1332,6 +1368,7 @@ pub(crate) fn install_kind_probe(s: &super::UiScript) {
+                 Some(CursorPayload::StablePet(_)) => "stable",
+                 Some(CursorPayload::Money(_)) => "money",
+                 Some(CursorPayload::Ammo(_)) => "ammo",
++                Some(CursorPayload::Set(_)) => "set",
+             })
+         })
+         .unwrap();
+diff --git a/crates/benilla-ui/src/script/cursor/bar.rs b/crates/benilla-ui/src/script/cursor/bar.rs
+index 34bd33718..92d92032b 100644
+--- a/crates/benilla-ui/src/script/cursor/bar.rs
++++ b/crates/benilla-ui/src/script/cursor/bar.rs
+@@ -5,13 +5,16 @@
+ 
+ use mlua::{Lua, Value};
+ 
+-use crate::script::action::{macro_slot_id, macro_slot_word, ACTION_KIND_ITEM, ACTION_KIND_SPELL};
++use crate::script::action::{
++    macro_slot_id, macro_slot_word, ACTION_KIND_ITEM, ACTION_KIND_SPELL, OCTO_KIND_SET,
++};
+ use crate::script::binding_abi;
+ use crate::script::tick::verb;
+ use crate::script::{ActionSlot, Model, SpellBookState};
+ 
+ use super::{
+-    clear_cursor, set_cursor, CursorAction, CursorMacro, CursorPayload, CursorSpell, Setter,
++    clear_cursor, set_cursor, CursorAction, CursorMacro, CursorPayload, CursorSet, CursorSpell,
++    Setter,
+ };
+ 
+ /// The passive-spell refusal's error, errorId `0x9e`: entry `0xb4c0f0` of the table at `0xb4b498`
+@@ -65,6 +68,13 @@ fn lift(
+                 .iter()
+                 .any(|s| s.spell_id == slot.action && s.passive),
+         })),
++        // octo/classicapi: a set, no icon of which means it is gone.
++        OCTO_KIND_SET => face.map(|icon| {
++            CursorPayload::Set(CursorSet {
++                id: slot.action,
++                texture: Some(icon),
++            })
++        }),
+         _ => None,
+     })
+ }
+@@ -78,6 +88,9 @@ fn lift(
+ /// `ClearCursor(1,1)` signals on the empty cursor, then its tail. The slot clears even when no
+ /// setter takes the action (`0x4e62ba`). Returns whether to repaint.
+ pub(super) fn pickup_action(lua: &Lua, id: u32) -> mlua::Result<bool> {
++    if !(1..=360).contains(&id) {
++        return Ok(false);
++    }
+     // The book as it stands, through the lent host, and the slot's icon.
+     let book = crate::script::live::ask(lua, &crate::script::spellbook::BookNow);
+     let face = crate::script::action::slot_texture(lua, id);
+@@ -90,6 +103,7 @@ pub(super) fn pickup_action(lua: &Lua, id: u32) -> mlua::Result<bool> {
+                     | CursorPayload::Item(_)
+                     | CursorPayload::Macro(_)
+                     | CursorPayload::Action(_)
++                    | CursorPayload::Set(_)
+             )
+         ) {
+             None
+@@ -138,6 +152,26 @@ pub(crate) fn clear_macro_slots(model: &mut Model, macro_id: u32) {
+     }
+ }
+ 
++/// octo/classicapi: every slot that holds equipment set `set` cleared (`ClearButtons`), or with
++/// `repaint` only signalled again (`Repaint`).
++pub(crate) fn octo_set_slots(model: &mut Model, repaint: bool, of: impl Fn(u32) -> bool) {
++    let mut held: Vec<u32> = model
++        .actions
++        .iter()
++        .filter(|(_, slot)| slot.kind & 0xf0 == OCTO_KIND_SET && of(slot.action))
++        .map(|(&id, _)| id)
++        .collect();
++    held.sort_unstable();
++    for id in held {
++        if !repaint {
++            model.actions.remove(&id);
++            model.action_states.remove(&id);
++            model.call_in_verb(set_slot(id, 0));
++        }
++        raise_slot_changed(model, id);
++    }
++}
++
+ /// The slot write's send (`0x4e58e0`): the store's slot `id` set to `packed`, 0 clearing it, and
+ /// `CMSG_SET_ACTION_BUTTON`, inside the call and ahead of the slot's signal.
+ fn set_slot(id: u32, packed: u32) -> crate::script::ScriptCall {
+@@ -163,11 +197,23 @@ fn raise_slot_changed(model: &mut Model, id: u32) {
+ /// and the slot after, as `0x4e62e0` writes the slot past the setter, so the cursor's events read
+ /// the slot as it was. Returns whether to repaint.
+ pub(crate) fn place_action(lua: &Lua, id: u32) -> mlua::Result<bool> {
++    if !(1..=360).contains(&id) {
++        return Ok(false);
++    }
+     // A bar item's state, carried from its source slot, read before the place hops anything.
+     let state = match &lua.app_data_ref::<Model>().expect("model app_data").cursor {
+         Some(CursorPayload::Action(a)) => a.state,
+         _ => None,
+     };
++    // octo/classicapi: a set that is gone only leaves the cursor (`PlaceSet`).
++    let gone = match &lua.app_data_ref::<Model>().expect("model app_data").cursor {
++        Some(CursorPayload::Set(s)) => Some(s.id),
++        _ => None,
++    };
++    if gone.is_some_and(|set| crate::script::action::octo_set_info(lua, set).is_none()) {
++        verb(lua, clear_cursor);
++        return Ok(false);
++    }
+     let book = crate::script::live::ask(lua, &crate::script::spellbook::BookNow);
+     let face = crate::script::action::slot_texture(lua, id);
+     let (placed, displaced) =
+@@ -287,6 +333,7 @@ fn plan_place(
+             let (kind, action) = macro_slot_word(m.id);
+             slot(kind, action, &m.texture)
+         }
++        CursorPayload::Set(s) => slot(OCTO_KIND_SET, s.id, &s.texture),
+         CursorPayload::PetAction(_)
+         | CursorPayload::StablePet(_)
+         | CursorPayload::Money(_)
+diff --git a/crates/benilla-ui/src/script/cursor/doll.rs b/crates/benilla-ui/src/script/cursor/doll.rs
+index 25ddaa310..620522e2b 100644
+--- a/crates/benilla-ui/src/script/cursor/doll.rs
++++ b/crates/benilla-ui/src/script/cursor/doll.rs
+@@ -128,6 +128,7 @@ pub(super) fn doll_click(
+         | Some(
+             CursorPayload::Spell(_)
+             | CursorPayload::Macro(_)
++            | CursorPayload::Set(_)
+             | CursorPayload::PetAction(_)
+             | CursorPayload::StablePet(_)
+             | CursorPayload::Money(_),
+diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
+index f5450dea4..e7de66b97 100644
+--- a/crates/benilla-ui/src/script/mod.rs
++++ b/crates/benilla-ui/src/script/mod.rs
+@@ -255,7 +255,8 @@ mod zone_text;
+ pub use action::{
+     macro_slot_id, macro_slot_word, ActionAttackFaceNow, ActionBarCall, ActionConsumableNow,
+     ActionCountNow, ActionSlot, ActionState, ActionStateNow, ActionTextureNow, ActionUsableNow,
+-    ActionUse, CastView, CastViewNow, OpenProfessions, Profession, WearsItem,
++    ActionUse, CastView, CastViewNow, OctoSets, OpenProfessions, Profession, WearsItem,
++    OCTO_KIND_SET, OCTO_SETS,
+ };
+ pub use addon::{addon_load_context, AddOnInfo, AddonLoad, AddonReply, AddonSecurity};
+ pub use addon_enable::{AddonStateFiles, EnableHash, EnableStore};
+@@ -320,7 +321,7 @@ pub use cursor::money::coin_icon;
+ pub use cursor::swap::Swap;
+ pub use cursor::{
+     CursorAction, CursorAmmo, CursorItem, CursorMacro, CursorMerchantItem, CursorMoney,
+-    CursorPayload, CursorPetAction, CursorSpell, CursorStablePet, EnchantAnswer, EnchantConfirm,
++    CursorPayload, CursorPetAction, CursorSet, CursorSpell, CursorStablePet, EnchantAnswer, EnchantConfirm,
+     HeldCursor, ItemPick, TargetingWants, TargetingWantsQuery, WorldPick, EQUIPMENT_BAG,
+ };
+ pub use cvar_checks::{
+diff --git a/crates/benilla-ui/src/script/pointer.rs b/crates/benilla-ui/src/script/pointer.rs
+index eb8f694e6..71c03ac51 100644
+--- a/crates/benilla-ui/src/script/pointer.rs
++++ b/crates/benilla-ui/src/script/pointer.rs
+@@ -835,6 +835,9 @@ impl UiScript {
+                         && frame_contains(&model, h, x, y)
+                 });
+                 press_art = inside;
++                if button == "RightButton" && over_world(&model, hit_handle) {
++                    cursor::octo_set_right_press(&mut model);
++                }
+                 // `0x7663e9` stores the target as the capture: the one held, else the hover.
+                 model.mouse_capture = press_target;
+                 // The drag arm `0x76bf70`; a started gesture it displaces gets its `OnDragStop`
+-- 
+2.98.0
+

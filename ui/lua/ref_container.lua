@@ -39,8 +39,3 @@ function ContainerFrame_GetContainerNumSlots(bagID)
     return size, size
 end
 
--- CursorHasMacro() -> boolean.
-function CursorHasMacro()
-    local kind = GetCursorInfo()
-    return kind == "macro"
-end

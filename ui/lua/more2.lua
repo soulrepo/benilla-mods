@@ -410,7 +410,7 @@ do
     local function slot_of(slot, usage)
         if not is_number(slot) then error(usage, 3) end
         slot = int(slot)
-        if slot >= 1 and slot <= 120 then return slot end
+        if slot >= 1 and slot <= 360 then return slot end
     end
     A.HasAction = function(slot)
         slot = slot_of(slot, "Usage: C_ActionBar.HasAction(actionID)")
@@ -574,7 +574,7 @@ do
             error("Usage: C_ActionBar.GetItemActionOnEquipSpellID(actionID)", 2)
         end
         slot = int(slot)
-        if slot < 1 or slot > 120 then return end
+        if slot < 1 or slot > 360 then return end
         local kind, id = GetActionInfo(slot)
         local r = kind == "item" and id and __classicapi_item_record(id)
         return r and r.equipSpell or nil

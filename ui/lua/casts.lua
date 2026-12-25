@@ -1,11 +1,30 @@
 -- ClassicAPI's casts of every unit in view, Lua half: CLASSICAPI_CAST_RAW (app/casts.rs) kept as
 -- a cast table by guid and fired as the later clients' UNIT_SPELLCAST_* events, once per unit
--- token that names the caster (arg1 unit, arg2 castGUID, arg3 spellID).
+-- token that names the caster (unit, castGUID, spellID, spellName, rank).
 -- UnitCastingInfo / UnitChannelInfo (and C_Spell's) read the table.
 
 local casts = {}        -- guid -> { spell, startMs, endMs, channel, castID }
 local serial = 0
 local now_ms = function() return GetTime() * 1000 end
+
+-- A real cast's id (spell/CastEvents.cpp MakeCastUID): the second in the low 23 bits, a counter of
+-- the casts seen in that second above them.
+local lastSec, perSec = 0, 0
+local function cast_uid()
+    local sec = time()
+    if sec == lastSec then perSec = perSec + 1 else lastSec, perSec = sec, 0 end
+    return perSec * 8388608 + math.mod(sec, 8388608)
+end
+-- A cast refused before it began counts on its own.
+local refused = 0
+local function refused_cast()
+    refused = refused + 1
+    return { castID = refused, type = 2 }
+end
+-- Cast-<type>-<server>-<instance>-<zone>-<spellID>-<castUID>, 1.12 knowing none of the middle three.
+local function cast_guid(cast, spell)
+    return string.format("Cast-%d-0-0-0-%d-%010X", cast.type or 3, spell, cast.castID)
+end
 
 -- Every token naming the caster, the engine's then the later clients' (nameplateN, bossN,
 -- targettarget, focus, ...), in ClassicAPI's order (Unit::Identity::TokensForGUID).
@@ -15,9 +34,11 @@ local function each_token(guid, f)
 end
 
 local function fire(event, guid, cast, spell)
-    local castGUID = cast and ("Cast-" .. cast.castID) or ""
-    each_token(guid, function(t) __classicapi_fire(event, t, castGUID, spell) end)
-    __classicapi_guid_fire(event, guid, castGUID, spell)
+    local name, rank = GetSpellInfo(spell)
+    if not name then return end
+    local castGUID = cast_guid(cast or { castID = cast_uid() }, spell)
+    each_token(guid, function(t) __classicapi_fire(event, t, castGUID, spell, name, rank or "") end)
+    __classicapi_guid_fire(event, guid, castGUID, spell, name, rank or "")
 end
 
 -- Incoming resurrections (unit/IncomingResurrection.cpp): a cast with a resurrect effect at a
@@ -56,7 +77,7 @@ end
 
 local player_guid
 
--- UNIT_SPELLCAST_SENT(unit, target, castGUID, spellID) for the player's own cast, ahead of the
+-- UNIT_SPELLCAST_SENT(unit, target, castGUID, spellID, spellName, rank) for the player's own cast, ahead of the
 -- events its castGUID goes on to (ClassicAPI's spell/CastEvents.cpp OnSend): `target` is the
 -- token of the unit the spell went out at, "" for a cast at no unit. Deviation: upstream fires
 -- it as CMSG_CAST_SPELL leaves; the app hands the Lua half only the server's answer, so it fires
@@ -67,7 +88,19 @@ local function sent(guid, c, target)
     if target and target ~= "0x0000000000000000" then
         token = (UnitTokenFromGUID and UnitTokenFromGUID(target)) or ""
     end
-    __classicapi_fire("UNIT_SPELLCAST_SENT", "player", token, "Cast-" .. c.castID, c.spell)
+    local name, rank = GetSpellInfo(c.spell)
+    if not name then return end
+    __classicapi_fire("UNIT_SPELLCAST_SENT", "player", token, cast_guid(c, c.spell), c.spell, name, rank or "")
+end
+
+-- UNIT_SPELLCAST_RETICLE_TARGET / _CLEAR (spell/CastEvents.cpp PollReticle): a spell waits for its
+-- target to be picked; CLEAR when that ends with no cast (app/unitevents.rs). No cast exists yet,
+-- so the castGUID is "".
+function __classicapi_reticle(clear, spell)
+    local name, rank = GetSpellInfo(spell)
+    if not name then return end
+    __classicapi_fire(clear and "UNIT_SPELLCAST_RETICLE_CLEAR" or "UNIT_SPELLCAST_RETICLE_TARGET", "player", "",
+        spell, name, rank or "")
 end
 
 local listener
@@ -80,7 +113,7 @@ local held -- { spell, castID, atMs }
 -- castID: the castGUID number to start with (the held one), else a new one. Only a cast's start
 -- sends SENT; an instant channel's went out at its spell-go.
 local function begin(guid, spell, ms, channel, target, castID)
-    if not castID then serial = serial + 1 end
+    if not castID then serial = cast_uid() end
     local t = now_ms()
     local c = { spell = spell, startMs = t, endMs = t + ms, channel = channel, castID = castID or serial,
         target = (target and target ~= "0x0000000000000000") and target or nil }
@@ -113,7 +146,7 @@ listener:SetScript("OnEvent", function()
             if c and c.channel and c.spell == spell then
                 fire("UNIT_SPELLCAST_SUCCEEDED", guid, c, spell)
             else
-                serial = serial + 1
+                serial = cast_uid()
                 held = { spell = spell, castID = serial, atMs = now_ms() }
                 sent(guid, held, target)
                 listener:Show()
@@ -126,7 +159,7 @@ listener:SetScript("OnEvent", function()
             fire("UNIT_SPELLCAST_STOP", guid, c, spell)
         elseif guid == player_guid then
             -- the player's instant cast: its own castGUID, named by SENT first
-            serial = serial + 1
+            serial = cast_uid()
             local cast = { spell = spell, castID = serial }
             sent(guid, cast, target)
             fire("UNIT_SPELLCAST_SUCCEEDED", guid, cast, spell)
@@ -134,7 +167,7 @@ listener:SetScript("OnEvent", function()
             -- Another unit's instant channel starts at its spell-go: CHANNEL_START, then
             -- SUCCEEDED on the channel's castGUID (spell/CastEvents.cpp PollRemote).
             if c then stop(guid) end
-            serial = serial + 1
+            serial = cast_uid()
             begin(guid, spell, ms, true, target, serial)
             fire("UNIT_SPELLCAST_SUCCEEDED", guid, casts[guid], spell)
             return
@@ -158,8 +191,7 @@ listener:SetScript("OnEvent", function()
         local reason = ms or 0
         if spell == 75 then return end
         if reason == 0x14 or reason == 0x17 or reason == 0x61 then
-            serial = serial + 1
-            fire("UNIT_SPELLCAST_FAILED_QUIET", guid, { castID = serial }, spell)
+            fire("UNIT_SPELLCAST_FAILED_QUIET", guid, refused_cast(), spell)
             return
         end
         local how = (reason == 0x23 or reason == 0x24) and "UNIT_SPELLCAST_INTERRUPTED" or "UNIT_SPELLCAST_FAILED"
@@ -167,8 +199,7 @@ listener:SetScript("OnEvent", function()
             if c.channel then stop(guid) else stop(guid, how) end
             return
         end
-        serial = serial + 1
-        fire(how, guid, { castID = serial }, spell)
+        fire(how, guid, refused_cast(), spell)
     elseif kind == "CHANNEL_START" then
         if c then stop(guid) end
         local h = held and held.spell == spell and held or nil
@@ -265,7 +296,7 @@ local function info(unit, channel)
     if channel then
         return name, name, icon, c.startMs, c.endMs, false, ni, c.spell
     end
-    return name, name, icon, c.startMs, c.endMs, false, "Cast-" .. c.castID, ni, c.spell,
+    return name, name, icon, c.startMs, c.endMs, false, cast_guid(c, c.spell), ni, c.spell,
         nil, c.delayMs or 0
 end
 

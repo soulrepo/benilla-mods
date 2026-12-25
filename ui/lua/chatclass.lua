@@ -37,14 +37,32 @@ local function load()
     on = {}
     for chatType in string.gfind(GetCVar("octoChatClassColors") or "", "[^,]+") do on[chatType] = true end
     if ChatTypeInfo then
-        for chatType, info in pairs(ChatTypeInfo) do info.colorNameByClass = on[chatType] or false end
+        local types = {}
+        for chatType, info in pairs(ChatTypeInfo) do
+            info.colorNameByClass = on[chatType] or false
+            table.insert(types, chatType)
+        end
+        -- As the chat settings load, for every chat type (chat/ColorNameByClass.cpp).
+        table.sort(types)
+        for _, chatType in ipairs(types) do
+            __classicapi_fire("UPDATE_CHAT_COLOR_NAME_BY_CLASS", chatType, on[chatType] or false)
+        end
     end
 end
 
+-- The event for a chat type the client knows, under the name as it was given.
 function SetChatColorNameByClass(chatType, value)
-    on[chatType] = value and true or false
-    if ChatTypeInfo and ChatTypeInfo[chatType] then ChatTypeInfo[chatType].colorNameByClass = on[chatType] end
+    if type(chatType) ~= "string" and type(chatType) ~= "number" then
+        error("Usage: SetChatColorNameByClass(chatType, colorNameByClass)", 2)
+    end
+    local given = tostring(chatType)
+    chatType = string.upper(given)
+    local info = ChatTypeInfo and ChatTypeInfo[chatType]
+    if not info then return end
+    on[chatType] = value and value ~= 0 and true or false
+    info.colorNameByClass = on[chatType]
     save()
+    __classicapi_fire("UPDATE_CHAT_COLOR_NAME_BY_CLASS", given, on[chatType])
 end
 function GetChatColorNameByClass(chatType) return on[chatType] or false end
 

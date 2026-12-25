@@ -22,6 +22,7 @@ pub mod newitems;
 pub mod player;
 pub mod reputation;
 pub mod soft;
+mod bars;
 pub mod spell;
 pub mod spellchecks;
 pub mod items;
@@ -144,6 +145,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("late2.lua", include_str!("lua/late2.lua")),
     ("tail.lua", include_str!("lua/tail.lua")),
     ("last.lua", include_str!("lua/last.lua")),
+    ("bars.lua", include_str!("lua/bars.lua")),
     ("last2.lua", include_str!("lua/last2.lua")),
 ];
 
@@ -207,7 +209,11 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "PLAYER_IN_COMBAT_CHANGED", "UPDATE_SHAPESHIFT_FORM", "MODIFIER_STATE_CHANGED",
         "CLASSICAPI_LOOT_RAW", "LOOT_HISTORY_FULL_UPDATE", "LOOT_HISTORY_ROLL_CHANGED", "LOOT_HISTORY_ROLL_COMPLETE",
         "LOOT_HISTORY_AUTO_SHOW",
-        "CLASSICAPI_GUID_EVENT", "GROUP_JOINED", "GROUP_FORMED", "GROUP_LEFT", "GROUP_ROSTER_UPDATE",
+        "CLASSICAPI_GUID_EVENT", "WEAR_EQUIPMENT_SET", "CURSOR_CHANGED",
+        "UNIT_TARGETABLE_CHANGED", "UNIT_SPELLCAST_RETICLE_TARGET", "UNIT_SPELLCAST_RETICLE_CLEAR",
+        "UPDATE_CHAT_COLOR_NAME_BY_CLASS", "ADDONS_UNLOADING", "PLAYER_SOFT_TARGET_INTERACTION",
+        "UI_MODEL_SCENE_INFO_UPDATED", "INPUT_DEVICE_INTERFACE_TRANSITION",
+        "GROUP_JOINED", "GROUP_FORMED", "GROUP_LEFT", "GROUP_ROSTER_UPDATE",
     ]);
     let g = lua.globals();
     // coroutine: ClassicAPI's coroutine/Library.cpp, 5.1's six functions over the client's 5.0
@@ -299,6 +305,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     memory::install(lua)?;
     reputation::install(lua)?;
     soft::install(lua)?;
+    bars::install(lua)?;
     combatfile::install(lua)?;
     player::install(lua)?;
     units2::install(lua)?;

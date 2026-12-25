@@ -74,6 +74,11 @@ local function valid_name(name)
     return (string.gsub(name, "|", ""))
 end
 
+-- The set's buttons (equipmentset/Action.cpp): signalled again, or cleared with the set.
+local function buttons(setID, repaint)
+    if __classicapi_set_slots then __classicapi_set_slots(setID, repaint) end
+end
+
 local function changed()
     if __classicapi_fire then __classicapi_fire("EQUIPMENT_SETS_CHANGED") end
 end
@@ -176,6 +181,7 @@ function E.SaveEquipmentSet(setID, icon)
     if not s then return end
     snapshot(s)
     if icon then s.icon = icon end
+    buttons(setID, true)
     changed()
 end
 
@@ -186,12 +192,13 @@ function E.ModifyEquipmentSet(setID, newName)
     local other = E.GetEquipmentSetID(newName)
     if other and other ~= setID then return end
     s.name = newName
+    buttons(setID, true)
     changed()
 end
 
 function E.DeleteEquipmentSet(setID)
     local _, i = find(setID)
-    if i then table.remove(db().sets, i); changed() end
+    if i then table.remove(db().sets, i); buttons(setID, false); changed() end
 end
 
 function E.IgnoreSlotForSave(slot) ignoredForSave[slot] = true end
@@ -313,5 +320,34 @@ function E.UseEquipmentSet(setID)
     return true
 end
 
--- An equipment set has no cursor kind in 1.12; the pickup does nothing.
-function E.PickupEquipmentSet(setID) end
+-- What a set's button and the cursor ask (equipmentset/Action.cpp): its name and icon path, and
+-- whether it can be put on now.
+function __classicapi_set_info(setID)
+    local s = find(setID)
+    if not s then return nil end
+    local _, _, base = string.find(tostring(s.icon), "([^\\/]*)$")
+    return s.name, "Interface\\Icons\\" .. base
+end
+
+function __classicapi_set_usable(setID)
+    local s = find(setID)
+    if not s or not E.CanUseEquipmentSets() then return false end
+    if not any_locked() then return true end
+    for slot = 1, SLOTS do
+        if not (s.slots[slot] or {}).ignored and IsInventoryItemLocked(slot) then return false end
+    end
+    return not E.EquipmentSetContainsLockedItems(setID)
+end
+
+function E.PickupEquipmentSet(setID)
+    local id = tonumber(setID)
+    if not id then error("Usage: C_EquipmentSet.PickupEquipmentSet(setID)", 2) end
+    if id >= 1 then __classicapi_pickup_set(math.floor(id)) end
+end
+
+-- A button whose set is gone is emptied once the character's sets are read.
+local entering = CreateFrame("Frame")
+entering:RegisterEvent("PLAYER_ENTERING_WORLD")
+entering:SetScript("OnEvent", function()
+    if __classicapi_live_sets then __classicapi_live_sets(E.GetEquipmentSetIDs()) end
+end)

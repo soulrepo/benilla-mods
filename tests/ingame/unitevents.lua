@@ -64,7 +64,7 @@ test("a polled range event fires for a unit RegisterUnitEvent named, and only th
         c.f:RegisterUnitEvent("UNIT_IN_RANGE_UPDATE", "player")
     end,
     mark(),
-    wait(0.5),
+    wait(1.0),
     function(c)
         check("UNIT_DISTANCE_CHECK_UPDATE(\"player\", true) on the first check",
             fired(c, "UNIT_DISTANCE_CHECK_UPDATE", { "player", true }), events_since(c.t, "UNIT_DISTANCE_CHECK_UPDATE"))

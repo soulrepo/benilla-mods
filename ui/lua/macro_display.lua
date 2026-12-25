@@ -75,12 +75,13 @@ end
 
 -- Repaint (ShowTooltip.cpp's ACTIONBAR_SLOT_CHANGED for each slot whose resolution changed),
 -- read every 0.2 s, the cadence SecureStateDriver uses for the same evaluator.
-local last, elapsed = {}, 0
+local last, elapsed, top = {}, 0, 120
 watch:SetScript("OnUpdate", function()
     elapsed = elapsed + (arg1 or 0)
     if elapsed < 0.2 then return end
     elapsed = 0
-    for slot = 1, 120 do
+    top = math.max(top, __classicapi_top_slot())
+    for slot = 1, top do
         local c = shown(slot)
         local key = c and (c.kind .. c.id .. (c.icon and "i" or "")) or false
         if last[slot] ~= nil and last[slot] ~= key then

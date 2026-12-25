@@ -18,7 +18,9 @@ use crate::field_watch::FieldNotice;
 use benilla_ui::script::UiScript;
 
 pub(crate) fn build(app: &mut bevy::prelude::App) {
+    use bevy::prelude::IntoScheduleConfigs;
     app.add_systems(bevy::prelude::Update, visibility);
+    app.add_systems(bevy::prelude::Update, (unselectable, forget, forget_last, targetable, reticle, reticle_fire).chain());
     if let Ok(mut h) = crate::ui_unit::field_events::OCTO_NOTICE_FIRED.write() {
         *h = Some(notice_fired);
     }
@@ -213,6 +215,117 @@ fn visibility(
         let Some(script) = script else { return };
         for (guid, visible) in fire {
             signal(script, guid, &["UNIT_VISIBILITY_CHANGED"], &[V::Bool(visible)]);
+        }
+    });
+}
+
+/// The units whose `UNIT_FLAG_NOT_SELECTABLE` flipped this frame, with whether it is now set.
+static FLIPPED: std::sync::Mutex<Vec<(u64, bool)>> = std::sync::Mutex::new(Vec::new());
+
+fn flipped() -> Vec<(u64, bool)> {
+    FLIPPED.lock().map(|f| f.clone()).unwrap_or_default()
+}
+
+/// `UNIT_TARGETABLE_CHANGED(unit)` (`src/unit/Targetable.cpp`): the unit's not-selectable flag
+/// flipped. Gaining it first forgets the unit: the target ([`forget`]), the last target
+/// ([`forget_last`]) and the focus; the soft targets are picked anew each frame. Then the event,
+/// once per token of the unit ([`targetable`]). A unit's first sight is no flip.
+fn unselectable(
+    changed: bevy::prelude::Query<
+        (bevy::prelude::Entity, &crate::net::Guid, &crate::net::ObjectStore),
+        bevy::prelude::Changed<crate::net::ObjectStore>,
+    >,
+    mut gone: bevy::prelude::RemovedComponents<crate::net::ObjectStore>,
+    mut seen: bevy::prelude::Local<std::collections::HashMap<bevy::prelude::Entity, bool>>,
+) {
+    for e in gone.read() {
+        seen.remove(&e);
+    }
+    let mut out = Vec::new();
+    for (e, guid, store) in &changed {
+        if !store.is_unit() {
+            continue;
+        }
+        let now = store.0.unit_flags() & (1 << 25) != 0;
+        if seen.insert(e, now).is_some_and(|was| was != now) {
+            out.push((guid.0, now));
+        }
+    }
+    if let Ok(mut f) = FLIPPED.lock() {
+        *f = out;
+    }
+}
+
+fn forget(mut vm: crate::script_calls::VmWith<()>) {
+    let gained: Vec<u64> = flipped().into_iter().filter(|f| f.1).map(|f| f.0).collect();
+    if gained.is_empty() {
+        return;
+    }
+    vm.run(|script| {
+        let Some(script) = script else { return };
+        for guid in gained {
+            let _ = script.run(&format!(
+                "if UnitGUID('target') == '0x{guid:016X}' then ClearTarget() end \
+                 if UnitGUID('focus') == '0x{guid:016X}' and ClearFocus then ClearFocus() end"
+            ));
+        }
+    });
+}
+
+fn forget_last(mut selection: bevy::prelude::ResMut<crate::target::Selection>) {
+    if let Some(last) = selection.last {
+        if flipped().contains(&(last, true)) {
+            selection.last = None;
+        }
+    }
+}
+
+fn targetable(mut vm: crate::script_calls::VmWith<()>) {
+    let units = flipped();
+    if units.is_empty() {
+        return;
+    }
+    vm.run(|script| {
+        let Some(script) = script else { return };
+        for (guid, _) in units {
+            signal(script, guid, &["UNIT_TARGETABLE_CHANGED"], &[]);
+        }
+    });
+}
+
+/// What [`reticle`] found for [`reticle_fire`]: the spell, and whether its targeting was called off.
+static RETICLE: std::sync::Mutex<Option<(u32, bool)>> = std::sync::Mutex::new(None);
+
+/// `PollReticle` (`src/spell/CastEvents.cpp`): a spell began to wait for its target, or stopped
+/// waiting without being cast.
+fn reticle(
+    targeting: bevy::prelude::Res<crate::spell::targeting::SpellTargeting>,
+    mut up: bevy::prelude::Local<Option<u32>>,
+) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let placed = &crate::spell::targeting::OCTO_PLACED;
+    let found = match (*up, targeting.spell()) {
+        (None, Some(spell)) => {
+            *up = Some(spell);
+            placed.store(0, Relaxed);
+            Some((spell, false))
+        }
+        (Some(spell), None) => {
+            *up = None;
+            (placed.swap(0, Relaxed) != spell).then_some((spell, true))
+        }
+        _ => None,
+    };
+    if let Ok(mut r) = RETICLE.lock() {
+        *r = found;
+    }
+}
+
+fn reticle_fire(mut vm: crate::script_calls::VmWith<()>) {
+    let Some((spell, clear)) = RETICLE.lock().ok().and_then(|mut r| r.take()) else { return };
+    vm.run(|script| {
+        if let Some(script) = script {
+            let _ = script.run(&format!("__classicapi_reticle({clear}, {spell})"));
         }
     });
 }

@@ -210,8 +210,13 @@ do
         local u, n = IsUsableAction(slot)
         return u and true or false, n and true or false
     end
+    local top = 120   -- the highest slot ever occupied
+    local function reach()
+        top = math.max(top, __classicapi_top_slot())
+        return top
+    end
     local function seat()
-        for slot = 1, 120 do usable[slot], nomana[slot] = pair(slot) end
+        for slot = 1, reach() do usable[slot], nomana[slot] = pair(slot) end
     end
     local a = CreateFrame("Frame")
     a:RegisterEvent("ACTIONBAR_UPDATE_USABLE")
@@ -222,12 +227,12 @@ do
             seat()
         elseif event == "ACTIONBAR_SLOT_CHANGED" then
             local slot = arg1
-            if slot and slot >= 1 and slot <= 120 then usable[slot], nomana[slot] = pair(slot) end
+            if slot and slot >= 1 and slot <= 360 then usable[slot], nomana[slot] = pair(slot) end
         else
             local n = 0
-            for slot = 1, 120 do
+            for slot = 1, reach() do
                 local u, m = pair(slot)
-                if u ~= usable[slot] or m ~= nomana[slot] then
+                if u ~= (usable[slot] or false) or m ~= (nomana[slot] or false) then
                     usable[slot], nomana[slot] = u, m
                     n = n + 1
                     local e = list[n]

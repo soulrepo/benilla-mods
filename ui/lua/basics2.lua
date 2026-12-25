@@ -50,7 +50,7 @@ end
 function IsAutoRepeatSpell(spell)
     local icon = select(3, GetSpellInfo(spell))
     icon = icon and string.lower(icon)
-    for slot = 1, 120 do
+    for slot = 1, __classicapi_top_slot() do
         if IsAutoRepeatAction(slot) then
             local tex = GetActionTexture(slot)
             if tex and icon and string.lower(tex) == icon then return 1 end
@@ -227,49 +227,6 @@ function GetMacroSpell(macro)
     local name, rank, _, _, _, _, _, _, _, id = GetSpellInfo(spell)
     if not name then return nil end
     return name, rank, id
-end
-
--- GetCursorInfo(): what the last pickup put on the cursor, while the cursor still holds it.
-do
-    local held
-    local function remember(kind, a, b, c)
-        held = { kind, a, b, c }
-    end
-    local function hook(name, f)
-        local stock = getglobal(name)
-        if not stock then return end
-        setglobal(name, function(a1, a2, a3, a4)
-            local had = CursorHasItem() or CursorHasSpell()
-            stock(a1, a2, a3, a4)
-            if not had then f(a1, a2, a3, a4) end
-        end)
-    end
-    hook("PickupContainerItem", function(bag, slot)
-        local link = GetContainerItemLink(bag, slot)
-        if link then remember("item", item_id_of(link), link) end
-    end)
-    hook("PickupInventoryItem", function(slot)
-        local link = GetInventoryItemLink("player", slot)
-        if link then remember("item", item_id_of(link), link) end
-    end)
-    hook("PickupSpell", function(slot, book)
-        remember("spell", slot, book or "spell", spell_id_of_slot(slot, book))
-    end)
-    hook("PickupMacro", function(index) remember("macro", index) end)
-    hook("PickupPlayerMoney", function(amount) remember("money", amount) end)
-    function GetCursorInfo()
-        if not held then return nil end
-        if held[1] == "money" then
-            if GetCursorMoney and GetCursorMoney() > 0 then return "money", GetCursorMoney() end
-            held = nil
-            return nil
-        end
-        if (held[1] == "item" and not CursorHasItem()) or (held[1] ~= "item" and not CursorHasSpell()) then
-            held = nil
-            return nil
-        end
-        return held[1], held[2], held[3], held[4]
-    end
 end
 
 -- ── Input ────────────────────────────────────────────────────────────────────────────────

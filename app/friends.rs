@@ -1,5 +1,5 @@
 //! What `C_FriendList` reads beside 1.12's own friend getters: each friend's guid and class token,
-//! and the character's notes file.
+//! and the character's notes file; and the file of the action slots the server does not hold.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -17,10 +17,17 @@ pub(super) fn build(app: &mut App) {
 fn follow_character(
     roster: Option<Res<crate::glue_session::roster::Roster>>,
     mut path: ResMut<NotesPath>,
+    slots: Option<ResMut<crate::ui_action::ActionSlots>>,
 ) {
     let Some(roster) = roster.filter(|r| r.is_changed()) else { return };
-    path.0 = crate::ui_macro::identity(&roster)
-        .and_then(|(realm, name)| crate::local_state::octo_friend_notes_path(&realm, &name));
+    let who = crate::ui_macro::identity(&roster);
+    path.0 = who
+        .as_ref()
+        .and_then(|(realm, name)| crate::local_state::octo_friend_notes_path(realm, name));
+    // The action slots' file with it (action/Extended.cpp).
+    if let (Some((realm, name)), Some(mut slots)) = (who, slots) {
+        slots.octo_file = crate::local_state::octo_action_slots_path(&realm, &name);
+    }
 }
 
 #[derive(SystemParam)]
