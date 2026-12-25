@@ -1,0 +1,1268 @@
+From 6a123aab62a09d3341a2d055dffeb75f6c533455 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 15:44:30 +0100
+Subject: [PATCH] octo/classicapi: lines, mask textures, texture slices, radial
+ progress and moved corners
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/shaders/ui_quad.wgsl   |   8 +-
+ crates/benilla-app/src/shaders/ui_stream.wgsl |   6 +-
+ crates/benilla-app/src/ui_pass.rs             |   8 +
+ .../benilla-app/src/ui_script/extract/mod.rs  |  16 +-
+ .../src/ui_script/extract/shape.rs            | 416 ++++++++++++++++++
+ .../benilla-app/src/ui_script/extract/text.rs |   2 +
+ crates/benilla-assets/src/world_assets/mod.rs |  15 +
+ crates/benilla-ui/src/loader/mod.rs           |   2 +-
+ crates/benilla-ui/src/loader/octo_xml.rs      | 158 +++++++
+ crates/benilla-ui/src/loader/regions.rs       |  31 +-
+ crates/benilla-ui/src/script/extract.rs       |  25 +-
+ crates/benilla-ui/src/script/mod.rs           |   2 +-
+ crates/benilla-ui/src/script/model.rs         |   7 +
+ crates/benilla-ui/src/script/octo_draw.rs     | 189 ++++++++
+ crates/benilla-ui/src/script/types.rs         |   2 +
+ 15 files changed, 876 insertions(+), 11 deletions(-)
+ create mode 100644 crates/benilla-app/src/ui_script/extract/shape.rs
+
+diff --git a/crates/benilla-app/src/shaders/ui_quad.wgsl b/crates/benilla-app/src/shaders/ui_quad.wgsl
+index 37656a7ba..e6d2a42af 100644
+--- a/crates/benilla-app/src/shaders/ui_quad.wgsl
++++ b/crates/benilla-app/src/shaders/ui_quad.wgsl
+@@ -167,7 +167,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+     let hi = max(q_uv_clamp.xy, q_uv_clamp.zw);
+     let uv = select(in.uv, clamp(in.uv, lo, hi), q_uv_clamp.xy <= q_uv_clamp.zw);
+     let sampled = textureSample(quad_texture, quad_sampler, uv);
+-    let t = select(sampled, vec4<f32>(1.0), q_solid);
++    var t = select(sampled, vec4<f32>(1.0), q_solid);
++#ifdef VERTEX_UI_PACKED
++    // octo/classicapi: a file mask's alpha takes the place of the texel's.
++    if (q_flags & 512u) != 0u {
++        t.a = 1.0;
++    }
++#endif
+ #ifdef VERTEX_COLORS
+     let c = in.color * in.tint;
+ #else
+diff --git a/crates/benilla-app/src/shaders/ui_stream.wgsl b/crates/benilla-app/src/shaders/ui_stream.wgsl
+index 240d963b4..caa65f413 100644
+--- a/crates/benilla-app/src/shaders/ui_stream.wgsl
++++ b/crates/benilla-app/src/shaders/ui_stream.wgsl
+@@ -97,7 +97,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+     let hi = max(q_uv_clamp.xy, q_uv_clamp.zw);
+     let uv = select(in.uv, clamp(in.uv, lo, hi), q_uv_clamp.xy <= q_uv_clamp.zw);
+     let sampled = textureSample(quad_texture, quad_sampler, uv);
+-    let t = select(sampled, vec4<f32>(1.0), q_solid);
++    var t = select(sampled, vec4<f32>(1.0), q_solid);
++    // octo/classicapi: a file mask's alpha takes the place of the texel's.
++    if (q_flags & 512u) != 0u {
++        t.a = 1.0;
++    }
+     let c = in.color * in.tint;
+ 
+     let texel = select(linear_to_srgb(t.rgb), t.rgb, q_gamma_texel != 0u);
+diff --git a/crates/benilla-app/src/ui_pass.rs b/crates/benilla-app/src/ui_pass.rs
+index a6e9fdb8f..0153eeb46 100644
+--- a/crates/benilla-app/src/ui_pass.rs
++++ b/crates/benilla-app/src/ui_pass.rs
+@@ -109,6 +109,8 @@ pub(crate) struct UiQuad {
+     /// at its own edge instead of filtering in its neighbour (`ClampToEdge` stops at the image's).
+     /// Per axis: UVs past `[0, 1]` are the reference's tiling idiom and never clamp.
+     pub uv_clamp: Option<[f32; 4]>,
++    /// octo/classicapi: the texel counts as opaque, its alpha given up to a mask's (`SetMask`).
++    pub opaque_texel: bool,
+     /// CPU clip standing in for a scissor rect.
+     pub clip: Option<Rect>,
+     /// octo/classicapi: the alpha ramps of the fading frame it draws in (`SetAlphaGradient`).
+@@ -233,6 +235,7 @@ impl Default for UiQuad {
+             gamma_texel: false,
+             alpha_test: None,
+             uv_clamp: None,
++            opaque_texel: false,
+             clip: None,
+             fade: None,
+             rotation: 0.0,
+@@ -434,6 +437,8 @@ const FLAG_PREMULTIPLIED: u32 = 1 << 5;
+ const FLAG_GAMMA_TEXEL: u32 = 1 << 6;
+ const FLAG_SOLID: u32 = 1 << 7;
+ const FLAG_ALPHA_TEST: u32 = 1 << 8;
++/// octo/classicapi: [`UiQuad::opaque_texel`].
++const FLAG_OPAQUE_TEXEL: u32 = 1 << 9;
+ 
+ /// Pack a [`UiQuad`]'s per-quad shader flags into [`ATTRIBUTE_UI_QUAD_FLAGS`].
+ fn pack_quad_flags(q: &UiQuad) -> u32 {
+@@ -453,6 +458,9 @@ fn pack_quad_flags(q: &UiQuad) -> u32 {
+     if q.texture.is_none() {
+         flags |= FLAG_SOLID;
+     }
++    if q.opaque_texel {
++        flags |= FLAG_OPAQUE_TEXEL;
++    }
+     if let Some(alpha_ref) = q.alpha_test.filter(|&v| v > 0.0) {
+         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+         let q16 = (alpha_ref.clamp(0.0, 1.0) * 65535.0 + 0.5) as u32;
+diff --git a/crates/benilla-app/src/ui_script/extract/mod.rs b/crates/benilla-app/src/ui_script/extract/mod.rs
+index 549cb53bc..03b8dc3b4 100644
+--- a/crates/benilla-app/src/ui_script/extract/mod.rs
++++ b/crates/benilla-app/src/ui_script/extract/mod.rs
+@@ -11,6 +11,7 @@ use crate::ui_pass::{UiQuad, UiQuads, UvRect};
+ use crate::ui_text::UiFontAtlas;
+ use benilla_assets::WorldAssets;
+ 
++mod shape;
+ mod colorselect;
+ mod text;
+ 
+@@ -387,6 +388,10 @@ fn span_bounds(spans: &[u32], i: usize) -> (usize, usize) {
+ /// Whether an entry's conversion writes only quads, or its side channels idempotently: the splice
+ /// keeps last frame's link spans, minimap slot, booth panes and tile requests.
+ fn splice_simple(eq: &benilla_ui::script::ExtractedQuad) -> bool {
++    // octo/classicapi: a shaped texture may be several quads.
++    if eq.shape.is_some() {
++        return false;
++    }
+     match &eq.content {
+         QuadContent::Frame
+         // At most one quad and one idempotent tile request.
+@@ -2191,7 +2196,7 @@ fn convert_entry_whole(
+             // folds the frame alpha into every vertex's byte.
+             let corner_colors =
+                 gradient.map(|corners| corners.map(|v| std::array::from_fn(|i| v[i] * color[i])));
+-            out.push(UiQuad {
++            let quad = UiQuad {
+                 rect,
+                 z_key: eq.z,
+                 texture: handle,
+@@ -2205,7 +2210,14 @@ fn convert_entry_whole(
+                 rotation: -rotation,
+                 desaturated,
+                 ..default()
+-            });
++            };
++            match &eq.shape {
++                Some(shape) => {
++                    let to = shape::Screen { s, h, dpi, unit: eq.scale * s };
++                    shape::emit(shape, quad, to, assets, images, out);
++                }
++                None => out.push(quad),
++            }
+         }
+         // The colour picker's hue disc, a generated image drawn at full value ([`colorselect`]).
+         QuadContent::ColorWheel => {
+diff --git a/crates/benilla-app/src/ui_script/extract/shape.rs b/crates/benilla-app/src/ui_script/extract/shape.rs
+new file mode 100644
+index 000000000..f47063df9
+--- /dev/null
++++ b/crates/benilla-app/src/ui_script/extract/shape.rs
+@@ -0,0 +1,416 @@
++//! octo/classicapi: a texture drawn as more than its plain quad: a line or moved corners, nine
++//! slices (`texture/Slice.cpp`), radial progress (`texture/Radial.cpp`) and masks
++//! (`texture/Mask.cpp`).
++
++use bevy::prelude::*;
++use benilla_ui::script::octo_draw::{QuadMask, QuadShape, Radial, Slice};
++
++use benilla_assets::WorldAssets;
++
++use crate::ui_pass::{UiQuad, UiQuadMask, UvRect};
++
++/// The way from the script's y-up units to the pass's px: `s` px to a unit, the window's height,
++/// device pixels to a px, and the px to one of the texture's own units.
++#[derive(Clone, Copy)]
++pub(super) struct Screen {
++    pub(super) s: f32,
++    pub(super) h: f32,
++    pub(super) dpi: f32,
++    pub(super) unit: f32,
++}
++
++/// A vertex of a piece: its place, its coordinates and its colour.
++#[derive(Clone, Copy)]
++struct Vertex {
++    at: Vec2,
++    uv: Vec2,
++    color: Vec4,
++}
++
++impl Vertex {
++    fn lerp(self, o: Vertex, t: f32) -> Vertex {
++        Vertex {
++            at: self.at.lerp(o.at, t),
++            uv: self.uv.lerp(o.uv, t),
++            color: self.color.lerp(o.color, t),
++        }
++    }
++}
++
++/// The texture as four vertices `[TL, TR, BR, BL]`, read anywhere between them.
++struct Sheet([Vertex; 4]);
++
++impl Sheet {
++    /// `(u, v)` 0 to 1 from the left and the top.
++    fn at(&self, u: f32, v: f32) -> Vertex {
++        let [tl, tr, br, bl] = self.0;
++        tl.lerp(tr, u).lerp(bl.lerp(br, u), v)
++    }
++}
++
++pub(super) fn emit(
++    shape: &QuadShape,
++    mut quad: UiQuad,
++    to: Screen,
++    assets: &mut Option<ResMut<WorldAssets>>,
++    images: &mut Assets<Image>,
++    out: &mut Vec<UiQuad>,
++) {
++    let place = |[x, y]: [f32; 2]| Vec2::new(x * to.s, to.h - y * to.s);
++    let corners = match shape.corners {
++        Some(c) => c.map(place),
++        None => {
++            let r = quad.rect;
++            let mid = r.center();
++            let turn = Vec2::from_angle(quad.rotation);
++            [r.min, Vec2::new(r.max.x, r.min.y), r.max, Vec2::new(r.min.x, r.max.y)]
++                .map(|p| mid + turn.rotate(p - mid))
++        }
++    };
++    if !shape.masks.is_empty() {
++        let bounds = bounds(&corners);
++        if let Some(assets) = assets.as_mut() {
++            let masks: Vec<(&QuadMask, [Vec2; 4])> =
++                shape.masks.iter().map(|m| (m, m.corners.map(place))).collect();
++            quad.mask = mask(&masks, bounds, to.dpi, assets, images);
++            quad.opaque_texel = quad.mask.is_some() && shape.masks[0].own;
++        }
++    }
++    if shape.corners.is_none() && shape.slice.is_none() && shape.radial.is_none() {
++        out.push(quad);
++        return;
++    }
++    let uv = quad.uv.corners.map(Vec2::from);
++    let tints = quad.corner_colors.unwrap_or([quad.color; 4]).map(Vec4::from);
++    let sheet = Sheet(std::array::from_fn(|i| Vertex { at: corners[i], uv: uv[i], color: tints[i] }));
++    if let Some(r) = &shape.radial {
++        radial(r, &sheet, &quad, out);
++        return;
++    }
++    let cuts = shape.slice.as_ref().and_then(|slice| {
++        let size = images.get(quad.texture.as_ref()?)?.texture_descriptor.size;
++        plan(slice, &sheet, [size.width as f32, size.height as f32], to.unit)
++    });
++    let Some([cols, rows]) = cuts else {
++        piece(&sheet.0, &quad, out);
++        return;
++    };
++    for y in &rows {
++        for x in &cols {
++            // Where it is drawn, and the part of the image it shows.
++            let cell = [(x.s0, y.s0, x.p0, y.p0), (x.s1, y.s0, x.p1, y.p0), (x.s1, y.s1, x.p1, y.p1), (x.s0, y.s1, x.p0, y.p1)]
++                .map(|(s, t, u, v)| Vertex { uv: sheet.at(u, v).uv, ..sheet.at(s, t) });
++            if (x.s1 - x.s0) > 0.0 && (y.s1 - y.s0) > 0.0 {
++                piece(&cell, &quad, out);
++            }
++        }
++    }
++}
++
++fn bounds(points: &[Vec2]) -> Rect {
++    points.iter().skip(1).fold(Rect::from_corners(points[0], points[0]), |r, p| r.union_point(*p))
++}
++
++/// One flat piece of `quad`, cut to its clip.
++fn piece(points: &[Vertex], quad: &UiQuad, out: &mut Vec<UiQuad>) {
++    let mut poly = points.to_vec();
++    if let Some(clip) = quad.clip {
++        for (axis, edge, keep_above) in [
++            (0, clip.min.x, true),
++            (0, clip.max.x, false),
++            (1, clip.min.y, true),
++            (1, clip.max.y, false),
++        ] {
++            let inside = |v: &Vertex| if keep_above { v.at[axis] >= edge } else { v.at[axis] <= edge };
++            let mut cut = Vec::with_capacity(poly.len() + 1);
++            for i in 0..poly.len() {
++                let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
++                if inside(&a) {
++                    cut.push(a);
++                }
++                if inside(&a) != inside(&b) {
++                    cut.push(a.lerp(b, (edge - a.at[axis]) / (b.at[axis] - a.at[axis])));
++                }
++            }
++            poly = cut;
++            if poly.len() < 3 {
++                return;
++            }
++        }
++    }
++    let mut i = 1;
++    while i + 1 < poly.len() {
++        let fan = [poly[0], poly[i], poly[i + 1], poly[(i + 2).min(poly.len() - 1)]];
++        i += 2;
++        out.push(UiQuad {
++            rect: bounds(&fan.map(|v| v.at)),
++            corners: Some(fan.map(|v| v.at)),
++            uv: UvRect::from_corners(fan.map(|v| v.uv.to_array())),
++            corner_colors: Some(fan.map(|v| v.color.to_array())),
++            rotation: 0.0,
++            clip: None,
++            ..quad.clone()
++        });
++    }
++}
++
++/// A run of an axis: where it is drawn and the part of the image it shows, 0 to 1.
++#[derive(Clone, Copy, Debug, PartialEq)]
++struct Segment {
++    s0: f32,
++    s1: f32,
++    p0: f32,
++    p1: f32,
++}
++
++/// `Slice::Axis` and `Slice::Lay`: the axis cut at its margins, the middle repeated `tiled`.
++fn cut(low: f32, high: f32, image: f32, drawn: f32, tiled: bool) -> Vec<Segment> {
++    if low <= 0.0 && high <= 0.0 {
++        return vec![Segment { s0: 0.0, s1: 1.0, p0: 0.0, p1: 1.0 }];
++    }
++    let (shown_low, shown_high) = (low.min(image), high.min(image));
++    let (p1, p2) = (shown_low / image, 1.0 - shown_high / image);
++    let fit = (drawn / (shown_low + shown_high)).min(1.0);
++    let (s1, s2) = (shown_low * fit / drawn, 1.0 - shown_high * fit / drawn);
++    let middle = (image - shown_low - shown_high).abs();
++    let tile = middle / drawn;
++    let repeats = if tiled && middle > 1.0001 && tile > 0.0 && s2 > s1 {
++        ((s2 - s1) / tile - 1e-4).ceil().max(1.0) as usize
++    } else {
++        1
++    };
++    let mut out = vec![Segment { s0: 0.0, s1, p0: 0.0, p1 }];
++    if repeats <= 1 {
++        out.push(Segment { s0: s1, s1: s2, p0: p1, p1: p2 });
++    } else {
++        for k in 0..repeats {
++            let s0 = s1 + k as f32 * tile;
++            let end = if k == repeats - 1 { s2 } else { s0 + tile };
++            let share = ((end - s0) / tile).min(1.0);
++            out.push(Segment { s0, s1: end, p0: p1, p1: p1 + (p2 - p1) * share });
++        }
++    }
++    out.push(Segment { s0: s2, s1: 1.0, p0: p2, p1: 1.0 });
++    out
++}
++
++const MOST_QUADS: f32 = 4096.0;
++
++/// `Slice::Plan`: the columns and rows, or `None` where the whole image is drawn.
++fn plan(slice: &Slice, sheet: &Sheet, file: [f32; 2], unit: f32) -> Option<[Vec<Segment>; 2]> {
++    let [tl, tr, br, bl] = &sheet.0;
++    let _ = br;
++    if (tr.uv.x - tl.uv.x).abs() <= 1e-6 || (bl.uv.y - tl.uv.y).abs() <= 1e-6 || unit <= 0.0 {
++        return None;
++    }
++    let image = [file[0] * tl.uv.distance(tr.uv), file[1] * tl.uv.distance(bl.uv)];
++    let mut drawn = [tl.at.distance(tr.at) / unit, tl.at.distance(bl.at) / unit];
++    if image.iter().chain(&drawn).any(|v| *v <= 0.0 || !v.is_finite()) {
++        return None;
++    }
++    let [mut left, mut top, mut right, mut bottom] = slice.margins;
++    if drawn[0] <= image[0] {
++        (left, right) = (0.0, 0.0);
++    }
++    if drawn[1] <= image[1] {
++        (top, bottom) = (0.0, 0.0);
++    }
++    // An axis with no margins scales, and the other's margins with it.
++    if left == 0.0 && right == 0.0 {
++        drawn[1] *= image[0] / drawn[0];
++    }
++    if top == 0.0 && bottom == 0.0 {
++        drawn[0] *= image[1] / drawn[1];
++    }
++    if left == 0.0 && right == 0.0 && top == 0.0 && bottom == 0.0 {
++        return None;
++    }
++    let count = |low: f32, high: f32, axis: usize| {
++        let middle = (image[axis] - low.min(image[axis]) - high.min(image[axis])).abs();
++        (drawn[axis] / middle.max(1.0)).ceil() + 2.0
++    };
++    let tiled = slice.tiled && count(left, right, 0) * count(top, bottom, 1) <= MOST_QUADS;
++    Some([
++        cut(left, right, image[0], drawn[0], tiled),
++        cut(top, bottom, image[1], drawn[1], tiled),
++    ])
++}
++
++/// `Radial::Outline` and its triangles: turns clockwise from the bottom,
++/// counter-clockwise in reverse.
++fn radial(r: &Radial, sheet: &Sheet, quad: &UiQuad, out: &mut Vec<UiQuad>) {
++    let sweep = r.percent.clamp(0.0, 1.0) * (1.0 - r.end).clamp(0.0, 1.0);
++    if sweep <= 0.0 {
++        return;
++    }
++    let dir = if r.reverse { -1.0 } else { 1.0 };
++    let width = r.feather.clamp(0.0, 1.0) * sweep;
++    let mut along = vec![0.0, sweep];
++    for turn in [0.125f32, 0.375, 0.625, 0.875] {
++        let f = ((turn - r.start) * dir).rem_euclid(1.0);
++        if f > 0.0 && f < sweep {
++            along.push(f);
++        }
++    }
++    if width > 0.0 {
++        along.extend((0..4).map(|i| sweep - width + width * i as f32 / 4.0));
++    }
++    along.sort_by(f32::total_cmp);
++    along.dedup_by(|b, a| *b - *a < 1e-6);
++    let edge = |f: f32| {
++        let a = (r.start + dir * f) * std::f32::consts::TAU;
++        let (dx, dy) = (-a.sin(), a.cos());
++        let t = 0.5 / dx.abs().max(dy.abs());
++        let alpha = if width > 0.0 { ((sweep - f) / width).clamp(0.0, 1.0) } else { 1.0 };
++        let mut v = sheet.at(0.5 + dx * t, 0.5 + dy * t);
++        v.color.w *= alpha;
++        (v, alpha)
++    };
++    for pair in along.windows(2) {
++        let ((a, alpha_a), (b, alpha_b)) = (edge(pair[0]), edge(pair[1]));
++        let mut mid = sheet.at(0.5, 0.5);
++        mid.color.w *= (alpha_a + alpha_b) * 0.5;
++        piece(&[mid, a, b], quad, out);
++    }
++}
++
++/// The masks over a texture drawn within `over`, as the one mask the pass takes: a lone mask that
++/// lies straight and covers the texture as it is, any other cut to an image over the texture.
++/// `None`, and the texture whole, when one's art does not load.
++fn mask(
++    masks: &[(&QuadMask, [Vec2; 4])],
++    over: Rect,
++    dpi: f32,
++    assets: &mut WorldAssets,
++    images: &mut Assets<Image>,
++) -> Option<UiQuadMask> {
++    if let [(m, c)] = masks {
++        let r = Rect::from_corners(c[0], c[2]);
++        let straight = c[0].y == c[1].y && c[1].x == c[2].x && c[0].x < c[1].x && c[0].y < c[3].y;
++        let covers = r.min.cmple(over.min + 0.01).all() && r.max.cmpge(over.max - 0.01).all();
++        if straight && covers {
++            let texture = assets.mask_texture(&m.path, benilla_assets::LooseOpen::Index, images)?;
++            return Some(UiQuadMask { texture, rect: r, modulate_rgb: !m.own });
++        }
++    }
++    let size = ((over.size() * dpi).ceil()).clamp(Vec2::ONE, Vec2::splat(256.0)).as_uvec2();
++    let key = {
++        use std::hash::{Hash, Hasher};
++        let mut k = std::collections::hash_map::DefaultHasher::new();
++        size.hash(&mut k);
++        for (m, c) in masks {
++            (&m.path, m.own).hash(&mut k);
++            for p in c {
++                // The same cut wherever the texture is, to a sixteenth of a pixel.
++                ((*p - over.min) * 16.0).round().as_ivec2().hash(&mut k);
++            }
++        }
++        k.finish()
++    };
++    thread_local! {
++        static CUTS: std::cell::RefCell<bevy::platform::collections::HashMap<u64, Handle<Image>>> = Default::default();
++    }
++    if let Some(texture) = CUTS.with_borrow(|c| c.get(&key).cloned()) {
++        return Some(UiQuadMask { texture, rect: over, modulate_rgb: true });
++    }
++    let mut rgba = vec![255u8; (size.x * size.y * 4) as usize];
++    for (m, c) in masks {
++        let (w, h, art) = assets.octo_decoded(&m.path)?;
++        let (across, down) = (c[1] - c[0], c[3] - c[0]);
++        let det = across.perp_dot(down);
++        if det.abs() < 1e-6 {
++            return None;
++        }
++        for y in 0..size.y {
++            for x in 0..size.x {
++                let p = over.min + (Vec2::new(x as f32, y as f32) + 0.5) / size.as_vec2() * over.size() - c[0];
++                let texel = sample(art, *w, *h, p.perp_dot(down) / det, across.perp_dot(p) / det);
++                let at = ((y * size.x + x) * 4) as usize;
++                for i in 0..4 {
++                    // `SetMask`'s art has no say in the colour.
++                    if i == 3 || !m.own {
++                        rgba[at + i] = (f32::from(rgba[at + i]) * texel[i] / 255.0 + 0.5) as u8;
++                    }
++                }
++            }
++        }
++    }
++    let texture = WorldAssets::octo_mask_image(size.x, size.y, rgba, images);
++    CUTS.with_borrow_mut(|c| {
++        if c.len() >= 256 {
++            c.clear();
++        }
++        c.insert(key, texture.clone());
++    });
++    Some(UiQuadMask { texture, rect: over, modulate_rgb: true })
++}
++
++/// A bilinear sample of `art`, its edge going on past it.
++fn sample(art: &[u8], w: u32, h: u32, u: f32, v: f32) -> [f32; 4] {
++    let (x, y) = (u * w as f32 - 0.5, v * h as f32 - 0.5);
++    let (fx, fy) = (x - x.floor(), y - y.floor());
++    let texel = |dx: i32, dy: i32, i: usize| {
++        let cx = (x.floor() as i32 + dx).clamp(0, w as i32 - 1) as usize;
++        let cy = (y.floor() as i32 + dy).clamp(0, h as i32 - 1) as usize;
++        f32::from(art[(cy * w as usize + cx) * 4 + i])
++    };
++    std::array::from_fn(|i| {
++        let top = texel(0, 0, i) * (1.0 - fx) + texel(1, 0, i) * fx;
++        let low = texel(0, 1, i) * (1.0 - fx) + texel(1, 1, i) * fx;
++        top * (1.0 - fy) + low * fy
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn sheet(w: f32, h: f32) -> Sheet {
++        Sheet([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(u, v)| Vertex {
++            at: Vec2::new(u * w, v * h),
++            uv: Vec2::new(u, v),
++            color: Vec4::ONE,
++        }))
++    }
++
++    #[test]
++    fn nine_slices_keep_their_corners() {
++        let s = Slice { margins: [8.0; 4], tiled: false };
++        let [cols, rows] = plan(&s, &sheet(100.0, 64.0), [32.0, 32.0], 1.0).unwrap();
++        assert_eq!(cols.len(), 3);
++        assert_eq!(cols[0], Segment { s0: 0.0, s1: 0.08, p0: 0.0, p1: 0.25 });
++        assert_eq!((rows[2].s0, rows[2].p0), (0.875, 0.75));
++        // The middle, 16 pixels, repeated over the 84 left, the last cut short.
++        let s = Slice { tiled: true, ..s };
++        let [cols, _] = plan(&s, &sheet(100.0, 64.0), [32.0, 32.0], 1.0).unwrap();
++        assert_eq!(cols.len(), 8);
++        assert!((cols[6].p1 - 0.375).abs() < 1e-4, "{:?}", cols[6]);
++        // No larger than the image: whole.
++        assert!(plan(&s, &sheet(32.0, 32.0), [32.0, 32.0], 1.0).is_none());
++    }
++
++    #[test]
++    fn a_quarter_turn_fills_a_quarter() {
++        let r = Radial { percent: 0.25, start: 0.0, end: 0.0, feather: 0.0, reverse: false };
++        let mut out = Vec::new();
++        radial(&r, &sheet(2.0, 2.0), &UiQuad::default(), &mut out);
++        let area: f32 = out
++            .iter()
++            .map(|q| {
++                let c = q.corners.unwrap();
++                ((c[1] - c[0]).perp_dot(c[2] - c[0]) + (c[2] - c[0]).perp_dot(c[3] - c[0])).abs() * 0.5
++            })
++            .sum();
++        assert!((area - 1.0).abs() < 1e-4, "{area}");
++    }
++
++    #[test]
++    fn a_piece_is_cut_to_its_clip() {
++        let quad = UiQuad { clip: Some(Rect::new(0.0, 0.0, 5.0, 10.0)), ..Default::default() };
++        let mut out = Vec::new();
++        piece(&sheet(10.0, 10.0).0, &quad, &mut out);
++        assert_eq!(out.len(), 1);
++        assert_eq!(out[0].rect, Rect::new(0.0, 0.0, 5.0, 10.0));
++        assert!(out[0].uv.corners.iter().all(|c| c[0] <= 0.5));
++    }
++}
+diff --git a/crates/benilla-app/src/ui_script/extract/text.rs b/crates/benilla-app/src/ui_script/extract/text.rs
+index ffc3aba14..1dc310a52 100644
+--- a/crates/benilla-app/src/ui_script/extract/text.rs
++++ b/crates/benilla-app/src/ui_script/extract/text.rs
+@@ -155,6 +155,7 @@ pub(super) fn emit(
+             let ry = top + row as f32 * cell_h;
+             // The engine's selection x-span is in UI units.
+             out.push(UiQuad {
++                opaque_texel: false,
+                 rect: Rect::new(
+                     x0 + sx0 * host.scale,
+                     ry,
+@@ -386,6 +387,7 @@ pub(super) fn emit(
+             // `caret_x` is in engine UI units.
+             let cx = x0 + ui.caret_x * host.scale;
+             out.push(UiQuad {
++                opaque_texel: false,
+                 rect: Rect::new(cx, top, cx + caret_w, top + cell_h),
+                 z_key: host.z,
+                 texture: None,
+diff --git a/crates/benilla-assets/src/world_assets/mod.rs b/crates/benilla-assets/src/world_assets/mod.rs
+index e8c0e01d2..26386d061 100644
+--- a/crates/benilla-assets/src/world_assets/mod.rs
++++ b/crates/benilla-assets/src/world_assets/mod.rs
+@@ -929,6 +929,21 @@ impl WorldAssets {
+         made
+     }
+ 
++    /// octo/classicapi: a sprite's decoded pixels, for a mask cut on the CPU.
++    pub fn octo_decoded(&mut self, path: &str) -> Option<&(u32, u32, Vec<u8>)> {
++        self.sync_loose();
++        if !self.cache.resample_sources.contains_key(path) {
++            let decoded = decode_texture(&self.chain, &self.loose, path, LooseOpen::Index);
++            self.cache.resample_sources.insert(path.to_string(), decoded);
++        }
++        self.cache.resample_sources[path].as_ref()
++    }
++
++    /// octo/classicapi: an image of a mask's bytes ([`Self::octo_decoded`]).
++    pub fn octo_mask_image(w: u32, h: u32, rgba: Vec<u8>, images: &mut Assets<Image>) -> Handle<Image> {
++        images.add(mask_image(w, h, rgba))
++    }
++
+     /// A UI sprite loaded with the wrap flag, repeating on both axes ([`sprite_image_tiled`]).
+     pub fn sprite_texture_wrapped(
+         &mut self,
+diff --git a/crates/benilla-ui/src/loader/mod.rs b/crates/benilla-ui/src/loader/mod.rs
+index c950b92f0..6c5c60a19 100644
+--- a/crates/benilla-ui/src/loader/mod.rs
++++ b/crates/benilla-ui/src/loader/mod.rs
+@@ -21,7 +21,7 @@ use crate::status;
+ mod backdrop;
+ mod geometry;
+ // benilla-octo (ClassicAPI): the later clients' XML.
+-mod octo_xml;
++pub(crate) mod octo_xml;
+ mod regions;
+ mod scripts;
+ mod widgets;
+diff --git a/crates/benilla-ui/src/loader/octo_xml.rs b/crates/benilla-ui/src/loader/octo_xml.rs
+index d960a6981..8884eb4be 100644
+--- a/crates/benilla-ui/src/loader/octo_xml.rs
++++ b/crates/benilla-ui/src/loader/octo_xml.rs
+@@ -160,6 +160,164 @@ pub(super) fn apply_tile_attrs(lua: &mlua::Lua, el: &Element, obj: &Table) {
+     }
+ }
+ 
++/// The later clients' textures with a tag of their own.
++#[derive(Clone, Copy, PartialEq, Eq)]
++pub(super) enum TextureKind {
++    Line,
++    Mask,
++}
++
++pub(super) fn texture_kind(tag: &str) -> Option<TextureKind> {
++    if tag.eq_ignore_ascii_case("Line") {
++        Some(TextureKind::Line)
++    } else if tag.eq_ignore_ascii_case("MaskTexture") {
++        Some(TextureKind::Mask)
++    } else {
++        None
++    }
++}
++
++/// Run one of `lua/shapes.lua`'s functions for the loader; nothing without ClassicAPI.
++fn call_shape(lua: &mlua::Lua, name: &str, args: impl mlua::IntoLuaMulti) {
++    if let Ok(Value::Function(f)) = lua.globals().get::<Value>(name) {
++        let _ = f.call::<()>(args);
++    }
++}
++
++/// Make a new texture a line or a mask texture.
++pub(super) fn make_kind(lua: &mlua::Lua, kind: TextureKind, obj: &Table) {
++    let name = match kind {
++        TextureKind::Line => "__classicapi_as_line",
++        TextureKind::Mask => "__classicapi_as_mask",
++    };
++    call_shape(lua, name, obj.clone());
++}
++
++/// `<Line thickness=>` with its `<StartAnchor>` and `<EndAnchor>` (`texture/Line.cpp`).
++pub(super) fn apply_line(lua: &mlua::Lua, el: &Element, obj: &Table, parent_name: &str) {
++    if let Some(n) = el.attr("thickness").and_then(|n| n.trim().parse::<f32>().ok()) {
++        call_flag(lua, obj, "SetThickness", n);
++    }
++    for (tag, which) in [("StartAnchor", 1), ("EndAnchor", 2)] {
++        let Some(a) = el.children.iter().find(|c| c.tag.eq_ignore_ascii_case(tag)) else { continue };
++        let set = |el: &Element, attr: &str| el.attr(attr).filter(|v| !v.is_empty()).map(str::to_string);
++        let (mut x, mut y) = (0.0f32, 0.0f32);
++        let own = ["x", "y"].map(|k| set(a, k).and_then(|v| v.trim().parse().ok()));
++        if let [Some(v), _] = own {
++            x = v;
++        }
++        if let [_, Some(v)] = own {
++            y = v;
++        }
++        let offset = a.children.iter().find(|c| c.tag.eq_ignore_ascii_case("Offset"));
++        for holder in [Some(a), offset].into_iter().flatten() {
++            for d in std::iter::once(holder).chain(&holder.children) {
++                if d.tag.eq_ignore_ascii_case("AbsDimension") || d.tag.eq_ignore_ascii_case("Offset") {
++                    if let Some(v) = set(d, "x").and_then(|v| v.trim().parse().ok()) {
++                        x = v;
++                    }
++                    if let Some(v) = set(d, "y").and_then(|v| v.trim().parse().ok()) {
++                        y = v;
++                    }
++                }
++            }
++        }
++        let point = set(a, "point").unwrap_or_else(|| "TOPLEFT".into());
++        let to = set(a, "relativeTo").map(|n| crate::framexml::resolve_name(&n, parent_name));
++        let key = set(a, "relativeKey");
++        let relative = match (to, key) {
++            (Some(_), Some(_)) => continue,
++            (Some(name), None) => match lua.globals().get::<Value>(name) {
++                Ok(Value::Table(t)) => Some(t),
++                _ => continue,
++            },
++            (None, Some(key)) => match resolve_relative_key(obj, &key) {
++                Some(t) => Some(t),
++                None => continue,
++            },
++            (None, None) => obj.call_method::<Option<Table>>("GetParent", ()).ok().flatten(),
++        };
++        let at = set(a, "relativePoint").unwrap_or(point);
++        call_shape(lua, "__classicapi_set_line_end", (obj.clone(), which, at, relative, x, y));
++    }
++}
++
++/// The line parts of the templates `name` lists, for a line a script made.
++pub(crate) fn line_template(lua: &mlua::Lua, name: &str, obj: &Table) {
++    let levels: Vec<Element> = {
++        let model = lua.app_data_ref::<crate::script::Model>().expect("model app_data");
++        let templates = model.framexml_templates.borrow();
++        name.split(',')
++            .map(str::trim)
++            .filter_map(|n| templates.get(n))
++            .flat_map(|el| {
++                let mut of: Vec<Element> = templates.inherited_levels(el).iter().map(|e| Element::clone(e)).collect();
++                if of.last() != Some(el) {
++                    of.push(el.clone());
++                }
++                of
++            })
++            .collect()
++    };
++    for el in &levels {
++        apply_line(lua, el, obj, "");
++    }
++}
++
++pub(super) fn line_defaults(lua: &mlua::Lua, obj: &Table) {
++    call_shape(lua, "__classicapi_line_defaults", obj.clone());
++}
++
++/// `<MaskedTextures><MaskedTexture target= childKey=/>`: the mask put on those textures
++/// (`xml/Layers.cpp`).
++pub(super) fn bind_masked(
++    lua: &mlua::Lua,
++    el: &Element,
++    mask: &Table,
++    owner: &Table,
++    parent_name: &str,
++) {
++    let lists = el.children.iter().filter(|c| c.tag.eq_ignore_ascii_case("MaskedTextures"));
++    for one in lists.flat_map(|l| &l.children) {
++        let set = |attr: &str| one.attr(attr).filter(|v| !v.is_empty());
++        let base = if let Some(target) = set("target") {
++            let name = crate::framexml::resolve_name(target, parent_name);
++            lua.globals().get::<Option<Table>>(name).ok().flatten()
++        } else {
++            set("childKey").and_then(|key| resolve_relative_key(owner, key))
++        };
++        if let Some(base) = base {
++            call_flag(lua, &base, "AddMaskTexture", mask.clone());
++        }
++    }
++}
++
++/// `mask=` and `<RadialProgressBar>` of a texture, `indented=` of a font string.
++pub(super) fn apply_region_extras(lua: &mlua::Lua, el: &Element, obj: &Table) {
++    if let Some(mask) = el.attr("mask").filter(|m| !m.is_empty()) {
++        call_flag(lua, obj, "SetMask", mask);
++    }
++    if let Some(on) = el.attr_bool_opt("indented") {
++        call_flag(lua, obj, "SetIndentedWordWrap", on);
++    }
++    for bar in el.children.iter().filter(|c| c.tag.eq_ignore_ascii_case("RadialProgressBar")) {
++        call_shape(lua, "__classicapi_radial_on", obj.clone());
++        for (attr, method) in [
++            ("barFillPercent", "SetRadialProgressBarPercent"),
++            ("startOffset", "SetRadialProgressBarStartOffset"),
++            ("endOffset", "SetRadialProgressBarEndOffset"),
++            ("feather", "SetRadialProgressBarFeather"),
++        ] {
++            if let Some(v) = bar.attr(attr).and_then(|v| v.trim().parse::<f32>().ok()) {
++                call_flag(lua, obj, method, v);
++            }
++        }
++        if let Some(on) = bar.attr_bool_opt("reverse") {
++            call_flag(lua, obj, "SetRadialProgressBarReverse", on);
++        }
++    }
++}
++
+ /// `<KeyValues><KeyValue key= value= type=/></KeyValues>`: typed values set on `obj`.
+ pub(super) fn apply_key_values(lua: &mlua::Lua, kvs: &Element, obj: &Table) {
+     for kv in &kvs.children {
+diff --git a/crates/benilla-ui/src/loader/regions.rs b/crates/benilla-ui/src/loader/regions.rs
+index 6fb28c8c4..0b00332ca 100644
+--- a/crates/benilla-ui/src/loader/regions.rs
++++ b/crates/benilla-ui/src/loader/regions.rs
+@@ -29,6 +29,7 @@ impl Loader<'_> {
+         parent_name: &str,
+         dbg: &str,
+     ) {
++        let mut masks: Vec<(Table, &Element)> = Vec::new();
+         for layer in &layers.children {
+             if !layer.tag.eq_ignore_ascii_case("Layer") {
+                 self.unknown_child_node(wrapper, &layers.tag, &layer.tag);
+@@ -36,13 +37,24 @@ impl Loader<'_> {
+             }
+             let level = layer.attr("level").unwrap_or("ARTWORK").to_string();
+             for region in &layer.children {
+-                let is_texture = region.tag.eq_ignore_ascii_case("Texture");
++                // benilla-octo (ClassicAPI): lines and mask textures are textures made into one.
++                let kind = super::octo_xml::texture_kind(&region.tag);
++                let is_texture = region.tag.eq_ignore_ascii_case("Texture") || kind.is_some();
+                 let is_fontstring = region.tag.eq_ignore_ascii_case("FontString");
+                 if !is_texture && !is_fontstring {
+                     self.unknown_child_node(wrapper, &layer.tag, &region.tag);
+                     continue;
+                 }
+-                self.build_region(region, wrapper, parent_name, &level, is_texture, dbg);
++                let made = self.build_region(region, wrapper, parent_name, &level, is_texture, dbg);
++                if let (Some(super::octo_xml::TextureKind::Mask), Some(made)) = (kind, made) {
++                    masks.push((made, region));
++                }
++            }
++        }
++        // A mask may name a texture of a later layer.
++        for (mask, el) in masks {
++            for node in &self.levels(el) {
++                super::octo_xml::bind_masked(self.lua, node, &mask, wrapper, parent_name);
+             }
+         }
+     }
+@@ -108,12 +120,18 @@ impl Loader<'_> {
+                     return None;
+                 }
+             };
+-        // benilla-octo (ClassicAPI): the region's `parentKey` on its frame, and its `mixin`.
++        // benilla-octo (ClassicAPI): the kind of texture it is, the region's `parentKey` on its
++        // frame, and its `mixin`.
++        let octo_kind = super::octo_xml::texture_kind(&raw.tag);
++        if let Some(kind) = octo_kind {
++            super::octo_xml::make_kind(self.lua, kind, &region_wrapper);
++        }
+         super::octo_xml::apply_parent_key(self.lua, raw, &region_wrapper, Some(wrapper));
+         super::octo_xml::apply_mixins(self.lua, raw, &region_wrapper);
+         // benilla-octo (ClassicAPI): a region's `<Scripts>`, templates first.
+         let octo_scripts = self.apply_region_scripts(&levels, &region_wrapper, dbg);
+         for node in &levels {
++            super::octo_xml::apply_region_extras(self.lua, node, &region_wrapper);
+             if is_texture {
+                 self.load_texture_level(node, &region_wrapper, parent_name, dbg);
+             } else {
+@@ -121,7 +139,12 @@ impl Loader<'_> {
+                 self.load_fontstring_level(node, &region_wrapper, parent_name, attrs, true, dbg);
+             }
+         }
+-        if let Err(e) = crate::script::implicit_creation_anchor_lua(self.lua, &region_wrapper) {
++        if octo_kind == Some(super::octo_xml::TextureKind::Line) {
++            for node in &levels {
++                super::octo_xml::apply_line(self.lua, node, &region_wrapper, parent_name);
++            }
++            super::octo_xml::line_defaults(self.lua, &region_wrapper);
++        } else if let Err(e) = crate::script::implicit_creation_anchor_lua(self.lua, &region_wrapper) {
+             self.report.fault(format!("{dbg}: implicit anchor: {e}"));
+         }
+         if octo_scripts {
+diff --git a/crates/benilla-ui/src/script/extract.rs b/crates/benilla-ui/src/script/extract.rs
+index ef5fcda74..b98046383 100644
+--- a/crates/benilla-ui/src/script/extract.rs
++++ b/crates/benilla-ui/src/script/extract.rs
+@@ -267,6 +267,7 @@ fn eval_paint_target(
+                     fade: None,
+                     tile: [0.0; 2],
+                     turn: [0.0; 3],
++                    shape: None,
+                     target,
+                     z,
+                     rect,
+@@ -432,6 +433,7 @@ fn eval_paint_target(
+                         fade: None,
+                         tile: [0.0; 2],
+                         turn: [0.0; 3],
++                        shape: None,
+                         target,
+                         z,
+                         rect,
+@@ -453,6 +455,7 @@ fn eval_paint_target(
+                         fade: None,
+                         tile: [0.0; 2],
+                         turn: [0.0; 3],
++                        shape: None,
+                         target,
+                         z,
+                         rect,
+@@ -503,6 +506,7 @@ fn eval_paint_target(
+                         fade: None,
+                         tile: [0.0; 2],
+                         turn: [0.0; 3],
++                        shape: None,
+                         target,
+                         z,
+                         rect,
+@@ -607,7 +611,10 @@ impl<'a> QuadSink<'a> {
+ 
+     /// octo/classicapi: pose what was written since the last call.
+     fn pose(&mut self, model: &Model) {
+-        if !model.octo_anim_poses.is_empty() || !model.octo_turns.is_empty() {
++        if !model.octo_anim_poses.is_empty()
++            || !model.octo_turns.is_empty()
++            || !model.octo_shapes.is_empty()
++        {
+             for q in &mut self.out[self.posed..self.len] {
+                 super::octo_draw::pose(model, q);
+             }
+@@ -666,6 +673,7 @@ impl<'a> QuadSink<'a> {
+             slot.fade = self.fade;
+             slot.tile = self.tile;
+             slot.turn = [0.0; 3];
++            slot.shape = None;
+             if let QuadContent::Texture {
+                 path: dst_path,
+                 color: dst_color,
+@@ -709,6 +717,7 @@ impl<'a> QuadSink<'a> {
+                 fade: self.fade,
+                 tile: self.tile,
+                 turn: [0.0; 3],
++                shape: None,
+                 target,
+                 z,
+                 rect,
+@@ -770,6 +779,7 @@ impl<'a> QuadSink<'a> {
+             slot.fade = self.fade;
+             slot.tile = self.tile;
+             slot.turn = [0.0; 3];
++            slot.shape = None;
+             if let QuadContent::Text {
+                 text: dst_text,
+                 color: dst_color,
+@@ -834,6 +844,7 @@ impl<'a> QuadSink<'a> {
+                 fade: self.fade,
+                 tile: self.tile,
+                 turn: [0.0; 3],
++                shape: None,
+                 target,
+                 z,
+                 rect,
+@@ -996,6 +1007,14 @@ impl UiScript {
+         cache
+             .dirty_regions_scratch
+             .append(&mut model.paint_dirty_regions);
++        // octo/classicapi: a mask's move is drawn on the textures it masks.
++        if !model.octo_mask_users.is_empty() {
++            for i in 0..cache.dirty_regions_scratch.len() {
++                if let Some(users) = model.octo_mask_users.get(&cache.dirty_regions_scratch[i]) {
++                    cache.dirty_regions_scratch.extend_from_slice(users);
++                }
++            }
++        }
+         let model_full = std::mem::take(&mut model.paint_full_dirty);
+         cache.relinked_scratch.clear();
+         cache.gone_regions_scratch.clear();
+@@ -1282,6 +1301,7 @@ impl UiScript {
+                                     fade: None,
+                                     tile: [0.0; 2],
+                                     turn: [0.0; 3],
++                                    shape: None,
+                                 };
+                                 cache.dirty_indices.push(idx);
+                             }
+@@ -1397,6 +1417,7 @@ impl UiScript {
+                                         fade: None,
+                                         tile: [0.0; 2],
+                                         turn: [0.0; 3],
++                                        shape: None,
+                                     };
+                                     cache.dirty_indices.push(meta.idx);
+                                     cache
+@@ -1864,6 +1885,7 @@ impl UiScript {
+                             fade: None,
+                             tile: [0.0; 2],
+                             turn: [0.0; 3],
++                            shape: None,
+                             target,
+                             z,
+                             rect,
+@@ -2118,6 +2140,7 @@ impl UiScript {
+                                 fade: None,
+                                 tile: [0.0; 2],
+                                 turn: [0.0; 3],
++                                shape: None,
+                                 target,
+                                 z,
+                                 rect,
+diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
+index ab8140020..08aeda01c 100644
+--- a/crates/benilla-ui/src/script/mod.rs
++++ b/crates/benilla-ui/src/script/mod.rs
+@@ -172,7 +172,7 @@ pub use nameplate::{
+ mod model;
+ // benilla-octo: the mods in `mods/`, built into the script host (`octo/mods_build.rs`).
+ #[doc(hidden)]
+-pub(crate) mod octo_draw;
++pub mod octo_draw;
+ pub(crate) mod octo_region_input;
+ pub mod octo_mods;
+ mod modelframe;
+diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
+index eff57438c..2ef0f1c5d 100644
+--- a/crates/benilla-ui/src/script/model.rs
++++ b/crates/benilla-ui/src/script/model.rs
+@@ -501,6 +501,11 @@ pub(crate) struct Model {
+     /// octo/classicapi: the turned regions (`SetRotation`): radians counter-clockwise, and the
+     /// pivot's share of the way from the left and the bottom.
+     pub(crate) octo_turns: FastHashMap<RegionHandle, [f32; 3]>,
++    /// octo/classicapi: what a texture is drawn as beside its plain quad (lines, slices, radial
++    /// progress, masks, moved corners).
++    pub(crate) octo_shapes: FastHashMap<RegionHandle, super::octo_draw::RegionShape>,
++    /// octo/classicapi: the textures each mask texture is on.
++    pub(crate) octo_mask_users: FastHashMap<RegionHandle, Vec<RegionHandle>>,
+     /// octo/classicapi: the part of its file a texture's atlas is (`SetAtlas`), `[left, right, top,
+     /// bottom]`, with that file. It holds while the texture still shows the file.
+     pub(crate) octo_atlas_parts: FastHashMap<RegionHandle, ([f32; 4], String)>,
+@@ -1637,6 +1642,8 @@ impl Model {
+             octo_anim_poses: FastHashMap::default(),
+             octo_tiles: FastHashMap::default(),
+             octo_turns: FastHashMap::default(),
++            octo_shapes: FastHashMap::default(),
++            octo_mask_users: FastHashMap::default(),
+             octo_atlas_parts: FastHashMap::default(),
+             octo_click_off: Default::default(),
+             octo_motion_off: Default::default(),
+diff --git a/crates/benilla-ui/src/script/octo_draw.rs b/crates/benilla-ui/src/script/octo_draw.rs
+index eb8008556..8b0c0ad48 100644
+--- a/crates/benilla-ui/src/script/octo_draw.rs
++++ b/crates/benilla-ui/src/script/octo_draw.rs
+@@ -4,6 +4,7 @@
+ use super::{ExtractedQuad, Model, QuadContent};
+ use crate::layout::{Point, Rect};
+ use crate::order::ZTarget;
++use crate::widget::RegionHandle;
+ 
+ /// One position animation's share of a draw (ClassicAPI's `animation/Region.cpp`). It moves only
+ /// what is drawn, never a rect a script or an anchor reads.
+@@ -17,6 +18,187 @@ pub(crate) enum AnimOp {
+     Turn(Point, [f32; 2], f32),
+ }
+ 
++/// One end of a line: a point of a region, or of the screen with none, and an offset from it in
++/// the line's own units (`texture/Line.cpp`).
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub(crate) struct LineEnd {
++    pub(crate) to: Option<ZTarget>,
++    pub(crate) point: Point,
++    pub(crate) offset: [f32; 2],
++}
++
++/// A radial progress bar (`texture/Radial.cpp`), every value but `reverse` 0 to 1.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Radial {
++    pub percent: f32,
++    pub start: f32,
++    pub end: f32,
++    pub feather: f32,
++    pub reverse: bool,
++}
++
++/// A texture's nine slices (`texture/Slice.cpp`): the margins `[left, top, right, bottom]` in the
++/// image's pixels, and whether the middle repeats rather than stretches.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Slice {
++    pub margins: [f32; 4],
++    pub tiled: bool,
++}
++
++/// What a texture's scripts set for [`shape`].
++#[derive(Clone, Debug, Default, PartialEq)]
++pub(crate) struct RegionShape {
++    /// It is a mask texture, which draws nothing itself.
++    pub(crate) is_mask: bool,
++    /// It is a line: its ends, once set, and its thickness.
++    pub(crate) line: Option<([Option<LineEnd>; 2], f32)>,
++    pub(crate) slice: Option<Slice>,
++    pub(crate) radial: Option<Radial>,
++    /// `SetVertexOffset`, `[upper left, lower left, upper right, lower right]` in its own units.
++    pub(crate) offsets: Option<[[f32; 2]; 4]>,
++    /// `SetMask`'s file, whose alpha takes the place of the texture's.
++    pub(crate) file_mask: Option<String>,
++    pub(crate) masks: Vec<RegionHandle>,
++}
++
++/// One mask over a drawn texture: its art over a quad of the screen.
++#[derive(Clone, Debug, PartialEq)]
++pub struct QuadMask {
++    pub path: String,
++    /// `[TL, TR, BR, BL]`, in [`ExtractedQuad::rect`]'s units.
++    pub corners: [[f32; 2]; 4],
++    /// `SetMask`'s: its alpha takes the place of the texture's, and its colour does nothing.
++    pub own: bool,
++}
++
++/// How a texture's quad is drawn, resolved.
++#[derive(Clone, Debug, Default, PartialEq)]
++pub struct QuadShape {
++    /// `[TL, TR, BR, BL]` in [`ExtractedQuad::rect`]'s units, in place of the rect and its turn.
++    pub corners: Option<[[f32; 2]; 4]>,
++    pub slice: Option<Slice>,
++    pub radial: Option<Radial>,
++    pub masks: Vec<QuadMask>,
++}
++
++/// The two ends of the line `rh` on the screen, if both have a place.
++pub(crate) fn line_ends(model: &Model, rh: crate::widget::RegionHandle) -> Option<[[f32; 2]; 2]> {
++    let (ends, _) = model.octo_shapes.get(&rh)?.line.as_ref()?;
++    let scale = region_scale(model, rh);
++    let place = |end: Option<LineEnd>| -> Option<[f32; 2]> {
++        let end = end?;
++        let r = match end.to {
++            Some(ZTarget::Region(o)) => model.region_rect(o)?,
++            Some(ZTarget::Frame(f)) => model.frame_rect(f)?,
++            None => model.screen,
++        };
++        let id = end.point.id();
++        let (fx, fy) = (f32::from(id % 3) * 0.5, 1.0 - f32::from(id / 3) * 0.5);
++        Some([
++            r.left + (r.right - r.left) * fx + end.offset[0] * scale,
++            r.bottom + (r.top - r.bottom) * fy + end.offset[1] * scale,
++        ])
++    };
++    Some([place(ends[0])?, place(ends[1])?])
++}
++
++pub(crate) fn region_scale(model: &Model, rh: crate::widget::RegionHandle) -> f32 {
++    model
++        .arena
++        .region(rh)
++        .and_then(|r| model.arena.frame(r.owner))
++        .map_or(1.0, |f| f.effective_scale)
++}
++
++/// The corners `[TL, TR, BR, BL]` of a rect turned about its centre.
++fn turned_corners(r: Rect, rotation: f32) -> [[f32; 2]; 4] {
++    let (cx, cy) = ((r.left + r.right) * 0.5, (r.bottom + r.top) * 0.5);
++    let (s, c) = rotation.sin_cos();
++    [(r.left, r.top), (r.right, r.top), (r.right, r.bottom), (r.left, r.bottom)].map(|(x, y)| {
++        let (x, y) = (x - cx, y - cy);
++        [cx + x * c - y * s, cy + x * s + y * c]
++    })
++}
++
++/// Give `quad` the shape its texture was set.
++fn shape(model: &Model, quad: &mut ExtractedQuad) {
++    let ZTarget::Region(rh) = quad.target else { return };
++    let Some(set) = model.octo_shapes.get(&rh) else { return };
++    let QuadContent::Texture { rotation, .. } = &quad.content else { return };
++    if set.is_mask {
++        quad.rect = None;
++        return;
++    }
++    // The offsets in `[TL, TR, BR, BL]` order, on the screen.
++    let moved = set.offsets.map(|o| {
++        [o[0], o[2], o[3], o[1]].map(|[x, y]| [x * quad.scale, y * quad.scale])
++    });
++    let mut corners = None;
++    if let Some((_, thickness)) = &set.line {
++        let Some([a, b]) = line_ends(model, rh) else {
++            quad.rect = None;
++            return;
++        };
++        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
++        let len = dx.hypot(dy);
++        let (tx, ty) = if len > 0.0 { (dx / len, dy / len) } else { (1.0, 0.0) };
++        let half = if len > 0.0 { thickness * 0.5 * quad.scale } else { 0.0 };
++        let (nx, ny) = (-ty * half, tx * half);
++        let mut c = [
++            [a[0] + nx, a[1] + ny],
++            [b[0] + nx, b[1] + ny],
++            [b[0] - nx, b[1] - ny],
++            [a[0] - nx, a[1] - ny],
++        ];
++        if let Some(moved) = moved.filter(|_| len > 0.0) {
++            for (c, [ox, oy]) in c.iter_mut().zip(moved) {
++                *c = [c[0] + ox * tx - oy * ty, c[1] + ox * ty + oy * tx];
++            }
++        }
++        corners = Some(c);
++    } else if let (Some(moved), Some(r)) = (moved, quad.rect) {
++        let mut c = turned_corners(r, *rotation);
++        let (s, k) = rotation.sin_cos();
++        for (c, [ox, oy]) in c.iter_mut().zip(moved) {
++            *c = [c[0] + ox * k - oy * s, c[1] + ox * s + oy * k];
++        }
++        corners = Some(c);
++    }
++    if let Some(c) = &corners {
++        let edge = |axis: usize, f: fn(f32, f32) -> f32| c[1..].iter().fold(c[0][axis], |e, p| f(e, p[axis]));
++        quad.rect = Some(Rect::new(
++            edge(1, f32::min),
++            edge(0, f32::min),
++            edge(1, f32::max),
++            edge(0, f32::max),
++        ));
++    }
++    let Some(r) = quad.rect else { return };
++    let mut masks = Vec::new();
++    if let Some(path) = &set.file_mask {
++        masks.push(QuadMask {
++            path: path.clone(),
++            corners: corners.unwrap_or_else(|| turned_corners(r, *rotation)),
++            own: true,
++        });
++    }
++    for &m in &set.masks {
++        // A mask with no file or no place masks nothing, and the texture draws whole.
++        let path = model.region_data.get(&m).and_then(|d| d.tex.path().clone());
++        let (Some(path), Some(mr)) = (path, model.region_rect(m)) else {
++            masks.clear();
++            break;
++        };
++        let turn = model.octo_turns.get(&m).map_or(0.0, |t| t[0]);
++        masks.push(QuadMask { path, corners: turned_corners(mr, turn), own: false });
++    }
++    let slice = set
++        .slice
++        .filter(|s| s.margins != [0.0; 4] && set.radial.is_none() && quad.tile == [0.0; 2]);
++    let shape = QuadShape { corners, slice, radial: set.radial, masks };
++    quad.shape = (shape != QuadShape::default()).then(|| Box::new(shape));
++}
++
+ /// A drawn quad as its centre, spans and turn.
+ struct Pose {
+     at: [f32; 2],
+@@ -89,6 +271,13 @@ fn turn(model: &Model, quad: &mut ExtractedQuad) {
+ /// frame hands to every region below it. A string is moved, and grows from its rect's low corner;
+ /// an animation's turn of it is not drawn.
+ pub(super) fn pose(model: &Model, quad: &mut ExtractedQuad) {
++    move_quad(model, quad);
++    if !model.octo_shapes.is_empty() {
++        shape(model, quad);
++    }
++}
++
++fn move_quad(model: &Model, quad: &mut ExtractedQuad) {
+     if !model.octo_turns.is_empty() {
+         turn(model, quad);
+     }
+diff --git a/crates/benilla-ui/src/script/types.rs b/crates/benilla-ui/src/script/types.rs
+index 6ac7ffbbb..20c9725d0 100644
+--- a/crates/benilla-ui/src/script/types.rs
++++ b/crates/benilla-ui/src/script/types.rs
+@@ -408,6 +408,8 @@ pub struct ExtractedQuad {
+     /// its glyphs, each axis 0 to 1 from the box's left and bottom (`FontString:SetRotation`). A
+     /// texture's is in its content's rotation.
+     pub turn: [f32; 3],
++    /// octo/classicapi: what a texture is drawn as beside its plain quad.
++    pub shape: Option<Box<super::octo_draw::QuadShape>>,
+ }
+ 
+ /// octo/classicapi: a frame's alpha gradient on the screen. What is drawn at an edge of `rect` has
+-- 
+2.98.0
+
