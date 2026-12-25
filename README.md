@@ -87,3 +87,7 @@ data). Local edits to the copy, to redo when updating it:
   the SOURCE lines. `ClassicAPI_Replay` (`/replay`, the 3D combat-log playback) is not ported.
 - `Util/EquipmentSets.lua` (new): `C_EquipmentSet`, kept in the SavedVariablesPerCharacter
   `ClassicAPI_EquipmentSets` (the DLL writes its own WTF file); listed in the TOC.
+
+## Licence
+
+GPL v3 or later, as ClassicAPI is: see `LICENSE`.
