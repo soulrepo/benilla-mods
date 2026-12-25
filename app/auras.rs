@@ -742,8 +742,19 @@ impl AuraBookLive<'_, '_> {
     }
 
     /// `FindPlayerBuffRecord` + its until-cancelled flag.
-    fn player_until_cancelled(records: &[(u8, u32, u8)], ctx: &Ctx, slot: usize) -> Option<bool> {
-        let (_, spell_id, flags) = *records.iter().find(|r| usize::from(r.0) == slot)?;
+    ///
+    /// The mirrored records are a frame behind the cache, whose rebuild fires
+    /// `PLAYER_AURAS_CHANGED` at once: a slot they do not hold as `live` does is read off `live`,
+    /// which is what the rebuild made its record of.
+    fn player_until_cancelled(records: &[(u8, u32, u8)], ctx: &Ctx, live: &Desc, slot: usize) -> Option<bool> {
+        let spell_id = live.spell[slot];
+        if spell_id == 0 || !crate::ui_aura::shown_in_aura_ui(ctx.catalog, spell_id) {
+            return None;
+        }
+        let flags = records
+            .iter()
+            .find(|r| usize::from(r.0) == slot && r.1 == spell_id)
+            .map_or(live.nibble[slot], |r| r.2);
         let d = ctx.record(spell_id);
         Some(
             crate::ui_aura::until_cancelled(
@@ -1085,7 +1096,7 @@ impl Reader<'_, '_, '_, '_, '_> {
         let mut exact = false;
         if r.is_player && spell != 0 {
             if let Some(slot) = r.slot {
-                until_cancelled = AuraBookLive::player_until_cancelled(&self.book.player_records, ctx, slot).unwrap_or(false);
+                until_cancelled = self.until_cancelled(slot).unwrap_or(false);
                 if let Some((exp, ms)) = self.player_timing(slot) {
                     expiration = exp;
                     if ms != 0 {
@@ -1139,9 +1150,15 @@ impl Reader<'_, '_, '_, '_, '_> {
         }
     }
 
+    /// [`AuraBookLive::player_until_cancelled`] for this read's unit.
+    fn until_cancelled(&self, slot: usize) -> Option<bool> {
+        let live = &self.unit.as_ref()?.d;
+        AuraBookLive::player_until_cancelled(&self.book.player_records, self.ctx, live, slot)
+    }
+
     /// `PlayerAuraTiming`: the engine's expiry (script clock) and the applied duration in ms.
     fn player_timing(&self, slot: usize) -> Option<(f64, u32)> {
-        if AuraBookLive::player_until_cancelled(&self.book.player_records, self.ctx, slot) != Some(false) {
+        if self.until_cancelled(slot) != Some(false) {
             return None;
         }
         let durations = self.live.durations.as_deref()?;
@@ -1461,4 +1478,117 @@ fn drain_deltas(mut vm: crate::script_calls::VmWith<DeltaWorld<'static, 'static>
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use benilla_formats::{SpellCatalog, SpellDisplay, SpellDuration, SpellDurationCatalog};
+    use benilla_protocol::messages::ObjectType;
+    use benilla_protocol::{EntityKind, ObjectFields, SessionEvent};
+    use benilla_ui::script::UiScript;
+    use bevy::prelude::*;
+
+    const ME: u64 = 0x7;
+    /// Two buffs someone else cast, so only the duration packets time them.
+    const RALLYING: u32 = 22888;
+    const SPIRIT: u32 = 24425;
+    /// `UNIT_FIELD_AURA` and `UNIT_FIELD_AURAFLAGS`.
+    const AURA: u16 = 47;
+    const AURAFLAGS: u16 = 95;
+
+    fn spells() -> crate::ui_action::Spells {
+        let row = |id: u32| {
+            (id, SpellDisplay { id, name: format!("Spell {id}"), duration_index: 1, ..Default::default() })
+        };
+        crate::ui_action::Spells {
+            catalog: SpellCatalog::from_displays([row(RALLYING), row(SPIRIT)].into_iter().collect()),
+            durations: SpellDurationCatalog::from_rows([(
+                1,
+                SpellDuration { base_ms: 7_200_000, per_level_ms: 0, max_ms: 7_200_000 },
+            )]),
+            ..crate::ui_action::Spells::empty_for_tests()
+        }
+    }
+
+    /// A buff bar that paints on `PLAYER_AURAS_CHANGED` alone, as pfUI's does, hears the event with
+    /// the auras' times readable: at the login's cascade, whose durations came ahead of the
+    /// character, and at a buff gained later.
+    #[test]
+    fn a_buff_bar_reads_the_times_inside_player_auras_changed() {
+        let mut app = crate::game_plugins::schedule_tests::headless_client_with(|app| {
+            // The book alone: other queues are the process's, and fill from the tests beside this.
+            super::build(app);
+        });
+        app.insert_resource(bevy::ecs::error::DefaultErrorHandler(bevy::ecs::error::ignore));
+        let (tx, _sent) = crossbeam_channel::unbounded();
+        app.insert_resource(crate::net::NetCommands(tx));
+        let (inbound, rx) = crossbeam_channel::unbounded();
+        app.insert_resource(crate::net::NetEvents::for_test(rx));
+        app.update();
+        app.insert_resource(spells());
+        let script = UiScript::new().expect("a VM");
+        script
+            .run(
+                r#"Seen = {}
+                local f = CreateFrame("Frame")
+                f:RegisterEvent("PLAYER_AURAS_CHANGED")
+                f:SetScript("OnEvent", function()
+                    local line = ""
+                    for i = 1, 2 do
+                        local a = C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL")
+                        if a then
+                            line = line .. a.spellId .. "=" .. a.duration .. (a.expirationTime > 0 and "+" or "-") .. " "
+                        end
+                    end
+                    table.insert(Seen, line)
+                end)"#,
+            )
+            .unwrap();
+        app.insert_non_send_resource(script);
+        app.insert_resource(State::new(crate::client_state::ClientState::InWorld));
+        benilla_world::world_point::init_world_point_resources(app.world_mut());
+        app.world_mut().resource_mut::<crate::net::SelfGuid>().0 = Some(ME);
+        let mut frame = |events: Vec<SessionEvent>| -> Vec<String> {
+            for ev in events {
+                inbound.send(ev).expect("the inbound channel");
+            }
+            app.update();
+            crate::script_calls::eval_in_vm(app.world(), "local s = Seen Seen = {} return s")
+        };
+
+        let login = frame(vec![
+            SessionEvent::AuraDuration { slot: 0, remaining_ms: 3_600_000 },
+            SessionEvent::ObjectCreate {
+                guid: ME,
+                kind: EntityKind::Player,
+                display_id: None,
+                position: [0.0; 3],
+                orientation: 0.0,
+                scale: 1.0,
+                speeds: None,
+                mover: None,
+                transport_progress: None,
+                transport: None,
+                spline: None,
+                fields: ObjectFields::from_pairs(&[(2, 0x19), (AURA, RALLYING), (AURAFLAGS, 0x9)])
+                    .into_created(ObjectType::Player),
+            },
+            SessionEvent::ObjectUpdateEnd,
+        ]);
+        assert_eq!(login.last().map(String::as_str), Some("22888=7200+ "), "the login: {login:?}");
+
+        let gained = frame(vec![
+            SessionEvent::AuraDuration { slot: 1, remaining_ms: 7_200_000 },
+            SessionEvent::ObjectValues {
+                guid: ME,
+                fields: ObjectFields::from_pairs(&[(AURA + 1, SPIRIT), (AURAFLAGS, 0x99)]),
+            },
+            SessionEvent::ObjectUpdateEnd,
+        ]);
+        assert_eq!(
+            gained.last().map(String::as_str),
+            Some("22888=7200+ 24425=7200+ "),
+            "a buff gained: {gained:?}"
+        );
+    }
 }
