@@ -28,3 +28,7 @@ Semantics follow grom's benilla-octo port (MIT OR Apache-2.0), `compat/unitxp.rs
 how many values each gives) and the world commands against a live wolf: distances and their
 meters, `behind`, `inSight`, and the target modes. Run them from the octo tools with
 `octo/ingame/run unitxp`.
+
+## Licence
+
+MIT, see `LICENSE`.
