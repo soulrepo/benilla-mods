@@ -30,6 +30,7 @@ pub mod tradelinks;
 pub mod units2;
 pub mod widgets;
 pub mod widgets3;
+pub mod shapes;
 pub mod talents;
 
 use mlua::{Lua, MultiValue, Value};
@@ -128,6 +129,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("more2.lua", include_str!("lua/more2.lua")),
     ("widgets3.lua", include_str!("lua/widgets3.lua")),
     ("regions.lua", include_str!("lua/regions.lua")),
+    ("shapes.lua", include_str!("lua/shapes.lua")),
 ];
 
 static SPELL_BONUS: std::sync::RwLock<[i32; 7]> = std::sync::RwLock::new([0; 7]);
@@ -321,6 +323,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     )?;
     widgets::install(lua)?;
     widgets3::install(lua)?;
+    shapes::install(lua)?;
     // __classicapi_propagate_motion(frame, on): the core's motion propagation set.
     g.set(
         "__classicapi_propagate_motion",

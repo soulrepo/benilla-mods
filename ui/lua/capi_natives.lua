@@ -48,7 +48,7 @@ do
         self.__atlas = a and name or nil
         if not a then return false end
         self:SetTexture(a.file)
-        self:SetTexCoord(a.leftTexCoord, a.rightTexCoord, a.topTexCoord, a.bottomTexCoord)
+        __classicapi_atlas_coords(self, a)
         __classicapi_atlas(self, a.leftTexCoord, a.rightTexCoord, a.topTexCoord, a.bottomTexCoord)
         -- The tiling set before is the atlas's own now, on an axis it spans whole.
         self:SetHorizTile(a.tilesHorizontally and a.leftTexCoord == 0 and a.rightTexCoord == 1)
@@ -63,7 +63,64 @@ do
     host:Hide()
     local tm = getmetatable(host:CreateTexture()).__index
     tm.SetAtlas = set_atlas
-    tm.GetAtlas = function(self) return self.__atlas end
+    -- The atlas last set, while the texture still shows its file.
+    local function live(self)
+        local a = self.__atlas and atlases[string.lower(self.__atlas)]
+        local file = a and self:GetTexture()
+        if type(file) ~= "string" or string.lower(file) ~= string.lower(a.file) then return nil end
+        return a
+    end
+    tm.GetAtlas = function(self) return live(self) and self.__atlas or nil end
+    -- With an atlas on, a texture's coordinates are the sprite's: 0 to 1 is the whole of its art,
+    -- set and read (texture/Atlas.cpp). Only such a texture has these over the stock pair.
+    local stockSet, stockGet = tm.SetTexCoord, tm.GetTexCoord
+    local FULL = { 0, 0, 0, 1, 1, 0, 1, 1 }
+    local function compose(self, a, user)
+        local out = {}
+        for i = 1, 8, 2 do
+            out[i] = a.leftTexCoord + (a.rightTexCoord - a.leftTexCoord) * user[i]
+            out[i + 1] = a.topTexCoord + (a.bottomTexCoord - a.topTexCoord) * user[i + 1]
+        end
+        if out[1] == out[3] and out[5] == out[7] and out[2] == out[6] and out[4] == out[8] then
+            stockSet(self, out[1], out[5], out[2], out[4])
+        else
+            stockSet(self, unpack(out))
+        end
+    end
+    local function set_coords(self, ...)
+        local a, user = live(self), nil
+        if a and (arg.n == 4 or arg.n == 8) then
+            user = {}
+            for i = 1, arg.n do
+                user[i] = tonumber(arg[i])
+                if not user[i] then user = nil break end
+            end
+        end
+        if not user then return stockSet(self, unpack(arg, 1, arg.n)) end
+        if arg.n == 4 then
+            local l, r, t, b = unpack(user)
+            user = { l, t, l, b, r, t, r, b }
+        end
+        self.__atlasCoords = user
+        compose(self, a, user)
+    end
+    local function get_coords(self)
+        if live(self) then return unpack(self.__atlasCoords or FULL) end
+        return stockGet(self)
+    end
+    function __classicapi_atlas_coords(self, a)
+        self.__atlasCoords = nil
+        if not rawget(self, "SetTexCoord") then
+            rawset(self, "SetTexCoord", set_coords)
+            rawset(self, "GetTexCoord", get_coords)
+        end
+        compose(self, a, FULL)
+    end
+    tm.ResetTexCoord = function(self)
+        local a = live(self)
+        self.__atlasCoords = nil
+        if a then compose(self, a, FULL) else stockSet(self, 0, 1, 0, 1) end
+    end
     -- SetHorizTile / SetVertTile (texture/Tile.cpp): the image repeats at its own size along the
     -- axis, one unit to a texel; an atlas's at the atlas's size, where it can repeat at all.
     local function settle_tiles(self)

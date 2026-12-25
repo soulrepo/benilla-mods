@@ -233,21 +233,23 @@ do
                 if not waiting then ticker:Hide() end
             end)
         end
-        callbacks[self] = callbacks[self] or {}
-        table.insert(callbacks[self], callback)
-    end
-    -- What lays the lines out again marks the display.
-    for _, name in ipairs({ "AddMessage", "BackFillMessage", "Clear", "ScrollUp", "ScrollDown", "PageUp",
-        "PageDown", "ScrollToTop", "ScrollToBottom", "SetScrollFromBottom", "SetScrollOffset",
-        "ScrollByAmount", "UpdateColorByID", "SetMaxLines" }) do
-        local stock = m[name]
-        if stock then
-            m[name] = function(self, ...)
-                local a, b = stock(self, unpack(arg))
-                mark(self)
-                return a, b
+        if not callbacks[self] then
+            callbacks[self] = {}
+            -- What lays the lines out again marks the display, on a frame that has a callback.
+            for _, name in ipairs({ "AddMessage", "BackFillMessage", "Clear", "ScrollUp", "ScrollDown",
+                "PageUp", "PageDown", "ScrollToTop", "ScrollToBottom", "SetScrollFromBottom",
+                "SetScrollOffset", "ScrollByAmount", "UpdateColorByID", "SetMaxLines" }) do
+                local stock = m[name]
+                if stock and not rawget(self, name) then
+                    rawset(self, name, function(self, ...)
+                        local a, b = stock(self, unpack(arg))
+                        mark(self)
+                        return a, b
+                    end)
+                end
             end
         end
+        table.insert(callbacks[self], callback)
     end
 end
 

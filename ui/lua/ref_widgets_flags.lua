@@ -245,6 +245,12 @@ return function(W)
             type(offsetX) == "number" and offsetX or 0,
             type(offsetY) == "number" and offsetY or 0,
         }
+        local flat = {}
+        for i = 1, 4 do
+            local at = set[i]
+            flat[i * 2 - 1], flat[i * 2] = at and at[1] or 0, at and at[2] or 0
+        end
+        __classicapi_vertex_offsets(self, flat)
     end
     function tex.GetVertexOffset(self, vertexIndex)
         if not corner(vertexIndex) then

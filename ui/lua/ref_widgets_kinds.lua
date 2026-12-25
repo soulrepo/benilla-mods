@@ -236,52 +236,6 @@ return function(W)
         self:SetTexCoord(column / columns, (column + 1) / columns, row / rows, (row + 1) / rows)
     end
 
-    -- A mask from a file: a mask texture of this one's parent, stretched over this texture. It
-    -- is apart from the masks AddMaskTexture lists. nil or "" takes it away.
-    local fileMasks = kept()
-    function tex.SetMask(self, path)
-        local mask = fileMasks[self]
-        if path == nil or path == "" then
-            if mask then
-                self:RemoveMaskTexture(mask)
-                mask:SetTexture(nil)
-                fileMasks[self] = nil
-            end
-            return
-        end
-        if type(path) ~= "string" then return end
-        if not mask then
-            local owner = self:GetParent()
-            if not (owner and owner.CreateMaskTexture) then return end
-            mask = owner:CreateMaskTexture()
-            mask:SetAllPoints(self)
-            fileMasks[self] = mask
-        end
-        mask:SetTexture(path)
-        self:AddMaskTexture(mask)
-    end
-
-    -- The mask list is AddMaskTexture's: the file mask is not one of them.
-    local countMasks, maskAt = tex.GetNumMaskTextures, tex.GetMaskTexture
-    function tex.GetNumMaskTextures(self)
-        local count = countMasks(self)
-        if fileMasks[self] and count > 0 then count = count - 1 end
-        return count
-    end
-    function tex.GetMaskTexture(self, index)
-        local hidden = fileMasks[self]
-        if not hidden then return maskAt(self, index) end
-        local wanted, seen = index or 1, 0
-        for i = 1, countMasks(self) do
-            local mask = maskAt(self, i)
-            if mask ~= hidden then
-                seen = seen + 1
-                if seen == wanted then return mask end
-            end
-        end
-        return nil
-    end
-
     -- ── GameTooltip ──────────────────────────────────────────────────────────────────────────
     local tip = W.GameTooltip
 
