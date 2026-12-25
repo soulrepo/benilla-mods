@@ -1,4 +1,4 @@
-From bf0e753d8a80f69c8d76be9405a94039d7cbff41 Mon Sep 17 00:00:00 2001
+From 1ecb9c8e8265aecd11e4703308262900adb8932a Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 10:57:42 +0100
 Subject: [PATCH] octo/nampower: a hook on parsed spell text, and the tooltip
@@ -225,5 +225,5 @@ index 912f10031..c845c4251 100644
          }
          out
 -- 
-2.56.1
+2.98.0
 

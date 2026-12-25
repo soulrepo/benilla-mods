@@ -1,4 +1,4 @@
-From 6778f14408ed522288eaafc099220f43aeabea7c Mon Sep 17 00:00:00 2001
+From a983cc556ef5fc38e90a0b17c657e1e57a444475 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 19:08:55 +0100
 Subject: [PATCH] octo/nampower: ground-spell queue hooks (cursor point,
@@ -119,5 +119,5 @@ index aa378e44d..bf7a42a89 100644
      // the active-action toggle (`0x4b36f0`), the stop of the targeting cursor this spell armed
      // (`0x4b3474`-`0x4b347d`), then the form match (`0x4b348b`), which `UseAction` lacks, with its
 -- 
-2.56.1
+2.98.0
 

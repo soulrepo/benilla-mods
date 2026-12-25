@@ -10,12 +10,14 @@ mod cast_events;
 mod tooltip;
 mod queue;
 mod events;
+mod pet;
 
 pub(crate) fn build(app: &mut App) {
     events::build(app);
     cast_events::build(app);
     queue::build(app);
     tooltip::build();
+    pet::build(app);
     use crate::net::handlers::NetHandlerApp as _;
     use benilla_protocol::SessionEventKind as K;
     app.add_systems(Update, (seat_spell_table, aura_events, player_state, publish_items, publish_mods, publish_units, mirror_cvars, publish_history, publish_inventory));
@@ -718,7 +720,8 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
             "NP_SpamProtectionEnabled", "NP_PreventMountingWhenBuffCapped", "NP_QueueOnSwingSpells",
             "NP_OnSwingBufferCooldownMs", "NP_QueueTargetingSpells", "NP_TargetingQueueWindowMs",
             "NP_QuickcastTargetingSpells", "NP_QuickcastOnDoubleCast", "NP_ChannelLatencyReductionPercentage",
-            "NP_DoubleCastToEndChannelEarly", "NP_InterruptChannelsOutsideQueueWindow"] {
+            "NP_DoubleCastToEndChannelEarly", "NP_InterruptChannelsOutsideQueueWindow",
+            "NP_ReplaceMatchingNonGcdCategory", "NP_OptimizeBufferUsingPacketTimings"] {
             any |= changed(name).is_some();
         }
         if any {
@@ -748,6 +751,8 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
                     channel_latency_pct: ms("NP_ChannelLatencyReductionPercentage", 75),
                     double_cast_ends_channel: cvars.flag("NP_DoubleCastToEndChannelEarly").unwrap_or(false),
                     interrupt_channels_outside_window: cvars.flag("NP_InterruptChannelsOutsideQueueWindow").unwrap_or(false),
+                    replace_category: cvars.flag("NP_ReplaceMatchingNonGcdCategory").unwrap_or(false),
+                    packet_timings: cvars.flag("NP_OptimizeBufferUsingPacketTimings").unwrap_or(false),
                 };
             }
         }
@@ -756,6 +761,13 @@ fn mirror_cvars(cvars: Option<Res<crate::cvars::Cvars>>, mut seen: Local<HashMap
         let on = |name| cvars.flag(name).unwrap_or(true);
         let bits = u8::from(on("NP_EnableUnitEventsGuid")) | (u8::from(on("NP_EnableUnitEventsGuidFiltering")) << 1);
         UNIT_GUID_EVENTS.store(bits, Relaxed);
+    }
+    if changed("NP_PreventRightClickTargetChange").is_some() | changed("NP_PreventRightClickPvPAttack").is_some() {
+        use crate::target::click as c;
+        let bit = |name, bit| if cvars.flag(name).unwrap_or(false) { bit } else { 0 };
+        let bits = bit("NP_PreventRightClickTargetChange", c::OCTO_REFUSE_TARGET_CHANGE)
+            | bit("NP_PreventRightClickPvPAttack", c::OCTO_REFUSE_PVP);
+        c::OCTO_RIGHT_CLICK_REFUSES.store(bits, Relaxed);
     }
     if changed("NP_EnableEnhancedTooltips").is_some() {
         tooltip::ENABLED.store(cvars.flag("NP_EnableEnhancedTooltips").unwrap_or(true), Relaxed);

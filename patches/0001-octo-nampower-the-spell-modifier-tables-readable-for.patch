@@ -1,4 +1,4 @@
-From 9db22273d3d0fa348e14ba0f381f4de76903b55a Mon Sep 17 00:00:00 2001
+From 60ceae1f0b798301f2ae59b93079b2b356583f69 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 20:47:37 +0100
 Subject: [PATCH] octo/nampower: the spell modifier tables readable, for
@@ -27,5 +27,5 @@ index fc4d88da9..57780d7f6 100644
      pub(crate) fn clear(&mut self) {
          self.flat = [0; CELLS];
 -- 
-2.56.1
+2.98.0
 

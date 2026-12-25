@@ -1,4 +1,4 @@
-From bd039efe7990f84ae4178715c26029be12da9d3f Mon Sep 17 00:00:00 2001
+From 3390a314a30f325a7d01705322baaeb0ae7fae68 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 16:14:12 +0100
 Subject: [PATCH] octo/nampower: every unit's signal and combat feedback reach
@@ -206,5 +206,5 @@ index d9f2f14ed..98648093c 100644
          }
          FieldNotice::Signal { guid, id } => signal_unit(script, guid, id),
 -- 
-2.56.1
+2.98.0
 

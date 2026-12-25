@@ -1,4 +1,4 @@
-From cc748115cd1c64deb27a362054eb8eff1b7cf485 Mon Sep 17 00:00:00 2001
+From 46bd024ce8c6fa1d5a9cf5067856be392fdd0f12 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 16:49:46 +0100
 Subject: [PATCH] octo/nampower: hooks on TryCast's return and on
@@ -112,5 +112,5 @@ index 943323d01..08f7010f9 100644
 +pub(crate) static OCTO_CAST_FAILED: std::sync::RwLock<Option<fn(u32, u8, bool)>> =
 +    std::sync::RwLock::new(None);
 -- 
-2.56.1
+2.98.0
 

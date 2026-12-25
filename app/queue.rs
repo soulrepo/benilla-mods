@@ -16,6 +16,9 @@
 //! pops (NP_QueueTargetingSpells). NP_QuickcastTargetingSpells quickcasts every ground spell as
 //! it is cast, and NP_QuickcastOnDoubleCast a ground spell pressed again while its cursor is up.
 //!
+//! NP_ReplaceMatchingNonGcdCategory: a queued off-GCD spell gives its place to a later one of its
+//! category. NP_OptimizeBufferUsingPacketTimings: the buffer is the server's measured delay.
+//!
 //! A channel ends here (checkForStopChanneling) once a spell is queued and its end, less
 //! NP_ChannelLatencyReductionPercentage of the latency, has come; after ChannelStopCastingNextTick
 //! (or a second press of the same spell within 350 ms, NP_DoubleCastToEndChannelEarly) a press is
@@ -66,6 +69,8 @@ pub(crate) struct Settings {
     pub channel_latency_pct: u64,
     pub double_cast_ends_channel: bool,
     pub interrupt_channels_outside_window: bool,
+    pub replace_category: bool,
+    pub packet_timings: bool,
 }
 
 pub(crate) static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
@@ -91,6 +96,8 @@ pub(crate) static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     channel_latency_pct: 75,
     double_cast_ends_channel: false,
     interrupt_channels_outside_window: false,
+    replace_category: false,
+    packet_timings: false,
 });
 
 #[derive(Default)]
@@ -125,6 +132,12 @@ struct CastData {
     /// The cooldown queues' ends (ms), with their spell.
     cooldown_normal: Option<(u32, u64)>,
     cooldown_non_gcd: Option<(u32, u64)>,
+    /// The casts whose SMSG_CAST_RESULT is still to come (castResult WAITING_FOR_SERVER), oldest
+    /// first: id, spell, start (ms), cast time (ms).
+    waiting: Vec<(u64, u32, u64, u64)>,
+    /// gLastServerSpellDelayMs (0 = none known) and lastCastUsedServerDelay.
+    server_delay: u64,
+    used_server_delay: bool,
     /// Retries per cast id.
     retries: Vec<(u64, u32)>,
     /// Cast ids the server failed.
@@ -246,6 +259,56 @@ fn in_window_for(d: &CastData, s: &Settings, remaining_cast: u64, remaining_gcd:
     false
 }
 
+/// gNonGcdCastQueue's `push`: at most 6 queued, the oldest dropped; with
+/// NP_ReplaceMatchingNonGcdCategory, a spell takes the place of the queued one that shares its
+/// nonzero StartRecoveryCategory. `plain`: its cast type is NON_GCD, not TARGETING_NON_GCD.
+fn push_non_gcd(d: &mut CastData, s: &Settings, spell: u32, plain: bool) {
+    let category = col(spell, 157);
+    if s.replace_category && plain && category != 0 {
+        if let Some(q) = d.non_gcd.iter_mut().find(|q| col(**q, 157) == category) {
+            *q = spell;
+            return;
+        }
+    }
+    if d.non_gcd.len() == 6 {
+        d.non_gcd.remove(0);
+    }
+    d.non_gcd.push(spell);
+}
+
+/// GetServerDelayMs: the buffer a cast gets. With NP_OptimizeBufferUsingPacketTimings, the server's
+/// own delay on the last cast when it is known and under 200 ms, but never twice running.
+fn server_delay(d: &mut CastData, s: &Settings) -> u64 {
+    if s.packet_timings && !d.used_server_delay && d.server_delay > 0 && d.server_delay < 200 {
+        d.used_server_delay = true;
+        return d.server_delay;
+    }
+    d.used_server_delay = false;
+    d.buffer
+}
+
+/// CastResultHandlerHook (SMSG_CAST_RESULT): a success settles the oldest waiting cast of the
+/// spell, and times the server on it; a failure settles the newest.
+pub(crate) fn cast_result(spell: u32, success: bool) {
+    let latency = LATENCY.load(std::sync::atomic::Ordering::Relaxed);
+    with(|d| {
+        d.server_delay = 0;
+        let at = if success {
+            d.waiting.iter().position(|w| w.1 == spell)
+        } else {
+            d.waiting.iter().rposition(|w| w.1 == spell)
+        };
+        let Some(at) = at else { return };
+        let (_, _, start, cast_ms) = d.waiting.remove(at);
+        if success && latency > 0 {
+            d.server_delay = match now().saturating_sub(start).saturating_sub(latency + cast_ms) {
+                0 => 1,
+                delay => delay + 15,
+            };
+        }
+    });
+}
+
 /// Spell_C_CastSpellHook's decision: true casts now, false holds (queued or dropped).
 fn gate(spell: u32, item: u32, cast_ms: u32) -> bool {
     if col(spell, 0) == 0 {
@@ -322,7 +385,7 @@ fn gate(spell: u32, item: u32, cast_ms: u32) -> bool {
                     return false;
                 } else if remaining_cast > 0 {
                     if !d.non_gcd.contains(&spell) {
-                        d.non_gcd.push(spell);
+                        push_non_gcd(d, &s, spell, true);
                         d.targeting_queued = spell;
                         d.raise_cursor = Some(spell);
                         d.events.push((NON_GCD_QUEUED, spell));
@@ -340,7 +403,7 @@ fn gate(spell: u32, item: u32, cast_ms: u32) -> bool {
                     return false;
                 } else if remaining_cast > 0 {
                     if !d.non_gcd.contains(&spell) {
-                        d.non_gcd.push(spell);
+                        push_non_gcd(d, &s, spell, true);
                         d.events.push((NON_GCD_QUEUED, spell));
                     }
                     return false;
@@ -380,6 +443,8 @@ fn sent(spell: u32) {
         if d.buffer == 0 {
             d.buffer = s.buffer_ms;
         }
+        let mut buffer = server_delay(d, &s);
+        d.server_delay = 0;
         // Lower the buffer back towards the minimum, every 10 s.
         if t.saturating_sub(d.last_buffer_decrease) > 10_000 {
             if d.buffer > s.buffer_ms {
@@ -387,7 +452,6 @@ fn sent(spell: u32) {
             }
             d.last_buffer_decrease = t;
         }
-        let mut buffer = d.buffer;
         if channeling(spell) {
             d.channeling = true;
             let dur = benilla_ui::script::octo_mods::nampower::spell::duration_ms(spell).max(0) as u64;
@@ -412,6 +476,10 @@ fn sent(spell: u32) {
         let entry = (d.next_cast_id, spell, d.last_guid, cast_type(spell), t);
         d.history.insert(0, entry);
         d.history.truncate(20);
+        d.waiting.push((d.next_cast_id, spell, t, cast));
+        // gCastHistory holds 30.
+        let oldest = d.next_cast_id.saturating_sub(30);
+        d.waiting.retain(|w| w.0 > oldest);
     });
 }
 
@@ -449,6 +517,10 @@ pub(crate) fn on_failure(spell: u32, reason: u8, cooldown_ms: u32) {
                 if let Some((_, _, _, kind, _)) = hist {
                     let end = t + u64::from(cooldown_ms);
                     if kind == 1 || kind == 5 {
+                        // The DLL holds it in the non-GCD queue, where it replaces its category's.
+                        if s.replace_category && kind == 1 && col(spell, 157) != 0 {
+                            d.non_gcd.retain(|q| col(*q, 157) != col(spell, 157));
+                        }
                         d.cooldown_non_gcd = Some((spell, end));
                         d.events.push((NON_GCD_QUEUED, spell));
                     } else {
@@ -472,7 +544,7 @@ pub(crate) fn on_failure(spell: u32, reason: u8, cooldown_ms: u32) {
                 if kind == 1 || kind == 5 {
                     d.delay_end = t + d.buffer.max(s.buffer_ms);
                     if !d.non_gcd.contains(&spell) {
-                        d.non_gcd.push(spell);
+                        push_non_gcd(d, &s, spell, kind == 1);
                     }
                     d.events.push((NON_GCD_QUEUED, spell));
                 } else if d.gcd_end <= t {

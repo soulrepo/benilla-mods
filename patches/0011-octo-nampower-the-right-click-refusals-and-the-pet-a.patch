@@ -1,0 +1,192 @@
+From 76921c28f78c3de50a925123c55868e9577d76c7 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 13:11:46 +0100
+Subject: [PATCH] octo/nampower: the right-click refusals and the pet autocast
+ note
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/script_calls/world_click.rs           | 10 ++++
+ crates/benilla-app/src/target/click.rs        | 47 ++++++++++++++++++-
+ crates/benilla-app/src/ui_pet/drain.rs        |  4 ++
+ crates/benilla-app/src/ui_pet/mod.rs          | 17 +++++++
+ crates/benilla-app/src/ui_pet/net.rs          |  4 ++
+ crates/benilla-app/src/ui_pet/steps.rs        |  4 ++
+ 6 files changed, 85 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/script_calls/world_click.rs b/crates/benilla-app/src/script_calls/world_click.rs
+index 0e3602248..19dda441e 100644
+--- a/crates/benilla-app/src/script_calls/world_click.rs
++++ b/crates/benilla-app/src/script_calls/world_click.rs
+@@ -274,6 +274,10 @@ impl ScriptCallHost<'_, '_> {
+         if dispatch.charmed() {
+             return;
+         }
++        // benilla-octo (nampower): `OnSpriteRightClickHook`, ahead of `0x492820`.
++        if dispatch.octo_refused() {
++            return;
++        }
+         let owed = dispatch.select();
+         if let Some(owed) = owed {
+             self.settle_selection(script, at, owed);
+@@ -389,6 +393,12 @@ impl ScriptCallHost<'_, '_> {
+         entity: bevy::prelude::Entity,
+         click: PlateClick,
+     ) {
++        // benilla-octo (nampower): `OnSpriteRightClickHook`, ahead of `0x492820`.
++        let refused = (self.appliers.click().dispatch())
++            .is_some_and(|dispatch| dispatch.octo_refuses(click.guid, Some(entity)));
++        if refused {
++            return;
++        }
+         let owed = self
+             .appliers
+             .click()
+diff --git a/crates/benilla-app/src/target/click.rs b/crates/benilla-app/src/target/click.rs
+index 38aa65658..4aa5ae669 100644
+--- a/crates/benilla-app/src/target/click.rs
++++ b/crates/benilla-app/src/target/click.rs
+@@ -1205,6 +1205,13 @@ pub(crate) struct ClickDispatch<'w, 's> {
+     selection: ResMut<'w, Selection>,
+ }
+ 
++/// benilla-octo (nampower): the right-clicks [`ClickDispatch::octo_refuses`] refuses
++/// (NP_PreventRightClickTargetChange, NP_PreventRightClickPvPAttack).
++pub(crate) static OCTO_RIGHT_CLICK_REFUSES: std::sync::atomic::AtomicU8 =
++    std::sync::atomic::AtomicU8::new(0);
++pub(crate) const OCTO_REFUSE_TARGET_CHANGE: u8 = 1;
++pub(crate) const OCTO_REFUSE_PVP: u8 = 2;
++
+ /// What a right-click's act owes past the store its leg made ([`ClickDispatch::act`]): the store
+ /// is a call, which applies at the click's next point, ahead of this.
+ pub(crate) struct ActOwed(Owed);
+@@ -1215,6 +1222,44 @@ impl ClickDispatch<'_, '_> {
+         self.dispatch.seam.player_is_charmed()
+     }
+ 
++    /// benilla-octo (nampower): whether `OnSpriteRightClickHook` refuses the press pick.
++    pub(crate) fn octo_refused(&self) -> bool {
++        !go_is_nearest(&self.press.hovered, &self.press.object)
++            && self
++                .press
++                .hovered
++                .guid
++                .is_some_and(|guid| self.octo_refuses(guid, self.press.hovered.target))
++    }
++
++    /// benilla-octo (nampower): `OnSpriteRightClickHook` (`main.cpp`) on the unit `guid`: with a
++    /// target, in combat, a right-click on another unit, and any on a PvP-flagged player, does
++    /// nothing, each behind its bit of [`OCTO_RIGHT_CLICK_REFUSES`].
++    pub(crate) fn octo_refuses(&self, guid: u64, entity: Option<Entity>) -> bool {
++        const UNIT_FLAG_PVP: u32 = 0x1000;
++        const UNIT_FLAG_IN_COMBAT: u32 = 0x8_0000;
++        let refuses = OCTO_RIGHT_CLICK_REFUSES.load(std::sync::atomic::Ordering::Relaxed);
++        if refuses == 0 {
++            return false;
++        }
++        let flags = |e: Entity| self.dispatch.stores.get(e).ok().map(|(s, _)| s.0.unit_flags());
++        let Some(clicked) = entity.and_then(flags) else {
++            return false;
++        };
++        let other_target = self.selection.guid.is_some_and(|t| t != 0 && t != guid);
++        if refuses & OCTO_REFUSE_TARGET_CHANGE != 0
++            && other_target
++            && (self.dispatch.me())
++                .and_then(|(me, _)| flags(me))
++                .is_some_and(|f| f & UNIT_FLAG_IN_COMBAT != 0)
++        {
++            return true;
++        }
++        refuses & OCTO_REFUSE_PVP != 0
++            && benilla_protocol::guid::is_player(guid)
++            && clicked & UNIT_FLAG_PVP != 0
++    }
++
+     /// The INTERACT leg's select (`0x492870`), whose `SetSelection` the call signals in place,
+     /// before the dispatcher: what it owes after its signals, or `None` when it selected nothing.
+     pub(crate) fn select(&mut self) -> Option<super::SelectDebt> {
+@@ -1313,7 +1358,7 @@ pub(super) fn select_on_click(mut c: ClickSelect, held: Option<Res<PayloadHeld>>
+ /// what each select owes paid in place, with nobody to signal.
+ #[cfg(test)]
+ pub(super) fn act_on_right_click(mut c: ClickDispatch, held: Option<Res<PayloadHeld>>) {
+-    if c.charmed() {
++    if c.charmed() || c.octo_refused() {
+         return;
+     }
+     if let Some(owed) = c.select() {
+diff --git a/crates/benilla-app/src/ui_pet/drain.rs b/crates/benilla-app/src/ui_pet/drain.rs
+index 2da39945e..174f8d6f6 100644
+--- a/crates/benilla-app/src/ui_pet/drain.rs
++++ b/crates/benilla-app/src/ui_pet/drain.rs
+@@ -276,6 +276,10 @@ impl PetPress<'_, '_> {
+         entry: PetActionEntry,
+         passed: Option<u64>,
+     ) -> Option<PetStep> {
++        // benilla-octo (nampower): `CGPetInfo_SendPetActionHook`, on every call, a refused one too.
++        if entry.kind() == benilla_protocol::messages::PET_ACT_REACTION {
++            super::octo_note(super::OctoPet::Reaction(entry.packed));
++        }
+         let Self {
+             bar,
+             selection,
+diff --git a/crates/benilla-app/src/ui_pet/mod.rs b/crates/benilla-app/src/ui_pet/mod.rs
+index 2a6181352..43754e0f0 100644
+--- a/crates/benilla-app/src/ui_pet/mod.rs
++++ b/crates/benilla-app/src/ui_pet/mod.rs
+@@ -60,6 +60,23 @@ pub(crate) struct PetBar {
+     pub(crate) expires: Option<Instant>,
+ }
+ 
++/// benilla-octo (nampower): what its pet hooks saw, for the mod to act on: a new pet's guid set, an
++/// autocast toggle's 0-based slot and flipped word, a reaction press's word.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum OctoPet {
++    Set,
++    Autocast(u32, u32),
++    Reaction(u32),
++}
++
++pub(crate) static OCTO_PET_NOTE: std::sync::RwLock<Option<fn(OctoPet)>> = std::sync::RwLock::new(None);
++
++fn octo_note(note: OctoPet) {
++    if let Some(hook) = OCTO_PET_NOTE.read().ok().and_then(|h| *h) {
++        hook(note);
++    }
++}
++
+ /// The client's `[0xb714b0]`, a local latch: all of `IsPetAttackActive`, and the only thing that
+ /// lights Attack (`0x4bdf16`-`0x4bdf22`). Raised only for a possessed unit (`0x4bd420`), so never
+ /// on a hunter's bar; lowered by `PetStopAttack` (`0x4bd650`), a new pet (`0x4bc8ce`) and the
+diff --git a/crates/benilla-app/src/ui_pet/net.rs b/crates/benilla-app/src/ui_pet/net.rs
+index a150854c1..3996c440b 100644
+--- a/crates/benilla-app/src/ui_pet/net.rs
++++ b/crates/benilla-app/src/ui_pet/net.rs
+@@ -71,6 +71,10 @@ fn on_spells(
+             changed,
+             guid: bar.spells.pet_guid,
+         });
++        // benilla-octo (nampower): `CGPetInfo_SetPetHook`.
++        if changed && bar.spells.pet_guid != 0 {
++            super::octo_note(super::OctoPet::Set);
++        }
+     }
+ }
+ 
+diff --git a/crates/benilla-app/src/ui_pet/steps.rs b/crates/benilla-app/src/ui_pet/steps.rs
+index 400150d5e..ebd379397 100644
+--- a/crates/benilla-app/src/ui_pet/steps.rs
++++ b/crates/benilla-app/src/ui_pet/steps.rs
+@@ -50,6 +50,10 @@ impl PetSteps<'_, '_> {
+                     flipped.autocast_on(),
+                     flipped.action()
+                 );
++                // benilla-octo (nampower): `CGPetInfo_GetPetSpellActionHook`, the book's update.
++                if flipped.kind() == 1 {
++                    super::octo_note(super::OctoPet::Autocast(slot - 1, flipped.packed));
++                }
+                 // Lua slots are 1-based, the wire's 0-based; the toggle refused 0.
+                 self.send(ClientCommand::PetSetAction {
+                     pet_guid,
+-- 
+2.98.0
+

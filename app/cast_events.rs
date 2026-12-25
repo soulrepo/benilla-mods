@@ -14,6 +14,11 @@ pub(crate) fn build(app: &mut App) {
     use benilla_protocol::SessionEventKind as K;
     app.net_handler(K::ChannelStart, channel_events)
         .net_handler(K::ChannelUpdate, channel_events)
+        .net_handler(K::CastResult, |In(ev): In<E>| {
+            if let E::CastResult { spell_id, success, .. } = ev {
+                super::queue::cast_result(spell_id, success);
+            }
+        })
         .add_systems(Update, fire_queued);
     if let Ok(mut h) = crate::spell::OCTO_CAST_ATTEMPT.write() {
         *h = Some(|spell, ok, guid, item| {
