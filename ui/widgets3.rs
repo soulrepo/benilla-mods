@@ -6,7 +6,7 @@ use mlua::{Lua, MultiValue, Table, Value};
 
 use crate::script::object::frame_handle_of;
 use crate::script::Model;
-use crate::widget::FrameHandle;
+use crate::widget::{FrameHandle, KindState};
 
 fn set_in(set: &mut std::collections::HashSet<FrameHandle>, h: FrameHandle, on: bool) {
     if on {
@@ -116,6 +116,87 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             let h = frame_handle_of(lua, &slider)?;
             let model = lua.app_data_ref::<Model>().expect("model app_data");
             Ok(model.slider_drag.is_some_and(|d| d.slider == h))
+        })?,
+    )?;
+    // __classicapi_read_only(editbox [, on]) -> on (editbox/ReadOnly.cpp).
+    g.set(
+        "__classicapi_read_only",
+        lua.create_function(|lua, (frame, on): (Table, Option<bool>)| {
+            let h = frame_handle_of(lua, &frame)?;
+            let mut model = lua.app_data_mut::<Model>().expect("model app_data");
+            if let Some(on) = on {
+                set_in(&mut model.octo_read_only, h, on);
+            }
+            Ok(model.octo_read_only.contains(&h))
+        })?,
+    )?;
+    // __classicapi_highlight_color(editbox [, r, g, b, a]) -> r, g, b, a: bytes
+    // (editbox/Methods.cpp).
+    g.set(
+        "__classicapi_highlight_color",
+        lua.create_function(|lua, (frame, c): (Table, mlua::Variadic<u8>)| {
+            if let [r, g, b, a] = c[..] {
+                let color = crate::color::Rgba8::rgba(r, g, b, a);
+                crate::script::editbox::set_selection_color(lua, &frame, color)?;
+            }
+            let h = frame_handle_of(lua, &frame)?;
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            match model.arena.frame(h).map(|f| &f.kind_state) {
+                Some(KindState::EditBox(eb)) => {
+                    let [r, g, b, a] = eb.highlight_color.to_f32();
+                    Ok((r, g, b, a))
+                }
+                _ => Err(mlua::Error::runtime("Wrong object type for member function")),
+            }
+        })?,
+    )?;
+    // __classicapi_insert_top(frame [, on]) -> on (scrollingmessageframe/InsertMode.cpp).
+    g.set(
+        "__classicapi_insert_top",
+        lua.create_function(|lua, (frame, on): (Table, Option<bool>)| {
+            let h = frame_handle_of(lua, &frame)?;
+            let mut model = lua.app_data_mut::<Model>().expect("model app_data");
+            if let Some(on) = on {
+                set_in(&mut model.octo_insert_top, h, on);
+                model.paint_full_dirty = true;
+            }
+            Ok(model.octo_insert_top.contains(&h))
+        })?,
+    )?;
+    // __classicapi_slider(slider, drags between steps, steps per page) (slider/Value.cpp).
+    g.set(
+        "__classicapi_slider",
+        lua.create_function(|lua, (frame, free, pages): (Table, bool, i8)| {
+            let h = frame_handle_of(lua, &frame)?;
+            let mut model = lua.app_data_mut::<Model>().expect("model app_data");
+            if free || pages != 0 {
+                model.octo_sliders.insert(h, (free, pages));
+            } else {
+                model.octo_sliders.remove(&h);
+            }
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_bar_shown(bar [, share]): the share drawn, or its value's again.
+    g.set(
+        "__classicapi_bar_shown",
+        lua.create_function(|lua, (bar, shown): (Table, Option<f32>)| {
+            let h = frame_handle_of(lua, &bar)?;
+            let mut model = lua.app_data_mut::<Model>().expect("model app_data");
+            crate::script::statusbar::octo_set_mode(&mut model, h, |m| m.shown = shown);
+            Ok(())
+        })?,
+    )?;
+    // __classicapi_tooltip_sizes(tooltip) -> minimum width, padding (tooltip/Layout.cpp).
+    g.set(
+        "__classicapi_tooltip_sizes",
+        lua.create_function(|lua, tip: Table| {
+            let h = frame_handle_of(lua, &tip)?;
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            match model.arena.frame(h).map(|f| &f.kind_state) {
+                Some(KindState::Tooltip(t)) => Ok((t.min_width, t.padding)),
+                _ => Err(mlua::Error::runtime("Wrong object type for member function")),
+            }
         })?,
     )?;
     Ok(())

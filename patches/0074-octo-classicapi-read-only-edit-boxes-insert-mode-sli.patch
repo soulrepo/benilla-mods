@@ -1,0 +1,189 @@
+From 5a4bb99722930700a21f5d54bca15435a00c9a89 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 15:05:04 +0100
+Subject: [PATCH] octo/classicapi: read-only edit boxes, insert mode, slider
+ pages, a bar's drawn share
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/editbox.rs       | 18 ++++++++++++++++-
+ .../benilla-ui/src/script/editbox/interact.rs |  3 +++
+ .../benilla-ui/src/script/messageframe/mod.rs |  3 ++-
+ crates/benilla-ui/src/script/model.rs         |  9 +++++++++
+ crates/benilla-ui/src/script/slider.rs        | 20 +++++++++++++++++++
+ crates/benilla-ui/src/script/statusbar.rs     |  5 +++++
+ 6 files changed, 56 insertions(+), 2 deletions(-)
+
+diff --git a/crates/benilla-ui/src/script/editbox.rs b/crates/benilla-ui/src/script/editbox.rs
+index da201cb12..85ddefb15 100644
+--- a/crates/benilla-ui/src/script/editbox.rs
++++ b/crates/benilla-ui/src/script/editbox.rs
+@@ -74,9 +74,19 @@ pub(super) fn paste(lua: &Lua, text: &str) -> bool {
+     true
+ }
+ 
++/// octo/classicapi: a box the keyboard moves in, selects in and copies from, but never changes
++/// (`editbox/ReadOnly.cpp`); scripts still do.
++pub(super) fn octo_read_only(lua: &Lua, h: FrameHandle) -> bool {
++    let model = lua.app_data_ref::<Model>().expect("model app_data");
++    model.octo_read_only.contains(&h)
++}
++
+ /// One typed character, `0x77c200`: what [`EditBoxState::typed`] makes of it goes through
+ /// `Insert` with its events on (`0x77c274`), so a numeric box refuses each non-digit alone.
+ fn type_char(lua: &Lua, h: FrameHandle, c: char) {
++    if octo_read_only(lua, h) {
++        return;
++    }
+     if let Some(s) = with_eb(lua, h, |eb| eb.typed(c)).flatten() {
+         insert(lua, h, &s, true);
+     }
+@@ -95,7 +105,9 @@ pub(super) fn key_input(lua: &Lua, key: &str) -> bool {
+         // multiLine: Enter inserts a newline (no OnSpacePressed); else fire OnEnterPressed.
+         "ENTER" => {
+             if with_eb(lua, h, |eb| eb.multi_line).unwrap_or(false) {
+-                insert(lua, h, "\n", false);
++                if !octo_read_only(lua, h) {
++                    insert(lua, h, "\n", false);
++                }
+             } else {
+                 // The enter script runs with the gate's edit-box flag up (`0x77b438`-`0x77b459`).
+                 let _enter = super::protected::raise(lua, super::protected::Event::Enter);
+@@ -141,6 +153,7 @@ pub(super) fn action(lua: &Lua, a: EditAction) -> bool {
+                 }
+             }
+         },
++        EditAction::Delete { .. } | EditAction::DeleteToEdge { .. } if octo_read_only(lua, h) => {}
+         EditAction::Delete { unit, back } => match unit {
+             EditUnit::Char => delete_dir(lua, h, !back),
+             EditUnit::Word => delete_span(lua, h, |eb| eb.word_delete_target(!back)),
+@@ -367,6 +380,9 @@ fn delete_dir(lua: &Lua, h: FrameHandle, forward: bool) {
+ /// One history-recall step through `set_text`, so a recall fires `OnTextSet` like any text change.
+ /// `set_text` keeps the browse position; typing, `AddHistoryLine` and a focus gain end it.
+ fn history_step_key(lua: &Lua, h: FrameHandle, older: bool) {
++    if octo_read_only(lua, h) {
++        return;
++    }
+     let recalled = with_eb(lua, h, |eb| eb.history_step(older)).flatten();
+     if let Some(text) = recalled {
+         set_text(lua, h, &text);
+diff --git a/crates/benilla-ui/src/script/editbox/interact.rs b/crates/benilla-ui/src/script/editbox/interact.rs
+index 5f6c666b6..483e1b695 100644
+--- a/crates/benilla-ui/src/script/editbox/interact.rs
++++ b/crates/benilla-ui/src/script/editbox/interact.rs
+@@ -87,6 +87,9 @@ pub(in crate::script) fn copy_selection(lua: &Lua) -> Option<String> {
+ /// Ctrl+X (`0x77e1d0`): copy, then delete the selection as an ordinary edit.
+ pub(in crate::script) fn cut_selection(lua: &Lua) -> Option<String> {
+     let h = focused(lua)?;
++    if super::octo_read_only(lua, h) {
++        return copy_selection(lua); // the copy runs, the delete does not
++    }
+     let copied = with_eb(lua, h, |eb| eb.cut_selection()).flatten()?;
+     sync_text_region(lua, h);
+     Some(copied)
+diff --git a/crates/benilla-ui/src/script/messageframe/mod.rs b/crates/benilla-ui/src/script/messageframe/mod.rs
+index a6771967f..dd9a7d862 100644
+--- a/crates/benilla-ui/src/script/messageframe/mod.rs
++++ b/crates/benilla-ui/src/script/messageframe/mod.rs
+@@ -702,7 +702,8 @@ impl UiScript {
+                 KindState::ScrollingMessage(smf) => (
+                     &smf.lines,
+                     smf.lines.len().saturating_sub(1 + smf.scroll_offset()),
+-                    false,
++                    // octo/classicapi: `SetInsertMode(TOP)`.
++                    model.octo_insert_top.contains(&fh),
+                 ),
+                 KindState::Message(mf) => (
+                     &mf.lines,
+diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
+index a16d572aa..119ca9ddd 100644
+--- a/crates/benilla-ui/src/script/model.rs
++++ b/crates/benilla-ui/src/script/model.rs
+@@ -468,6 +468,12 @@ pub(crate) struct Model {
+     /// frame were opaque (`SetIgnoreParentAlpha`).
+     pub(crate) octo_propagate_keys: std::collections::HashSet<FrameHandle>,
+     pub(crate) octo_links_off: std::collections::HashSet<FrameHandle>,
++    /// octo/classicapi: edit boxes the keyboard cannot change (`SetReadOnly`), scrolling frames
++    /// whose newest line hangs off the top (`SetInsertMode`), and each slider's
++    /// (`SetObeyStepOnDrag` off, `SetStepsPerPage`).
++    pub(crate) octo_read_only: std::collections::HashSet<FrameHandle>,
++    pub(crate) octo_insert_top: std::collections::HashSet<FrameHandle>,
++    pub(crate) octo_sliders: FastHashMap<FrameHandle, (bool, i8)>,
+     pub(crate) octo_own_alpha_regions: std::collections::HashSet<RegionHandle>,
+     pub(crate) octo_motion_foci: Vec<FrameHandle>,
+     /// octo/classicapi: frames that clip what they hold (`SetClipsChildren`), and each frame's
+@@ -1600,6 +1606,9 @@ impl Model {
+             octo_propagate_motion: Default::default(),
+             octo_propagate_keys: Default::default(),
+             octo_links_off: Default::default(),
++            octo_read_only: Default::default(),
++            octo_insert_top: Default::default(),
++            octo_sliders: FastHashMap::default(),
+             octo_own_alpha_regions: Default::default(),
+             octo_motion_foci: Vec::new(),
+             octo_clip_children: Default::default(),
+diff --git a/crates/benilla-ui/src/script/slider.rs b/crates/benilla-ui/src/script/slider.rs
+index a94617c1d..9e654bed0 100644
+--- a/crates/benilla-ui/src/script/slider.rs
++++ b/crates/benilla-ui/src/script/slider.rs
+@@ -439,6 +439,18 @@ pub(super) fn begin_drag(
+     } else {
+         own_len * 0.5
+     };
++    // octo/classicapi: a press beside the thumb moves it by pages and starts no drag
++    // (`slider/Value.cpp Page`, `SetStepsPerPage`).
++    let pages = model.octo_sliders.get(&h).map_or(0, |s| s.1);
++    if pages >= 1 && !on_thumb {
++        let back = if vertical { y >= trect.top } else { x <= trect.right };
++        let by = f32::from(pages) * if back { -1.0 } else { 1.0 };
++        let changed = match model.arena.frame_mut(h).map(|f| &mut f.kind_state) {
++            Some(KindState::Slider(s)) => s.store_value(by * s.step + s.value),
++            _ => None,
++        };
++        return changed.map(|v| (model.frame_id(h), v));
++    }
+     model.slider_drag = Some(SliderDrag {
+         slider: h,
+         grab_offset,
+@@ -471,7 +483,15 @@ pub(super) fn drag_move(model: &mut Model, x: f32, y: f32) -> Option<(u32, f32)>
+     // `None` when the thumb is as long as its track.
+     let fraction = slider_fraction(cursor, grab_offset, track_extent, thumb_len)?;
+     let value = min + fraction * (max - min);
++    // octo/classicapi: `SetObeyStepOnDrag(false)` drags between the steps.
++    let free = model.octo_sliders.get(&slider).is_some_and(|s| s.0);
+     let changed = match model.arena.frame_mut(slider).map(|f| &mut f.kind_state) {
++        Some(KindState::Slider(s)) if free => {
++            let step = std::mem::replace(&mut s.step, 0.0);
++            let changed = s.store_value(value);
++            s.step = step;
++            changed
++        }
+         Some(KindState::Slider(s)) => s.store_value(value),
+         _ => None,
+     };
+diff --git a/crates/benilla-ui/src/script/statusbar.rs b/crates/benilla-ui/src/script/statusbar.rs
+index a8663a0e6..e6ef22fab 100644
+--- a/crates/benilla-ui/src/script/statusbar.rs
++++ b/crates/benilla-ui/src/script/statusbar.rs
+@@ -190,6 +190,8 @@ pub(crate) struct OctoBar {
+     pub(crate) reverse: bool,
+     pub(crate) rotates: bool,
+     pub(crate) style: u8,
++    /// The share of the bar drawn in place of its value's, while it eases or follows a timer.
++    pub(crate) shown: Option<f32>,
+     laid: Option<[f32; 2]>,
+ }
+ 
+@@ -252,6 +254,9 @@ fn octo_fill(model: &mut Model, h: crate::widget::FrameHandle) {
+         return;
+     }
+ 
++    if let Some(shown) = mode.shown {
++        v = shown;
++    }
+     if mode.style == 1 && (max - min).abs() < 0.001 {
+         v = 1.0;
+     }
+-- 
+2.98.0
+

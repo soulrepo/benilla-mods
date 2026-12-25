@@ -85,3 +85,96 @@ test("flags: keys passed on, links, the highlight lock, a slider's drag", {
         check_eq("no drag", CreateFrame("Slider"):IsDraggingThumb(), false)
     end,
 })
+
+test("an edit box: read only, and its highlight's colour", {
+    function()
+        local e = CreateFrame("EditBox", nil, UIParent)
+        e:SetFontObject(ChatFontNormal) e:SetAutoFocus(false)
+        check_eq("writable", e:IsReadOnly(), false)
+        e:SetReadOnly(true)
+        check_eq("read only", e:IsReadOnly(), true)
+        e:SetText("kept")
+        check_eq("a script still writes", e:GetText(), "kept")
+        e:SetHighlightColor(1, 0.5, 0, 0.25)
+        local r, g, b, a = e:GetHighlightColor()
+        near("red", r, 1) near("green", g, 0.5) near("blue", b, 0) near("alpha", a, 0.25)
+        e:Hide()
+    end,
+})
+
+test("a scrolling frame: messages removed, the insert mode, the refresh callback", {
+    function(c)
+        local s = CreateFrame("ScrollingMessageFrame", nil, UIParent)
+        c.s = s
+        s:SetPoint("CENTER", UIParent, "CENTER", 0, 0) s:SetWidth(200) s:SetHeight(100)
+        s:SetFontObject(ChatFontNormal) s:SetMaxLines(10)
+        c.calls = 0
+        s:AddOnDisplayRefreshedCallback(function(f) if f == s then c.calls = c.calls + 1 end end)
+        for i = 1, 6 do s:AddMessage("line " .. i, 1, 1, 1) end
+        return 0.2
+    end,
+    function(c)
+        check_eq("one call for all six", c.calls, 1)
+        c.s:RemoveMessagesByPredicate(function(text) return text == "line 2" or text == "line 6" end)
+        check_eq("four left", c.s:GetNumMessages(), 4)
+        check_eq("in order", c.s:GetMessageInfo(2), "line 3")
+        check_eq("the newest", c.s:GetMessageInfo(4), "line 5")
+        check_eq("from the bottom", c.s:GetInsertMode(), 2)
+        c.s:SetInsertMode(1)
+        check_eq("from the top", c.s:GetInsertMode(), 1)
+        check("a usage error", not pcall(c.s.SetInsertMode, c.s, 3))
+        c.s:Hide()
+    end,
+})
+
+test("a bar eases to its value and follows a timer", {
+    function(c)
+        local b = CreateFrame("StatusBar", nil, UIParent)
+        c.b = b
+        b:SetPoint("CENTER", UIParent, "CENTER", 0, 0) b:SetWidth(200) b:SetHeight(20)
+        b:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+        b:SetMinMaxValues(0, 100) b:SetValue(0)
+        return 0.1
+    end,
+    function(c)
+        c.b:SetValue(100, 1)
+        check_eq("easing", c.b:IsInterpolating(), true)
+        check("not there yet", c.b:GetInterpolatedValue() < 50, c.b:GetInterpolatedValue())
+        check_eq("the value is", c.b:GetValue(), 100)
+        return 1
+    end,
+    function(c)
+        check_eq("there", c.b:IsInterpolating(), false)
+        near("whole", c.b:GetInterpolatedValue(), 100)
+        c.b:SetValue(0, 1) c.b:SetToTargetValue()
+        check_eq("at once", c.b:IsInterpolating(), false)
+        local d = C_DurationUtil.CreateDuration()
+        d:SetTimeFromStart(GetTime() - 5, 10)
+        c.b:SetTimerDuration(d, 0, 1)
+        check("its timer", c.b:GetTimerDuration() == d)
+        return 0.1
+    end,
+    function(c)
+        local t = c.b:GetStatusBarTexture()
+        near("half left", math.floor((t:GetRight() - t:GetLeft()) / 20 + 0.5), 5)
+        c.b:Hide()
+    end,
+})
+
+test("slider pages and tooltip methods", {
+    function()
+        local s = CreateFrame("Slider")
+        check_eq("obeys its step", s:GetObeyStepOnDrag(), true)
+        s:SetStepsPerPage(3)
+        check_eq("three a page", s:GetStepsPerPage(), 3)
+        local t = CreateFrame("GameTooltip", "ClassicAPITestTip", nil, "GameTooltipTemplate")
+        t:SetOwner(UIParent, "ANCHOR_NONE")
+        t:SetMinimumWidth(120)
+        near("the least width", t:GetMinimumWidth(), 120)
+        t:SetText("Above")
+        t:AddSpellByID(133)
+        check("a spell under it", t:NumLines() > 2, t:NumLines())
+        check_eq("its name", ClassicAPITestTipTextLeft2:GetText(), "Fireball")
+        t:Hide()
+    end,
+})

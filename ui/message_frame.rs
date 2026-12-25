@@ -102,6 +102,31 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
 
+    // __classicapi_remove_messages(frame, { [index] = true }): the lines taken out, the view kept
+    // as far off the newest as it was (RemoveMessagesByPredicate).
+    lua.globals().set(
+        "__classicapi_remove_messages",
+        lua.create_function(|lua, (this, gone): (Table, Table)| {
+            with_smf(lua, &this, |smf, viewport| {
+                let offset = smf.scroll_offset();
+                let old: Vec<MessageLine> = smf.lines.drain(..).collect();
+                smf.clear_layout(viewport);
+                smf.clear_finish();
+                for (i, l) in old.into_iter().enumerate() {
+                    if gone.raw_get::<bool>(i + 1).unwrap_or(false) {
+                        continue;
+                    }
+                    let color = crate::color::Rgba8::rgba(l.color[0], l.color[1], l.color[2], 255);
+                    smf.add_packed(l.text, color, l.id, viewport);
+                }
+                let back = offset.min(smf.lines.len().saturating_sub(1));
+                if back > 0 {
+                    smf.set_scroll_from_bottom(back as i32, viewport);
+                }
+            })
+        })?,
+    )?;
+
     // BackFillMessage(text [, r, g, b [, id [, ...]]]): the line goes above the oldest one, and
     // not at all once the ring is full.
     m.set(
