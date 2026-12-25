@@ -1,4 +1,4 @@
-From a9d691051500c567d00adf9f958349190e5bfc73 Mon Sep 17 00:00:00 2001
+From d41d36c91633d950459a758f05555898d185128e Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:47:26 +0100
 Subject: [PATCH] octo/superwow: a focus unit token and its target hops (FOCUS,
@@ -12,10 +12,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 48 insertions(+), 2 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index cbd2abe09..f5456a170 100644
+index a8a71c591..0a5d14598 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
-@@ -1476,7 +1476,7 @@ impl Model {
+@@ -1482,7 +1482,7 @@ impl Model {
      fn chained_unit(&self, token: &str) -> Option<&UnitState> {
          match parse_unit_token(token) {
              UnitTokenParse::Unit { base, hops }
@@ -38,7 +38,7 @@ index 1d5e0d33e..5d8ba1632 100644
  };
  pub(crate) use resolve::{token_flags_in, token_guid, with_live_objects, LiveGlobals};
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index e9281a041..16086b012 100644
+index ba1ba7724..a79d73e9b 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
 @@ -242,6 +242,17 @@ pub fn resolve_unit_in(
@@ -67,7 +67,7 @@ index e9281a041..16086b012 100644
          )
  }
  
-@@ -813,6 +825,8 @@ pub enum UnitBase {
+@@ -816,6 +828,8 @@ pub enum UnitBase {
      /// benilla-octo (SuperWoW): `mark1` to `mark8`, the unit holding that raid target icon
      /// (star to skull), off [`RAID_MARKS`].
      Mark(u8),
@@ -76,7 +76,7 @@ index e9281a041..16086b012 100644
  }
  
  /// benilla-octo (SuperWoW): the guid on each raid target icon, star to skull, 0 for none. The
-@@ -823,6 +837,16 @@ pub static RAID_MARKS: std::sync::RwLock<[u64; 8]> = std::sync::RwLock::new([0;
+@@ -826,6 +840,16 @@ pub static RAID_MARKS: std::sync::RwLock<[u64; 8]> = std::sync::RwLock::new([0;
  /// names in place of the world pick's.
  pub static MOUSEOVER_OVERRIDE: std::sync::RwLock<u64> = std::sync::RwLock::new(0);
  
@@ -93,7 +93,7 @@ index e9281a041..16086b012 100644
  /// What `0x515970` makes of a token's text, before it reads any state.
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
  pub enum UnitTokenParse {
-@@ -869,6 +893,8 @@ pub(crate) fn token_recognised(token: &str) -> bool {
+@@ -872,6 +896,8 @@ pub(crate) fn token_recognised(token: &str) -> bool {
      token.eq_ignore_ascii_case("npc")
          || base_of(token.as_bytes()).is_some()
          || guid_prefix(token).is_some()
@@ -102,7 +102,7 @@ index e9281a041..16086b012 100644
          || (token.len() >= 5
              && has_prefix(token.as_bytes(), "mark")
              && (b'1'..=b'8').contains(&token.as_bytes()[4]))
-@@ -900,6 +926,26 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
+@@ -903,6 +929,26 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
      if bytes.is_empty() {
          return UnitTokenParse::Nobody;
      }
@@ -130,5 +130,5 @@ index e9281a041..16086b012 100644
      if bytes.len() >= 5 && has_prefix(bytes, "mark") && (b'1'..=b'8').contains(&bytes[4]) {
          let mut rest = &bytes[5..];
 -- 
-2.56.1
+2.98.0
 

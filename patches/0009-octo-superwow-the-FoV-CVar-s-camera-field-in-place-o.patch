@@ -1,4 +1,4 @@
-From be3b0ec1000c3f2c105e55ff7af2d1b7824baed7 Mon Sep 17 00:00:00 2001
+From 4e2effe7c211dce36166866dbef1067dee326b0f Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 09:13:58 +0100
 Subject: [PATCH] octo/superwow: the FoV CVar's camera field in place of the
@@ -36,5 +36,5 @@ index a11266f22..24c5b8eba 100644
          let Projection::Perspective(p) = proj.as_ref() else {
              continue;
 -- 
-2.56.1
+2.98.0
 

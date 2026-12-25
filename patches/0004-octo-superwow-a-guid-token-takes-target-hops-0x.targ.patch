@@ -1,4 +1,4 @@
-From 2cf8c2213224d939820761643dabf885fb9c0a1c Mon Sep 17 00:00:00 2001
+From d9657b768ffa478590aed0c769b02e4424c92c24 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 12:36:50 +0100
 Subject: [PATCH] octo/superwow: a guid token takes target hops (0x...target)
@@ -9,10 +9,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 23 insertions(+), 9 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index 9c875a378..233619efb 100644
+index 46d53302c..ba1ba7724 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
-@@ -720,13 +720,18 @@ fn base_of(token: &[u8]) -> Option<(Base, usize)> {
+@@ -852,13 +852,18 @@ fn base_of(token: &[u8]) -> Option<(Base, usize)> {
          .map(|&(p, b)| (b, p.len()))
  }
  
@@ -36,7 +36,7 @@ index 9c875a378..233619efb 100644
  }
  
  /// Whether the resolver recognises the token, not whether it names a unit: `"party5"` solo is
-@@ -734,7 +739,7 @@ pub fn guid_token(token: &str) -> Option<u64> {
+@@ -866,7 +871,7 @@ pub fn guid_token(token: &str) -> Option<u64> {
  pub(crate) fn token_recognised(token: &str) -> bool {
      token.eq_ignore_ascii_case("npc")
          || base_of(token.as_bytes()).is_some()
@@ -45,7 +45,7 @@ index 9c875a378..233619efb 100644
          || (token.len() >= 5
              && has_prefix(token.as_bytes(), "mark")
              && (b'1'..=b'8').contains(&token.as_bytes()[4]))
-@@ -779,11 +784,20 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
+@@ -914,11 +919,20 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
              hops,
          };
      }
@@ -70,5 +70,5 @@ index 9c875a378..233619efb 100644
      }
      let Some((base, len)) = base_of(bytes) else {
 -- 
-2.56.1
+2.98.0
 

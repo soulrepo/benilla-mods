@@ -1,4 +1,4 @@
-From a651f7d242c90440ba8fb5e8d4dddd842cd20ef7 Mon Sep 17 00:00:00 2001
+From 0255462eecba995853cd5b1bc43cfc63d69e5595 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 09:18:05 +0100
 Subject: [PATCH] octo/superwow: nameplate and chat-bubble reach, and the mods'
@@ -101,5 +101,5 @@ index 76d39e1fe..4395dd04c 100644
              }
              // Behind the camera by a generous margin (covering tall models/mounts) skips both
 -- 
-2.56.1
+2.98.0
 

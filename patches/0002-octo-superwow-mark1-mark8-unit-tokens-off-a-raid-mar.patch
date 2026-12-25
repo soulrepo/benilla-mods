@@ -1,4 +1,4 @@
-From 900325aacd0fb3a3fd86b1c0d1752982924ce582 Mon Sep 17 00:00:00 2001
+From 62845ae799fb7c15e77c7f34bf3cc7e8182b204c Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:52:37 +0100
 Subject: [PATCH] octo/superwow: mark1-mark8 unit tokens, off a raid-mark board
@@ -12,10 +12,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 40 insertions(+), 2 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index 108066aac..cbd2abe09 100644
+index 12879f3d5..a8a71c591 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
-@@ -1476,7 +1476,7 @@ impl Model {
+@@ -1482,7 +1482,7 @@ impl Model {
      fn chained_unit(&self, token: &str) -> Option<&UnitState> {
          match parse_unit_token(token) {
              UnitTokenParse::Unit { base, hops }
@@ -38,7 +38,7 @@ index 415aaa1b1..555215037 100644
  pub(crate) use resolve::{token_flags_in, token_guid, with_live_objects, LiveGlobals};
  pub(crate) use selection_read::live_selection;
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index e2c06f96e..1915fdbe6 100644
+index bf09d1319..2476250c7 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
 @@ -229,6 +229,17 @@ pub fn resolve_unit_in(
@@ -67,7 +67,7 @@ index e2c06f96e..1915fdbe6 100644
          )
  }
  
-@@ -796,8 +808,15 @@ pub enum UnitBase {
+@@ -799,8 +811,15 @@ pub enum UnitBase {
      /// benilla-octo (SuperWoW): a unit named by its guid, `0x` and hex digits, as SuperWoW lets
      /// any unit function take one.
      Guid(u64),
@@ -83,7 +83,7 @@ index e2c06f96e..1915fdbe6 100644
  /// What `0x515970` makes of a token's text, before it reads any state.
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
  pub enum UnitTokenParse {
-@@ -839,6 +858,9 @@ pub(crate) fn token_recognised(token: &str) -> bool {
+@@ -842,6 +861,9 @@ pub(crate) fn token_recognised(token: &str) -> bool {
      token.eq_ignore_ascii_case("npc")
          || base_of(token.as_bytes()).is_some()
          || guid_token(token).is_some()
@@ -93,7 +93,7 @@ index e2c06f96e..1915fdbe6 100644
  }
  
  /// The inline base-10 parse after `party`, `partypet`, `raid` and `raidpet`, then `dec` to a
-@@ -867,6 +889,22 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
+@@ -870,6 +892,22 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
      if bytes.is_empty() {
          return UnitTokenParse::Nobody;
      }
@@ -117,5 +117,5 @@ index e2c06f96e..1915fdbe6 100644
      if let Some(guid) = guid_token(token) {
          return UnitTokenParse::Unit {
 -- 
-2.56.1
+2.98.0
 

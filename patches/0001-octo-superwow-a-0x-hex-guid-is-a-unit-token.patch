@@ -1,4 +1,4 @@
-From 561d80f59dce7d6110cdabe95b901b00f9db3190 Mon Sep 17 00:00:00 2001
+From 95de4386ea32fb9069951b25724ce006c4f5e023 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 10:05:54 +0100
 Subject: [PATCH] octo/superwow: a 0x<hex> guid is a unit token
@@ -14,10 +14,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 33 insertions(+), 2 deletions(-)
 
 diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
-index 26419af77..bc92ddc0d 100644
+index 2069d017b..12879f3d5 100644
 --- a/crates/benilla-ui/src/script/model.rs
 +++ b/crates/benilla-ui/src/script/model.rs
-@@ -1475,7 +1475,9 @@ impl Model {
+@@ -1481,7 +1481,9 @@ impl Model {
      /// a hop is the app's to push, base by base, and reads nothing here.
      fn chained_unit(&self, token: &str) -> Option<&UnitState> {
          match parse_unit_token(token) {
@@ -29,10 +29,10 @@ index 26419af77..bc92ddc0d 100644
                  self.units_by_guid.get(&guid)
              }
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index 8f3ddfa5e..ecb4c2527 100644
+index 3f4808209..bf09d1319 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
-@@ -177,6 +177,13 @@ pub fn resolve_unit_in(
+@@ -229,6 +229,13 @@ pub fn resolve_unit_in(
              objects.target_of(guid)?;
              guid
          }
@@ -46,7 +46,7 @@ index 8f3ddfa5e..ecb4c2527 100644
      };
      follow(objects, guid, hops)
  }
-@@ -410,6 +417,7 @@ fn reads_objects(base: UnitBase, hops: usize) -> bool {
+@@ -536,6 +543,7 @@ fn reads_objects(base: UnitBase, hops: usize) -> bool {
                  | UnitBase::PartyPet(_)
                  | UnitBase::RaidPet(_)
                  | UnitBase::Mouseover
@@ -54,7 +54,7 @@ index 8f3ddfa5e..ecb4c2527 100644
          )
  }
  
-@@ -656,6 +664,9 @@ pub enum UnitBase {
+@@ -788,6 +796,9 @@ pub enum UnitBase {
      PartyPet(u32),
      Raid(u32),
      RaidPet(u32),
@@ -64,7 +64,7 @@ index 8f3ddfa5e..ecb4c2527 100644
  }
  
  /// What `0x515970` makes of a token's text, before it reads any state.
-@@ -684,10 +695,21 @@ fn base_of(token: &[u8]) -> Option<(Base, usize)> {
+@@ -816,10 +827,21 @@ fn base_of(token: &[u8]) -> Option<(Base, usize)> {
          .map(|&(p, b)| (b, p.len()))
  }
  
@@ -87,7 +87,7 @@ index 8f3ddfa5e..ecb4c2527 100644
  }
  
  /// The inline base-10 parse after `party`, `partypet`, `raid` and `raidpet`, then `dec` to a
-@@ -713,6 +735,13 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
+@@ -848,6 +870,13 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
      if bytes.is_empty() {
          return UnitTokenParse::Nobody;
      }
@@ -102,5 +102,5 @@ index 8f3ddfa5e..ecb4c2527 100644
          return if token.eq_ignore_ascii_case("npc") {
              UnitTokenParse::Unit {
 -- 
-2.56.1
+2.98.0
 

@@ -1,4 +1,4 @@
-From 4ce0365f1fc19bb31338352be39fb1bb38e0337e Mon Sep 17 00:00:00 2001
+From 401b86e04393b3718b6f809e8afbafe88f1b9c75 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 20:49:45 +0100
 Subject: [PATCH] octo/superwow: a guid token names its guid while the object
@@ -41,10 +41,10 @@ index 04299fb56..1ce954510 100644
                  Some((None, held, guid)) => {
                      // A unit with no object reads the name cache by guid with a callback
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index 364bd7cf6..f9469ce64 100644
+index ae235b88c..423e907a2 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
-@@ -201,13 +201,10 @@ pub fn resolve_unit_in(
+@@ -253,13 +253,10 @@ pub fn resolve_unit_in(
              }
              guid
          }
@@ -62,7 +62,7 @@ index 364bd7cf6..f9469ce64 100644
      };
      follow(objects, guid, hops)
  }
-@@ -746,7 +743,7 @@ fn base_of(token: &[u8]) -> Option<(Base, usize)> {
+@@ -878,7 +875,7 @@ fn base_of(token: &[u8]) -> Option<(Base, usize)> {
  }
  
  /// benilla-octo (SuperWoW): a token's leading `0x<hex>` guid and the bytes after it.
@@ -72,5 +72,5 @@ index 364bd7cf6..f9469ce64 100644
      if b.len() < 3 || b[0] != b'0' || !matches!(b[1], b'x' | b'X') {
          return None;
 -- 
-2.56.1
+2.98.0
 

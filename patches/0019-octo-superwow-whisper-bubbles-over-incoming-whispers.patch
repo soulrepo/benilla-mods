@@ -1,4 +1,4 @@
-From 929825a07cefeb0f84bdc605ab7ec39ffe975de2 Mon Sep 17 00:00:00 2001
+From b3028bee74c0c54c8afdcf485ac24f2893083b87 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 12:20:39 +0000
 Subject: [PATCH] octo/superwow: whisper bubbles over incoming whispers only
@@ -64,5 +64,5 @@ index 803734a44..55b9e4604 100644
      fn speak(b: &mut Bubbles, guid: u64) {
          let line = b.next_line;
 -- 
-2.34.1
+2.98.0
 

@@ -1,4 +1,4 @@
-From b32dfe387144bc4012617ba02db12f730cb94dd5 Mon Sep 17 00:00:00 2001
+From 296f7f4d45f214e3328ef5f4332105b7a9677edc Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 12:24:23 +0100
 Subject: [PATCH] octo/superwow: SetMouseoverUnit's override of the mouseover
@@ -25,7 +25,7 @@ index 555215037..1d5e0d33e 100644
  pub(crate) use resolve::{token_flags_in, token_guid, with_live_objects, LiveGlobals};
  pub(crate) use selection_read::live_selection;
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index 1915fdbe6..6aaa0ba2c 100644
+index 2476250c7..46d53302c 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
 @@ -225,7 +225,9 @@ pub fn resolve_unit_in(
@@ -39,7 +39,7 @@ index 1915fdbe6..6aaa0ba2c 100644
              objects.target_of(guid)?;
              guid
          }
-@@ -817,6 +819,10 @@ pub enum UnitBase {
+@@ -820,6 +822,10 @@ pub enum UnitBase {
  /// app's group board writes it (the superwow mod's app half); `markN` reads it.
  pub static RAID_MARKS: std::sync::RwLock<[u64; 8]> = std::sync::RwLock::new([0; 8]);
  
@@ -51,5 +51,5 @@ index 1915fdbe6..6aaa0ba2c 100644
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
  pub enum UnitTokenParse {
 -- 
-2.56.1
+2.98.0
 

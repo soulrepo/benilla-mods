@@ -33,7 +33,7 @@ is the reference.
 | `CursorPosition`, `GetMapBoundaries`, `GetMapPositionWorldLoc` (ground z) | done |
 | `CanLootUnit`, `GetSpeed`, `GetWeaponEnchantID([unit])`, `UnitNameplate`, `TrackUnit`/`UntrackUnit` | done |
 | `CombatLogAdd` (WoWCombatLog.txt / WoWRawCombatLog.txt in benilla-config/Logs) | done |
-| Hooked stock functions: `UnitMana`/`UnitManaMax` druid mana, `GetSpellName` id, `GetActionText` kinds, `LootSlot(slot, force)`, `GetWeaponEnchantInfo(unit)`, `GetTradeSkillItemLink(i, 1)` | done |
+| Hooked stock functions: `UnitBuff`/`UnitDebuff` spell id (core patch), `UnitMana`/`UnitManaMax` druid mana, `GetSpellName` id, `GetActionText` kinds, `LootSlot(slot, force)`, `GetWeaponEnchantInfo(unit)`, `GetTradeSkillItemLink(i, 1)` | done |
 | `SetRaidTarget(unit, i, local)`, `frame:GetName(1)` | done |
 | `GetSoundDevices`, `GetNumSoundDrivers`, `GetLoadedSoundDriver`, `GetSoundDriverName` (the output devices) | done |
 | CVars `LootSparkle`, `HealingText`, `SelectionCircleStyle`, `NameplateMotion`, `BackgroundSound` | done |

@@ -1,4 +1,4 @@
-From 18e03009f44b88c2c8ccf77437b6ec81b9877478 Mon Sep 17 00:00:00 2001
+From 888c2fc57612efd7d124e5072123d0b99347f98a Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Fri, 4 Dec 2026 18:29:31 +0100
 Subject: [PATCH] octo/superwow: owner and pet token suffixes, a guid token's
@@ -11,10 +11,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 81 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-ui/src/script/unit/mod.rs b/crates/benilla-ui/src/script/unit/mod.rs
-index 015d891fd..410f6bc60 100644
+index 5d8ba1632..20b40e5cf 100644
 --- a/crates/benilla-ui/src/script/unit/mod.rs
 +++ b/crates/benilla-ui/src/script/unit/mod.rs
-@@ -620,6 +620,10 @@ pub(crate) fn view_held_with_reaction<'m>(
+@@ -621,6 +621,10 @@ pub(crate) fn view_held_with_reaction<'m>(
  
  /// Fast zero-allocation GUID lookup matching `view(lua, model, token).map_or(0, |u| u.guid)`.
  pub(crate) fn unit_guid_of(lua: &Lua, model: &Model, token: &str) -> u64 {
@@ -25,7 +25,7 @@ index 015d891fd..410f6bc60 100644
      if let UnitTokenParse::Unit { base, hops } = parse_unit_token(token) {
          if let Some(live) = resolve::live_parsed(lua, &model.unit_guids, base, hops) {
              return live.unwrap_or(0);
-@@ -631,6 +635,11 @@ pub(crate) fn unit_guid_of(lua: &Lua, model: &Model, token: &str) -> u64 {
+@@ -632,6 +636,11 @@ pub(crate) fn unit_guid_of(lua: &Lua, model: &Model, token: &str) -> u64 {
  /// Fast zero-allocation presence lookup matching `UnitExists`/`UnitIsVisible`/`UnitIsPlayer`/
  /// `UnitIsConnected`/`UnitInRaid` without constructing a full [`UnitState`].
  pub(crate) fn presence_of(lua: &Lua, model: &Model, token: &str) -> Option<(u64, UnitPresence)> {
@@ -37,7 +37,7 @@ index 015d891fd..410f6bc60 100644
      let from_state = |u: &UnitState| {
          (
              u.guid,
-@@ -732,6 +741,11 @@ fn view_as<'m>(
+@@ -733,6 +742,11 @@ fn view_as<'m>(
      thin: bool,
      need_reaction: bool,
  ) -> Option<Cow<'m, UnitState>> {
@@ -50,10 +50,10 @@ index 015d891fd..410f6bc60 100644
      let UnitTokenParse::Unit { base, hops } = parse_unit_token(token) else {
          return snapshot.map(Cow::Borrowed);
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index f9469ce64..ae9edc1a8 100644
+index 423e907a2..5e100aa6c 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
-@@ -593,9 +593,74 @@ impl UnitTokenObjects for NoObjects {
+@@ -722,9 +722,74 @@ impl UnitTokenObjects for NoObjects {
      }
  }
  
@@ -128,7 +128,7 @@ index f9469ce64..ae9edc1a8 100644
      match parse_unit_token(token) {
          UnitTokenParse::Unknown => Err(()),
          UnitTokenParse::Nobody => Ok(None),
-@@ -760,7 +825,8 @@ pub(super) fn guid_prefix(token: &str) -> Option<(u64, &[u8])> {
+@@ -892,7 +957,8 @@ pub(super) fn guid_prefix(token: &str) -> Option<(u64, &[u8])> {
  /// Whether the resolver recognises the token, not whether it names a unit: `"party5"` solo is
  /// recognised and answers nil, and only a token none of its nine compares match raises.
  pub(crate) fn token_recognised(token: &str) -> bool {
@@ -139,5 +139,5 @@ index f9469ce64..ae9edc1a8 100644
          || guid_prefix(token).is_some()
          || has_prefix(token.as_bytes(), "focus")
 -- 
-2.56.1
+2.98.0
 

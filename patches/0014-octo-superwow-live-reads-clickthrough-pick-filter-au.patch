@@ -1,4 +1,4 @@
-From c810149a103b3d295fcf5f96b3a4f150ff2075f9 Mon Sep 17 00:00:00 2001
+From fde5216dd7c96f0a7f1a4b000c174383fa698a39 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 22:05:21 +0100
 Subject: [PATCH] octo/superwow: live reads, clickthrough pick filter, autoloot
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  7 files changed, 77 insertions(+), 3 deletions(-)
 
 diff --git a/crates/benilla-app/src/script_calls.rs b/crates/benilla-app/src/script_calls.rs
-index e24383b5e..0a50792ac 100644
+index fa845fcdd..3e2e9a9d9 100644
 --- a/crates/benilla-app/src/script_calls.rs
 +++ b/crates/benilla-app/src/script_calls.rs
 @@ -1272,7 +1272,17 @@ impl CallHost for ScriptCallHost<'_, '_> {
@@ -52,10 +52,10 @@ index ed1228248..720f01087 100644
          map_setter: crate::ui_world_map::LandmarkReads<'static, 'static>,
          /// The world-state readout's rows.
 diff --git a/crates/benilla-app/src/target/hover.rs b/crates/benilla-app/src/target/hover.rs
-index 2544494e3..c18e2a918 100644
+index 1d07a3ebd..583efd735 100644
 --- a/crates/benilla-app/src/target/hover.rs
 +++ b/crates/benilla-app/src/target/hover.rs
-@@ -330,6 +330,25 @@ pub(super) struct UnitPicker<'w, 's> {
+@@ -406,6 +406,25 @@ pub(super) struct UnitPicker<'w, 's> {
      // The pick's guid and kind; the kind decides which slot of `Hovered` a hit lands in.
      units: Query<'w, 's, (&'static Guid, &'static NetEntity)>,
      scratch: Local<'s, HoverScratch>,
@@ -80,8 +80,8 @@ index 2544494e3..c18e2a918 100644
 +        && !(f.unit_flags() & UNIT_FLAG_SKINNABLE != 0 && skinning)
  }
  
- /// A pick candidate: `(unit, pass-2 priority, approximate ray distance, part mesh ids, rig slot,
-@@ -375,7 +394,9 @@ impl UnitPicker<'_, '_> {
+ /// A pick candidate: `(unit, pass-2 priority, approximate ray distance, range into
+@@ -451,7 +470,9 @@ impl UnitPicker<'_, '_> {
              meshes,
              units,
              scratch: hover_scratch,
@@ -91,7 +91,7 @@ index 2544494e3..c18e2a918 100644
  
          // ── Broad phase, then pass 1 and pass 2 ──
          let HoverScratch {
-@@ -448,6 +469,9 @@ impl UnitPicker<'_, '_> {
+@@ -526,6 +547,9 @@ impl UnitPicker<'_, '_> {
              if !target_state.is_candidate(entity, net.kind, is_self, store) {
                  continue;
              }
@@ -102,10 +102,10 @@ index 2544494e3..c18e2a918 100644
              if !children.iter().any(|c| parts.contains(c)) && worn.iter().all(Option::is_none) {
                  skinless.push(entity);
 diff --git a/crates/benilla-app/src/ui_chat/logging.rs b/crates/benilla-app/src/ui_chat/logging.rs
-index 056e9405c..118de7759 100644
+index 1c204778d..fccccf970 100644
 --- a/crates/benilla-app/src/ui_chat/logging.rs
 +++ b/crates/benilla-app/src/ui_chat/logging.rs
-@@ -124,6 +124,30 @@ impl ChatLogFiles {
+@@ -150,6 +150,30 @@ impl ChatLogFiles {
          }
      }
  
@@ -135,7 +135,7 @@ index 056e9405c..118de7759 100644
 +
      /// The chat teardown (`0x498700`): close both files and clear both flags.
      pub(crate) fn close_all(&self) {
-         let mut files = self.files();
+         self.chat_on.store(false, Ordering::Relaxed);
 diff --git a/crates/benilla-app/src/ui_loot/calls.rs b/crates/benilla-app/src/ui_loot/calls.rs
 index 16b41fe41..52acbe041 100644
 --- a/crates/benilla-app/src/ui_loot/calls.rs
@@ -169,7 +169,7 @@ index eeaf307f4..00963ad6f 100644
  
  #[cfg(test)]
 diff --git a/crates/benilla-app/src/ui_spellbook.rs b/crates/benilla-app/src/ui_spellbook.rs
-index b78725fb0..442ef106d 100644
+index bf7a42a89..f0531ec01 100644
 --- a/crates/benilla-app/src/ui_spellbook.rs
 +++ b/crates/benilla-app/src/ui_spellbook.rs
 @@ -508,9 +508,18 @@ pub(crate) fn cast_spell(cast: &mut crate::spell::ScriptCast, spell_id: u32, on_
@@ -193,5 +193,5 @@ index b78725fb0..442ef106d 100644
  mod tests {
      use super::*;
 -- 
-2.56.1
+2.98.0
 

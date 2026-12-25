@@ -1,4 +1,4 @@
-From 57c0e366f2c5230074e2ff1bd3436732c3c16d64 Mon Sep 17 00:00:00 2001
+From 2567b04e4531d1d31d3c68bda3560f7399ee3380 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:53:29 +0100
 Subject: [PATCH] octo/superwow: a zero guid token names nobody instead of
@@ -10,10 +10,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 5 insertions(+), 1 deletion(-)
 
 diff --git a/crates/benilla-ui/src/script/unit/resolve.rs b/crates/benilla-ui/src/script/unit/resolve.rs
-index eec5fc7a2..9b6cedf60 100644
+index a79d73e9b..95abc343c 100644
 --- a/crates/benilla-ui/src/script/unit/resolve.rs
 +++ b/crates/benilla-ui/src/script/unit/resolve.rs
-@@ -754,7 +754,8 @@ fn guid_prefix(token: &str) -> Option<(u64, &[u8])> {
+@@ -886,7 +886,8 @@ fn guid_prefix(token: &str) -> Option<(u64, &[u8])> {
      if digits == 0 || digits > 16 {
          return None;
      }
@@ -23,7 +23,7 @@ index eec5fc7a2..9b6cedf60 100644
      Some((guid, &b[2 + digits..]))
  }
  
-@@ -833,6 +834,9 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
+@@ -968,6 +969,9 @@ pub fn parse_unit_token(token: &str) -> UnitTokenParse {
      // benilla-octo (SuperWoW): `0x` and up to 16 hex digits is a guid token, and like any base
      // it takes `target` hops (`0xF130...target`).
      if let Some((guid, mut rest)) = guid_prefix(token) {
@@ -34,5 +34,5 @@ index eec5fc7a2..9b6cedf60 100644
          while !rest.is_empty() {
              if !has_prefix(rest, "target") {
 -- 
-2.56.1
+2.98.0
 

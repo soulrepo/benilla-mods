@@ -1,4 +1,4 @@
-From 2e6eba1dfd5994e48a01ecb7ab6cdb98cc8528dc Mon Sep 17 00:00:00 2001
+From 293496492e9da41a34433afe6edcdb2d35f7bff8 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 20:53:50 +0100
 Subject: [PATCH] octo/superwow: TrackUnit's units drawn as party dots on the
@@ -78,5 +78,5 @@ index 955761a44..38e7efb38 100644
  use bevy::math::Rect;
  use bevy::prelude::*;
 -- 
-2.56.1
+2.98.0
 

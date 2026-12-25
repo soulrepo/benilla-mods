@@ -1,0 +1,49 @@
+From 990d59a9167d60018aa847c0e81a610c348de656 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 10:11:43 +0100
+Subject: [PATCH] octo/superwow: UnitBuff and UnitDebuff end with the aura's
+ spell id
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/aura/mod.rs | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/crates/benilla-ui/src/script/aura/mod.rs b/crates/benilla-ui/src/script/aura/mod.rs
+index ed902122c..d9cf7bc2e 100644
+--- a/crates/benilla-ui/src/script/aura/mod.rs
++++ b/crates/benilla-ui/src/script/aura/mod.rs
+@@ -143,6 +143,8 @@ fn returns(lua: &Lua, a: &AuraState, with_dispel_type: bool) -> mlua::Result<Mul
+             None => Value::Nil,
+         });
+     }
++    // benilla-octo (SuperWoW): both add the aura's spell id as their last return.
++    out.push(Value::Integer(i64::from(a.spell_id)));
+     Ok(MultiValue::from_vec(out))
+ }
+ 
+@@ -481,7 +483,8 @@ mod tests {
+             .unwrap();
+         assert_eq!(icon, "Interface\\Icons\\Spell_1126");
+         assert_eq!(count, 1);
+-        assert_eq!(third, None, "UnitBuff returns two values, never a third");
++        // benilla-octo (SuperWoW): the spell id, one past the 1.12 tuple.
++        assert_eq!(third.as_deref(), Some("1126"));
+ 
+         let (icon, count, dispel, fourth) = s
+             .eval::<(String, i64, String, Option<String>)>(
+@@ -490,10 +493,7 @@ mod tests {
+             .unwrap();
+         assert_eq!(icon, "Interface\\Icons\\Spell_589");
+         assert_eq!((count, dispel.as_str()), (3, "Magic"));
+-        assert_eq!(
+-            fourth, None,
+-            "UnitDebuff returns three values, never a fourth"
+-        );
++        assert_eq!(fourth.as_deref(), Some("589"));
+ 
+         // Stock `TargetFrame.lua:287-297`'s read, verbatim.
+         assert!(s
+-- 
+2.98.0
+

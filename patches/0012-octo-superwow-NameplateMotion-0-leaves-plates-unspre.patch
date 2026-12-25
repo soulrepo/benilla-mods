@@ -1,4 +1,4 @@
-From 52c6df4243cd81d6a72d7c35151abc232fc9a46a Mon Sep 17 00:00:00 2001
+From 5026bc0375c28738b8bcb5e293634835a1ab6ccb Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 21:20:26 +0100
 Subject: [PATCH] octo/superwow: NameplateMotion 0 leaves plates unspread
@@ -36,5 +36,5 @@ index 4395dd04c..f8a55b3f0 100644
              // claim takes the snapped rect, so later plates dodge what is drawn.
              let top = device_snap(solved.min.y, scale);
 -- 
-2.56.1
+2.98.0
 

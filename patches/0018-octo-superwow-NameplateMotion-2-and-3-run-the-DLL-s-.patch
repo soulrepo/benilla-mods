@@ -1,4 +1,4 @@
-From 1050f7b6c6438608aa071b670772b59fe563cf4c Mon Sep 17 00:00:00 2001
+From 9d72acc00a480d5a7dba26ef6a93297d1e9df148 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 15:59:13 +0100
 Subject: [PATCH] octo/superwow: NameplateMotion 2 and 3 run the DLL's Smart
@@ -360,5 +360,5 @@ index 000000000..7efb06ca5
 +    }
 +}
 -- 
-2.56.1
+2.98.0
 

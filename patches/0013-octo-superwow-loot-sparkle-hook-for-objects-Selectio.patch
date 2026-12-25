@@ -1,4 +1,4 @@
-From 04666eaf1b4291bf8d544a1afc75459e7d65a9ed Mon Sep 17 00:00:00 2001
+From 0855355508f104da67224ede0aec4c2e18ec67c4 Mon Sep 17 00:00:00 2001
 From: soul <324410848+soulrepo@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 21:39:53 +0100
 Subject: [PATCH] octo/superwow: loot sparkle hook for objects,
@@ -153,5 +153,5 @@ index 4b7b83a92..7b37baa6c 100644
          color: [tint.red, tint.green, tint.blue, v.color[3]],
      }));
 -- 
-2.56.1
+2.98.0
 

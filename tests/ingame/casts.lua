@@ -80,6 +80,18 @@ test("GetPlayerBuffID", {
     end,
 })
 
+test("UnitBuff's spell id", {
+    refresh(), function() CastSpellByName("Arcane Intellect", 1) return 1 end,
+    function()
+        local found
+        for i = 1, 32 do
+            local texture, stacks, id = UnitBuff("player", i)
+            if texture and id == 10157 then found = i end
+        end
+        check("Arcane Intellect's id as UnitBuff's third return", found ~= nil)
+    end,
+})
+
 test("CREATE_CHATBUBBLE for my /say", {
     function() SetCVar("ChatBubbles", "1") end, mark(),
     function() SendChatMessage("superwow bubble test", "SAY") end,
