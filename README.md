@@ -50,3 +50,7 @@ The tests hold it to Lua's own result: each file taken must give the same record
 entries in the same `pairs` order, 20,000 damaged files included. For an installed pfQuest:
 
     PFQUEST=<AddOns folder> cargo test -p benilla-ui --lib datastore -- --include-ignored
+
+## Licence
+
+MIT, see `LICENSE`.
