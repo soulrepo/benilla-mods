@@ -413,6 +413,13 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         "GetActionText",
         lua.create_function(|lua, slot: Value| {
             let slot = crate::script::binding_abi::number_arg(lua, slot, "Usage: GetActionText(slot)")?;
+            // ClassicAPI's equipment set button answers its name alone.
+            if let Some(set) = u32::try_from(slot).ok().and_then(|s| crate::script::action::octo_slot_set(lua, s)) {
+                let name = crate::script::action::octo_set_info(lua, set).map(|(name, _)| name);
+                return Ok(MultiValue::from_vec(vec![name.map_or(Ok(Value::Nil), |n| {
+                    lua.create_string(&n).map(Value::String)
+                })?]));
+            }
             let model = lua.app_data_ref::<Model>().expect("model app_data");
             let Some(s) = u32::try_from(slot).ok().and_then(|s| model.actions.get(&s)) else {
                 return Ok(MultiValue::from_vec(vec![Value::Nil, Value::Nil, Value::Nil]));
