@@ -74,15 +74,15 @@ test("a running timed stun fires LOSS_OF_CONTROL_UPDATE once, not every frame", 
 test("a unit's combat log flags match its unit getters", {
     target_mob(),
     function()
-        local f, name, raid = __classicapi_unit_flags(UnitGUID("player"))
+        local f, name, raid = __classicapi_log_units(UnitGUID("player"))
         check_eq("me: mine, friendly, a player", f, 0x511)
         check_eq("my name", name, UnitName("player"))
         check_eq("no mark", raid, 0)
-        f, name = __classicapi_unit_flags(UnitGUID("target"))
+        f, name = __classicapi_log_units(UnitGUID("target"))
         check("my target, an outsider NPC", bit.band(f, 0x10A08) == 0x10A08, f)
         check_eq("hostile as UnitCanAttack says", bit.band(f, 0x40) ~= 0, UnitCanAttack("player", "target") == 1)
         check_eq("its name", name, UnitName("target"))
-        f, name = __classicapi_unit_flags("0xF130000000000099")
+        f, name = __classicapi_log_units("0xF130000000000099")
         check("a unit nobody knows", f == 0x80000000 and name == nil, f)
     end,
 })
