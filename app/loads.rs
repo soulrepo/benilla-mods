@@ -14,6 +14,7 @@ use benilla_ui::script::octo_mods::classicapi::loads::{
 };
 use benilla_ui::script::octo_mods::classicapi::map::{UnitWorld, UnitZone};
 use benilla_ui::script::octo_mods::classicapi::modelpane::{ItemModelNow, ObjectNow, UnitDisplayNow};
+use benilla_ui::script::octo_mods::classicapi::modelscene::{ModelFile, ModelFileNow};
 use benilla_ui::script::ScriptValue as V;
 
 use crate::net::{NetCommands, ObjectStore, SelfPlayer};
@@ -258,6 +259,9 @@ pub(crate) struct LoadsLive<'w, 's> {
     self_guid: Option<Res<'w, crate::net::SelfGuid>>,
     stores: Query<'w, 's, &'static ObjectStore>,
     items: Option<Res<'w, crate::entities::ItemDisplays>>,
+    game_objects: Option<Res<'w, crate::entities::GameObjects>>,
+    visuals: Option<Res<'w, crate::creature_anim::SpellVisuals>>,
+    spells: Option<Res<'w, crate::ui_action::Spells>>,
 }
 
 impl LoadsLive<'_, '_> {
@@ -304,11 +308,28 @@ impl LoadsLive<'_, '_> {
                 }))
             })
             || ask.answer(|q: &ItemModelNow| Some(self.item_model(q.0)))
+            || ask.answer(|q: &ModelFileNow| Some(self.model_file(&q.0)))
     }
 
     /// The stored fields of an object the client holds.
     fn held(&self, guid: u64) -> Option<&ObjectStore> {
         self.stores.get(*self.index.as_deref()?.0.get(&guid)?).ok()
+    }
+
+    fn model_file(&self, what: &ModelFile) -> Option<(String, f32)> {
+        match *what {
+            ModelFile::Display(id) => self.displays.as_deref()?.octo_file(id),
+            ModelFile::Object(id) => {
+                let gos = self.game_objects.as_deref()?;
+                Some((gos.octo_file(id)?, 1.0))
+            }
+            ModelFile::Area(spell) => {
+                let visuals = &self.visuals.as_deref()?.0;
+                let row = self.spells.as_deref()?.catalog.get(spell)?.visual;
+                let stages = visuals.stages(row).filter(|s| s.area_gate != 0)?;
+                Some((visuals.effect_path(stages.area_effect)?.to_string(), 1.0))
+            }
+        }
     }
 
     fn item_model(&self, item: u32) -> Option<(String, Option<String>)> {

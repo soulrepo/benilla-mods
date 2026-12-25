@@ -44,6 +44,7 @@ mod loothistory;
 pub(crate) use spellinfo::ClassicapiLive;
 
 pub(crate) fn build(app: &mut App) {
+    app.add_systems(Update, seat_bodies.after(crate::ui_script::UiPaint));
     app.add_systems(Update, (seat_spell_table, seat_creature_tables, seat_subclass_flags, seat_enchants, seat_map_tables, publish_spell_bonus, publish_facing));
     combatlog::build(app);
     // ClassicAPI's own embedded addon (!!!ClassicAPI: its Util, FrameXML, Menu and Settings Lua).
@@ -299,6 +300,32 @@ fn seat_subclass_flags(
         .collect();
     benilla_ui::script::octo_mods::classicapi::items::set_subclass_flags(flags);
     *done = true;
+}
+
+/// A display for each character look a script asked for.
+fn seat_bodies(
+    races: Option<Res<crate::chr_classes::ChrRaceTable>>,
+    creatures: Option<ResMut<crate::entities::Creatures>>,
+    mut done: Local<usize>,
+) {
+    use benilla_ui::script::octo_mods::classicapi::modelscene::{BODIES, FIRST_BODY};
+    let (Some(races), Some(mut creatures), Ok(bodies)) = (races, creatures, BODIES.lock()) else { return };
+    for (i, b) in bodies.iter().enumerate().skip(*done) {
+        let Some((_, file)) = races.0.names(u32::from(b[0])) else { continue };
+        let look = benilla_formats::NpcAppearance {
+            race: b[0],
+            sex: b[1],
+            skin: b[2],
+            face: b[3],
+            hair_style: b[4],
+            hair_color: b[5],
+            facial_hair: b[6],
+            equipment: [0; 10],
+            bake_name: None,
+        };
+        creatures.octo_add_body(FIRST_BODY + i as u32, file, look);
+    }
+    *done = bodies.len();
 }
 
 /// Hand `C_CreatureInfo` the client's ChrRaces (with each race's side) and ChrClasses, once.

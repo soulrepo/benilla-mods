@@ -17,6 +17,7 @@ pub mod map;
 pub mod memory;
 pub mod message_frame;
 pub mod modelpane;
+pub mod modelscene;
 pub mod more;
 pub mod newitems;
 pub mod player;
@@ -147,6 +148,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("last.lua", include_str!("lua/last.lua")),
     ("bars.lua", include_str!("lua/bars.lua")),
     ("last2.lua", include_str!("lua/last2.lua")),
+    ("modelscene.lua", include_str!("lua/modelscene.lua")),
 ];
 
 static SPELL_BONUS: std::sync::RwLock<[i32; 7]> = std::sync::RwLock::new([0; 7]);
@@ -362,6 +364,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     widgets3::install(lua)?;
     shapes::install(lua)?;
     modelpane::install(lua)?;
+    modelscene::install(lua)?;
     sound::install(lua)?;
     taxi::install(lua)?;
     tail::install(lua)?;

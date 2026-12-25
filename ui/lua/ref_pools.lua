@@ -275,10 +275,9 @@ function CreateFontStringPool(parent, layer, subLayer, template, resetFunc, capa
     return pool
 end
 
--- Model scene actors do not exist in this client; a pool of them refuses to make one.
 function CreateActorPool(parent, template, resetFunc, capacity)
     return regionPool(ObjectPoolMixin, template, function()
-        error("CreateActorPool: this client has no model scene actors", 2)
+        return parent:CreateActor(nil, template)
     end, resetFunc or ActorPool_HideAndClearModel, capacity)
 end
 

@@ -77,9 +77,9 @@ data). Local edits to the copy, to redo when updating it:
   path makes no texture of 1024 or more.
 - `ClassicAPI_DamageMeter` (the DLL's load-on-demand meter window), with `Dependencies: !!!ClassicAPI`
   added to its TOC. Its data, `C_DamageMeter`, is counted in Lua (`ui/lua/damagemeter.lua`).
-- `FrameXML/ModelScene/OctoModelScene.{lua,xml}` (new): ModelScene and Actor as intrinsic Frames
-  with their engine calls as no-ops, so `DressUpFrame.xml/.lua` load again (pfUI's dress-up skin
-  needs `DressUpFrameModelScene`); the mount preview shows an empty scene.
+- `ModelScene` and its actors are engine work here: `ui/modelscene.rs`, `ui/lua/modelscene.lua` and
+  the core's `portrait/octo_scene.rs`. The replay engine's calls (terrain, water, movers, decals,
+  overhead names, positional sounds) check their arguments and do nothing.
 - `ClassicAPI_DebugTools` and `ClassicAPI_EventTrace` (the load-on-demand tools `/dump`, `/fstack`,
   `/profiler` and `/etrace` load), with `Dependencies: !!!ClassicAPI` added to their TOCs. The
   profiler's CPU counts read 0: the DLL times calls through Lua's debug hook, which this port does

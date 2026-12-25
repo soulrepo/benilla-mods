@@ -1,0 +1,1706 @@
+From 203434c21c27a022929bc0aee2ffb5bd780138a1 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 22:33:39 +0100
+Subject: [PATCH] octo/classicapi: model scenes with actors, character looks
+ for creature displays
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/entities.rs            |  41 +-
+ crates/benilla-app/src/entities/attach/mod.rs |   2 +-
+ .../src/entities/attach/preview.rs            | 121 ++++-
+ crates/benilla-app/src/portrait/framing.rs    |   2 +-
+ crates/benilla-app/src/portrait/mod.rs        |   8 +-
+ .../benilla-app/src/portrait/octo_display.rs  |   5 +
+ crates/benilla-app/src/portrait/octo_scene.rs | 465 ++++++++++++++++++
+ crates/benilla-app/src/portrait/panes.rs      | 209 +++++++-
+ .../benilla-app/src/portrait/panes_tests.rs   |   2 +
+ crates/benilla-app/src/ui_panes.rs            |  15 +
+ crates/benilla-formats/src/creatures.rs       |  18 +
+ crates/benilla-ui/src/loader/mod.rs           |   8 +-
+ crates/benilla-ui/src/loader/octo_xml.rs      |  17 +
+ crates/benilla-ui/src/script/modelframe.rs    |  57 ++-
+ .../benilla-ui/src/widget/kinds/character.rs  |  78 ++-
+ crates/benilla-ui/src/widget/mod.rs           |   2 +-
+ crates/benilla-world/src/model_render.rs      |  15 +
+ 17 files changed, 1021 insertions(+), 44 deletions(-)
+ create mode 100644 crates/benilla-app/src/portrait/octo_scene.rs
+
+diff --git a/crates/benilla-app/src/entities.rs b/crates/benilla-app/src/entities.rs
+index 34e0a455e..0718060ff 100644
+--- a/crates/benilla-app/src/entities.rs
++++ b/crates/benilla-app/src/entities.rs
+@@ -28,7 +28,7 @@ use display::{
+ 
+ /// Attaching a visual to each net entity: skeleton, animation, character geosets and skin, fade.
+ pub(crate) mod attach;
+-use attach::{attach_entity_visuals, build_dressup_preview};
++use attach::{attach_entity_visuals, build_dressup_preview, dress_stand_ins};
+ 
+ /// Composited body skins by look, built off the main thread.
+ mod skin_composite;
+@@ -403,6 +403,38 @@ impl Creatures {
+         Some((meshes, cards))
+     }
+ 
++    /// octo/classicapi: a display of its own for a character look.
++    pub(crate) fn octo_add_body(
++        &mut self,
++        id: u32,
++        race_file: &str,
++        look: benilla_formats::NpcAppearance,
++    ) -> bool {
++        self.catalog.octo_add_body(id, race_file, look)
++    }
++
++    /// octo/classicapi: the look of a display that is a character, once it is built.
++    pub(crate) fn octo_character(&self, display_id: u32) -> Option<&benilla_formats::NpcAppearance> {
++        self.models.get(&display_id)?.npc_appearance.as_ref()
++    }
++
++    /// octo/classicapi: a display's model path and scale.
++    pub(crate) fn octo_file(&self, display_id: u32) -> Option<(String, f32)> {
++        self.catalog.model(display_id).map(|m| (m.model_path, m.scale))
++    }
++
++    /// octo/classicapi: a built display's model file and its own emitters.
++    pub(crate) fn octo_model(
++        &self,
++        display_id: u32,
++    ) -> Option<(&Handle<benilla_assets::M2Model>, &[benilla_assets::ModelEmitter])> {
++        let dm = self.models.get(&display_id)?;
++        match &dm.handle {
++            display::ModelHandle::M2(h) => Some((h, &dm.emitters)),
++            _ => None,
++        }
++    }
++
+     /// A built display's rig, for the booth to pose a fresh instance at Stand as the reference's
+     /// bake does (`0x524f60`), not the unit's live pose; a WMO display's skeleton is empty.
+     pub(crate) fn display_rig(&self, display_id: u32) -> Option<DisplayRig<'_>> {
+@@ -432,6 +464,11 @@ pub(crate) struct GameObjects {
+ }
+ 
+ impl GameObjects {
++    /// octo/classicapi: a display's model path.
++    pub(crate) fn octo_file(&self, display_id: u32) -> Option<String> {
++        self.catalog.model_path(display_id).map(str::to_string)
++    }
++
+     /// Whether this display's model is a map object (`.wmo`), `None` for a display with no path.
+     pub(crate) fn is_wmo(&self, display_id: u32) -> Option<bool> {
+         self.catalog
+@@ -751,7 +788,7 @@ impl Plugin for EntitiesPlugin {
+                 // `Update` (`attach::glue_stage`).
+                 update_display_models.in_set(DisplayBuildSet),
+                 // The dressing room's preview, assembled from the display built just above.
+-                build_dressup_preview,
++                (build_dressup_preview, dress_stand_ins).chain(),
+                 attach_entity_visuals,
+                 // A WMO GameObject's doodad props, spawned as each M2 lands.
+                 resolve_wmo_gameobject_props,
+diff --git a/crates/benilla-app/src/entities/attach/mod.rs b/crates/benilla-app/src/entities/attach/mod.rs
+index 22d54c573..778c5b214 100644
+--- a/crates/benilla-app/src/entities/attach/mod.rs
++++ b/crates/benilla-app/src/entities/attach/mod.rs
+@@ -34,7 +34,7 @@ mod merge;
+ use dress::{spawn_group, PartDress};
+ pub(super) use merge::MergedFormsCache;
+ mod preview;
+-pub(super) use preview::build_dressup_preview;
++pub(super) use preview::{build_dressup_preview, dress_stand_ins};
+ pub(crate) use preview::{equip_slot, octo_kit};
+ #[cfg(test)]
+ mod arrival_tests;
+diff --git a/crates/benilla-app/src/entities/attach/preview.rs b/crates/benilla-app/src/entities/attach/preview.rs
+index 2506b585e..a99086683 100644
+--- a/crates/benilla-app/src/entities/attach/preview.rs
++++ b/crates/benilla-app/src/entities/attach/preview.rs
+@@ -14,7 +14,8 @@ use bevy::prelude::*;
+ use crate::net::{CharPick, CharRequest};
+ use crate::portrait::{
+     BoothTwins, DressUpBake, DressUpLook, DressUpPreview, GhostKit, GlueLook, GluePetBake,
+-    GluePreview, GluePreviewBake, PetLook, PreviewBillboard, PreviewEffects, PreviewPart,
++    GluePreview, GluePreviewBake, PetLook, PortraitBillboard, PortraitEffects, PortraitPart,
++    PortraitRider, PortraitSeat, PortraitStandIn, PreviewBillboard, PreviewEffects, PreviewPart,
+     PreviewRider, SelectLook,
+ };
+ use crate::ui_guild::GuildState;
+@@ -87,6 +88,8 @@ pub(in crate::entities) struct PreviewSpec {
+     pub(in crate::entities) ranged_in_hand: bool,
+     /// octo/classicapi: [`DressUpLook::stowed`].
+     pub(in crate::entities) stowed: Option<[u8; 3]>,
++    /// octo/classicapi: an NPC's shipped atlas, in place of a composite.
++    pub(in crate::entities) baked: Option<String>,
+ }
+ 
+ /// What [`assemble`] produced: a preview bake's content, in the booth's shape.
+@@ -213,6 +216,7 @@ pub(in crate::entities) fn build_glue_preview(
+         // The select build skips the ranged slot (`0x472bfe`).
+         ranged_in_hand: false,
+         stowed: None,
++        baked: None,
+     };
+     let Some(a) = assemble(
+         &spec,
+@@ -347,6 +351,7 @@ pub(in crate::entities) fn build_dressup_preview(
+         // a ranged weapon only while ranged-drawn, so `crate::ui_dressup` leaves a worn one out.
+         ranged_in_hand: true,
+         stowed: look.stowed,
++        baked: None,
+     };
+     let Some(a) = assemble(
+         &spec,
+@@ -389,6 +394,115 @@ pub(in crate::entities) fn build_dressup_preview(
+     state.built = true;
+ }
+ 
++/// octo/classicapi: dress each stand-in whose display is a character (a guard, a look a script
++/// made up): the geosets, skin and gear of its `CreatureDisplayInfoExtra` row, which the display
++/// cache alone does not choose.
++pub(in crate::entities) fn dress_stand_ins(
++    mut commands: Commands,
++    bare: Query<(Entity, &PortraitStandIn), Without<Children>>,
++    creatures: Option<Res<Creatures>>,
++    characters: Option<Res<Characters>>,
++    mut displays: Option<ResMut<ItemDisplays>>,
++    mut glows: Option<ResMut<ItemGlows>>,
++    sections: Option<Res<SkinSections>>,
++    mut images: ResMut<Assets<Image>>,
++    mut skin_composites: ResMut<SkinComposites>,
++    asset_server: Res<AssetServer>,
++    mut mats: benilla_world::model_render::M2BatchMaterials,
++) {
++    let Some(creatures) = creatures.as_deref() else { return };
++    for (entity, stand_in) in &bare {
++        let Some(look) = creatures.octo_character(stand_in.0) else { continue };
++        let mut equipment = [CharEnumItem::default(); 19];
++        let slots = [ENUM_HELM, ENUM_SHOULDER].into_iter().chain(ENUM_BODYSLOTS);
++        for (slot, &display_id) in slots.zip(&look.equipment) {
++            equipment[slot].display_id = display_id;
++        }
++        let spec = PreviewSpec {
++            display_id: stand_in.0,
++            race: look.race,
++            sex: look.sex,
++            skin: look.skin,
++            face: look.face,
++            hair_style: look.hair_style,
++            hair_color: look.hair_color,
++            facial_hair: look.facial_hair,
++            equipment,
++            emblem: None,
++            flags: 0,
++            ranged_in_hand: false,
++            stowed: None,
++            baked: look.bake_name.clone(),
++        };
++        let Some(a) = assemble(
++            &spec,
++            &mut PreviewCtx {
++                creatures,
++                characters: characters.as_deref(),
++                displays: displays.as_deref_mut(),
++                glows: glows.as_deref_mut(),
++                sections: sections.as_deref(),
++                images: &mut images,
++                skin_composites: &mut skin_composites,
++                asset_server: &asset_server,
++                mats: &mut mats,
++            },
++        ) else {
++            continue; // a model is still loading: retry next frame
++        };
++        let here = || (Transform::default(), Visibility::Inherited);
++        commands.entity(entity).with_children(|kids| {
++            for p in a.parts {
++                kids.spawn((
++                    here(),
++                    PortraitPart {
++                        static_mesh: p.static_mesh,
++                        skinned_mesh: p.skinned_mesh,
++                        material: p.material,
++                    },
++                ));
++            }
++            for r in a.riders {
++                kids.spawn((
++                    here(),
++                    PortraitRider {
++                        static_mesh: r.mesh,
++                        material: r.material,
++                        bone: r.bone,
++                        offset: r.offset,
++                        attach: None,
++                    },
++                ));
++            }
++            for b in a.billboards {
++                kids.spawn((
++                    here(),
++                    PortraitBillboard {
++                        mesh: b.mesh,
++                        material: b.material,
++                        bone: b.bone,
++                        seat: PortraitSeat::Rider(b.offset),
++                        kind: b.kind,
++                        attach: None,
++                    },
++                ));
++            }
++            for e in a.effects {
++                kids.spawn((
++                    here(),
++                    PortraitEffects {
++                        bone: e.bone,
++                        attach: None,
++                        offset: e.offset,
++                        emitters: e.emitters,
++                        rig: e.rig,
++                    },
++                ));
++            }
++        });
++    }
++}
++
+ /// The character-select ghost's `SpellVisualKit` row, hard-coded as in the reference: `0x47280f`
+ /// loads `idmap[989]` behind the bound check at `0x4727f6`. It is `SpellVisual` 886's state kit,
+ /// spell 8326 Ghost's, which a released ghost in the world rides too (`0x5ff350`).
+@@ -577,7 +691,10 @@ fn assemble(spec: &PreviewSpec, ctx: &mut PreviewCtx<'_, '_>) -> Option<Assemble
+         hair_style: spec.hair_style,
+         hair_color: spec.hair_color,
+         facial_hair: spec.facial_hair,
+-        body: BodySkin::Composite { face: spec.face },
++        body: match &spec.baked {
++            Some(name) => BodySkin::Baked(name.clone()),
++            None => BodySkin::Composite { face: spec.face },
++        },
+     };
+     let bodyslots = ENUM_BODYSLOTS.map(|slot| equipment[slot].display_id);
+     let cloak = if flags & CHARACTER_FLAG_HIDE_CLOAK != 0 {
+diff --git a/crates/benilla-app/src/portrait/framing.rs b/crates/benilla-app/src/portrait/framing.rs
+index 7f05b1687..c2a2c3c45 100644
+--- a/crates/benilla-app/src/portrait/framing.rs
++++ b/crates/benilla-app/src/portrait/framing.rs
+@@ -151,7 +151,7 @@ impl PortraitAnchors {
+ 
+ /// A bone's bind-pose position in Bevy space: the rest skeleton is pure translations, so summing
+ /// the parent chain gives the pivot. `None` for a malformed or cyclic skeleton.
+-fn bind_bone_global(skeleton: &benilla_assets::ModelSkeleton, bone: u16) -> Option<Vec3> {
++pub(super) fn bind_bone_global(skeleton: &benilla_assets::ModelSkeleton, bone: u16) -> Option<Vec3> {
+     let mut pos = Vec3::ZERO;
+     let mut idx = usize::from(bone);
+     for _ in 0..=skeleton.joints.len() {
+diff --git a/crates/benilla-app/src/portrait/mod.rs b/crates/benilla-app/src/portrait/mod.rs
+index c9b29e92d..d9df83eeb 100644
+--- a/crates/benilla-app/src/portrait/mod.rs
++++ b/crates/benilla-app/src/portrait/mod.rs
+@@ -69,6 +69,7 @@ pub(crate) use glue_booth::{
+ };
+ mod light;
+ mod octo_display;
++mod octo_scene;
+ pub(crate) use light::{material_variant, VariantLane};
+ use light::{studio_light, BoothLight};
+ mod panes;
+@@ -771,6 +772,7 @@ impl Plugin for PortraitPlugin {
+             .init_resource::<PaneRate>()
+             .init_resource::<PaneRequests>()
+             .init_resource::<PaneDisplays>()
++            .init_resource::<octo_scene::OctoFiles>()
+             .init_resource::<octo_display::OctoDisplays>()
+             .init_resource::<panes::PaneBooths>()
+             .init_resource::<crate::ui_panes::CharacterPanes>()
+@@ -839,7 +841,7 @@ impl Plugin for PortraitPlugin {
+             // the children on it (`0x714000`); the seats' builds above wrote the bind pose.
+             .add_systems(
+                 PostUpdate,
+-                glue_booth::seat_on_stage_bones
++                (glue_booth::seat_on_stage_bones, octo_scene::seat_actors)
+                     .after(benilla_world::rig_anim::RigModelPass)
+                     .before(bevy::transform::TransformSystems::Propagate),
+             )
+@@ -857,6 +859,10 @@ impl Plugin for PortraitPlugin {
+                     // After the world's visuals (the display cache, the dressing room's
+                     // assembly, the animation driver it shares the variation roll with), the
+                     // window aspect and the portrait chain's booths.
++                    octo_scene::load_files
++                        .after(crate::ui_panes::feed_character_panes)
++                        .after(crate::entities::EntityVisualsSet)
++                        .before(panes::sync_panes),
+                     panes::sync_panes
+                         .after(crate::ui_script::UiPaint)
+                         .after(crate::entities::EntityVisualsSet)
+diff --git a/crates/benilla-app/src/portrait/octo_display.rs b/crates/benilla-app/src/portrait/octo_display.rs
+index 2716839e4..e7e2cdfd2 100644
+--- a/crates/benilla-app/src/portrait/octo_display.rs
++++ b/crates/benilla-app/src/portrait/octo_display.rs
+@@ -65,6 +65,11 @@ pub(super) fn sync(
+             return;
+         }
+         if !b.built {
++            // A character is dressed on its own (`dress_stand_ins`).
++            if creatures.as_ref().is_some_and(|c| c.octo_character(b.display).is_some()) {
++                b.built = true;
++                return;
++            }
+             let Some((parts, cards)) = creatures.and_then(|c| c.display_mirror(b.display)) else { return };
+             commands.entity(b.entity).with_children(|kids| {
+                 for part in parts {
+diff --git a/crates/benilla-app/src/portrait/octo_scene.rs b/crates/benilla-app/src/portrait/octo_scene.rs
+new file mode 100644
+index 000000000..49f49ae59
+--- /dev/null
++++ b/crates/benilla-app/src/portrait/octo_scene.rs
+@@ -0,0 +1,465 @@
++//! octo/classicapi: `ModelScene` on the pane booths. The scene pane owns the layer, the camera and
++//! the target; each actor is a pane with a root and a copy of its own on that layer, so the actors
++//! share one depth buffer. [`super::panes::sync_panes`] runs both.
++
++use std::collections::HashMap;
++use std::sync::Arc;
++
++use bevy::camera::{CameraProjection, SubCameraView};
++use bevy::math::{Affine3A, Vec3A};
++use bevy::mesh::MeshTag;
++use bevy::prelude::*;
++
++use benilla_assets::coords::{bevy_to_wow, wow_to_bevy};
++use benilla_assets::materials::WowModelMaterial;
++use benilla_assets::{m2_url, M2Model, ModelAttachment, ModelEmitter};
++use benilla_ui::widget::{FrameHandle, ModelFog, OctoActor, OctoFacts, OctoScene};
++use benilla_world::mesh_tag::{with_alpha, HIGHLIGHT_BIT};
++
++use super::booth::{BoothBillboardSpec, BoothPart, BoothTwins};
++use super::framing::{diag_to_vert, PaneUnits};
++use super::panes::{PaneBooths, PaneRequest};
++use super::Booths;
++
++/// The request of a scene that has not been drawn yet, whose actors load all the same.
++pub(super) fn unseen_request() -> PaneRequest {
++    PaneRequest {
++        rect: Rect::default(),
++        z_key: 0,
++        alpha: 1.0,
++        clip: None,
++        size_px: UVec2::splat(1),
++        units: PaneUnits {
++            px_per_unit: 1.0,
++            pos_px_per_unit: 1.0,
++            star_px_per_unit: 1.0,
++            position: Vec3::ZERO,
++            root_scale: 1.0,
++            root_pos: Vec3::ZERO,
++        },
++    }
++}
++
++// ── The camera ──────────────────────────────────────────────────────────────────────────────
++
++/// `WorldScale`: what the clips and the fog distances are divided by.
++fn world_scale(req: &PaneRequest) -> f32 {
++    req.units.root_scale.max(0.01)
++}
++
++pub(super) fn fog(fog: Option<ModelFog>, req: &PaneRequest) -> Option<ModelFog> {
++    let f = world_scale(req);
++    fog.map(|g| ModelFog { near: g.near / f, far: g.far / f, ..g })
++}
++
++/// A scene's perspective, on the part of its frame the view insets and translation leave.
++#[derive(Clone, Copy, Debug, PartialEq)]
++struct SceneProjection {
++    fovy: f32,
++    aspect: f32,
++    near: f32,
++    far: f32,
++    scale: Vec2,
++    offset: Vec2,
++}
++
++impl SceneProjection {
++    fn new(s: &OctoScene, aspect: f32, world_scale: f32) -> Option<Self> {
++        let [l, r, t, b] = s.insets;
++        let [dx, dy] = s.shift;
++        let low = Vec2::new(2.0 * (l + dx) - 1.0, 2.0 * (b + dy) - 1.0);
++        let high = Vec2::new(1.0 - 2.0 * (r - dx), 1.0 - 2.0 * (t - dy));
++        let scale = (high - low) * 0.5;
++        let near = (s.near / world_scale).max(1e-4);
++        let far = s.far / world_scale;
++        if scale.min_element() <= 0.0 || far <= near || s.fov <= 0.0 {
++            return None;
++        }
++        let aspect = aspect * scale.x / scale.y;
++        Some(Self { fovy: diag_to_vert(s.fov, aspect), aspect, near, far, scale, offset: (high + low) * 0.5 })
++    }
++}
++
++impl CameraProjection for SceneProjection {
++    fn get_clip_from_view(&self) -> Mat4 {
++        // Reversed depth, 1 at the near plane.
++        Mat4::from_translation(self.offset.extend(0.0))
++            * Mat4::from_scale(self.scale.extend(1.0))
++            * Mat4::perspective_rh(self.fovy, self.aspect, self.far, self.near)
++    }
++
++    fn get_clip_from_view_for_sub(&self, _sub_view: &SubCameraView) -> Mat4 {
++        self.get_clip_from_view()
++    }
++
++    fn update(&mut self, _width: f32, _height: f32) {}
++
++    fn far(&self) -> f32 {
++        self.far
++    }
++
++    fn get_frustum_corners(&self, z_near: f32, z_far: f32) -> [Vec3A; 8] {
++        let tan = (self.fovy * 0.5).tan();
++        let at = |z: f32, x: f32, y: f32| {
++            let half = Vec2::new(z.abs() * tan * self.aspect, z.abs() * tan);
++            let p = (Vec2::new(x, y) - self.offset) / self.scale * half;
++            Vec3A::new(p.x, p.y, z)
++        };
++        let near = [(1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0)];
++        std::array::from_fn(|i| at(if i < 4 { z_near } else { z_far }, near[i % 4].0, near[i % 4].1))
++    }
++}
++
++/// Point a scene's camera.
++pub(super) fn aim(commands: &mut Commands, camera: Entity, s: &OctoScene, req: &PaneRequest, aspect: f32) {
++    let Some(projection) = SceneProjection::new(s, aspect, world_scale(req)) else {
++        return;
++    };
++    let at = Transform::from_translation(wow_to_bevy(s.eye)).looking_to(wow_to_bevy(s.forward), wow_to_bevy(s.up));
++    commands.entity(camera).try_insert((at, Projection::custom(projection)));
++}
++
++// ── The actors ──────────────────────────────────────────────────────────────────────────────
++
++pub(super) type Batches<'w, 's> =
++    Query<'w, 's, (&'static mut MeshTag, &'static mut MeshMaterial3d<WowModelMaterial>)>;
++
++/// What an actor's booth keeps besides a pane's.
++#[derive(Default)]
++pub(super) struct ActorBooth {
++    /// The root's own place in the scene, or under the actor it hangs from.
++    own: Transform,
++    on: Option<(FrameHandle, u16)>,
++    pub(super) facts: Arc<OctoFacts>,
++    attachments: Vec<ModelAttachment>,
++    seats_wanted: bool,
++    /// The actor's own clock, which its speed and a pause act on.
++    clock: f64,
++    /// The alpha and highlight its batches carry; `None` on a fresh copy.
++    tinted: Option<(f32, bool)>,
++    visible: Option<bool>,
++    /// Each material's blend twin, and back.
++    blends: HashMap<AssetId<WowModelMaterial>, Handle<WowModelMaterial>>,
++    steadies: HashMap<AssetId<WowModelMaterial>, Handle<WowModelMaterial>>,
++}
++
++pub(super) fn speed(a: &OctoActor) -> f32 {
++    if a.paused { 0.0 } else { a.speed.max(0.0) }
++}
++
++/// `SetBaseTRS` and the turns after it (`Actor::Place`): the position scaled, the yaw, the scale,
++/// the pitch, the roll, and the point that stands there.
++fn own_place(a: &OctoActor) -> Transform {
++    let [yaw, pitch, roll] = a.turn;
++    let turn = Quat::from_axis_angle(wow_to_bevy([0.0, 0.0, 1.0]), yaw)
++        * Quat::from_axis_angle(wow_to_bevy([0.0, 1.0, 0.0]), pitch)
++        * Quat::from_axis_angle(wow_to_bevy([1.0, 0.0, 0.0]), roll);
++    let scale = a.scale.max(0.01);
++    Transform {
++        translation: wow_to_bevy(a.position) * scale - turn * (wow_to_bevy(a.center) * scale),
++        rotation: turn,
++        scale: Vec3::splat(scale),
++    }
++}
++
++impl ActorBooth {
++    /// A new copy stands in the booth.
++    pub(super) fn fresh(&mut self) {
++        self.tinted = None;
++        self.blends.clear();
++        self.steadies.clear();
++    }
++
++    /// The model the copy was made of.
++    pub(super) fn stand(&mut self, model: &M2Model, display_scale: Option<f32>) {
++        self.attachments = model.attachments.clone();
++        self.facts = Arc::new(facts(model, display_scale.unwrap_or(1.0)));
++    }
++
++    /// The actor's clock, after `dt`.
++    pub(super) fn tick(&mut self, a: &OctoActor, dt: f64) -> f64 {
++        self.clock += dt * f64::from(speed(a));
++        self.clock
++    }
++
++    /// Place the actor and give its batches its alpha and highlight.
++    pub(super) fn show(
++        &mut self,
++        commands: &mut Commands,
++        root: Entity,
++        a: &OctoActor,
++        shown: bool,
++        kit_alpha: f32,
++        spawned: bool,
++        batches: &mut Batches,
++        children: &Query<&'static Children>,
++        mats: &mut Assets<WowModelMaterial>,
++    ) {
++        self.own = own_place(a);
++        self.on = a.on;
++        self.seats_wanted = a.seats_wanted;
++        let alpha = (a.alpha * kit_alpha).clamp(0.0, 1.0);
++        // The copy's batches exist from the frame after its spawn.
++        if !spawned && self.tinted != Some((alpha, a.lit)) {
++            for e in children.iter_descendants(root) {
++                let Ok((mut tag, mut mat)) = batches.get_mut(e) else {
++                    continue;
++                };
++                let lit = if a.lit { HIGHLIGHT_BIT } else { 0 };
++                tag.0 = (with_alpha(tag.0, alpha) & !HIGHLIGHT_BIT) | lit;
++                if alpha >= 1.0 {
++                    if let Some(steady) = self.steadies.get(&mat.0.id()) {
++                        mat.0 = steady.clone();
++                    }
++                } else if let Some(blend) = self.blend(&mat.0, mats) {
++                    mat.0 = blend;
++                }
++            }
++            self.tinted = Some((alpha, a.lit));
++        }
++        let ready = self.tinted.is_some() || (alpha >= 1.0 && !a.lit);
++        let visible = shown && ready && alpha > 0.0;
++        if self.visible != Some(visible) {
++            self.visible = Some(visible);
++            let v = if visible { Visibility::Visible } else { Visibility::Hidden };
++            commands.entity(root).insert(v);
++        }
++    }
++
++    fn blend(
++        &mut self,
++        steady: &Handle<WowModelMaterial>,
++        mats: &mut Assets<WowModelMaterial>,
++    ) -> Option<Handle<WowModelMaterial>> {
++        if self.steadies.contains_key(&steady.id()) {
++            return None; // it draws the twin already
++        }
++        if let Some(twin) = self.blends.get(&steady.id()) {
++            return Some(twin.clone());
++        }
++        let twin = mats.add(benilla_world::model_render::octo_blend_twin(mats.get(steady)?)?);
++        self.blends.insert(steady.id(), twin.clone());
++        self.steadies.insert(twin.id(), steady.clone());
++        Some(twin)
++    }
++}
++
++/// A box of Bevy corners in the game's axes.
++fn wow_box(min: Vec3, max: Vec3) -> [f32; 6] {
++    let (a, b) = (bevy_to_wow(min), bevy_to_wow(max));
++    std::array::from_fn(|i| if i < 3 { a[i].min(b[i]) } else { a[i - 3].max(b[i - 3]) })
++}
++
++fn facts(model: &M2Model, scale: f32) -> OctoFacts {
++    let mut sequences = Vec::new();
++    if let Some(anims) = &model.animations {
++        for first in &anims.clips {
++            // Each id's chain once, from its first variation.
++            if anims.find(first.anim_id).is_none_or(|c| c.seq_index != first.seq_index) {
++                continue;
++            }
++            let mut next = Some(first);
++            for variation in 0..64 {
++                let Some(clip) = next else { break };
++                sequences.push((clip.anim_id, variation, wow_box(clip.bounds_min, clip.bounds_max)));
++                next = clip.variation_next.and_then(|i| anims.clips.get(i));
++            }
++        }
++    }
++    let rest = |bone| super::framing::bind_bone_global(&model.skeleton, bone).unwrap_or_default();
++    OctoFacts {
++        model_box: model.bounds.as_ref().map(|b| {
++            let ([x, y, z], [u, v, w]) = (b.bbox_min, b.bbox_max);
++            [x, y, z, u, v, w]
++        }),
++        collision: model.collision.as_ref().filter(|c| !c.positions.is_empty()).map(|c| {
++            std::array::from_fn(|i| {
++                let axis = c.positions.iter().map(|p| p[i % 3]);
++                if i < 3 { axis.fold(f32::MAX, f32::min) } else { axis.fold(f32::MIN, f32::max) }
++            })
++        }),
++        sequences,
++        attachments: model.attachments.iter().map(|a| (a.id, bevy_to_wow(rest(a.bone) + a.offset))).collect(),
++        scale,
++        radius: model.bounds.as_ref().map_or(0.0, |b| b.sphere_radius),
++    }
++}
++
++/// Where each actor stands this frame: its own place, on the attachment of the actor it hangs from
++/// (`M2::Attach`); and the attachments of those Lua asked about.
++pub(super) fn seat_actors(
++    booths: Res<Booths>,
++    panes: Res<PaneBooths>,
++    rigs: Query<&benilla_world::rig_anim::RigPose>,
++    mut places: Query<&mut Transform>,
++    mut answers: ResMut<crate::ui_panes::PaneAnswers>,
++) {
++    let root_of = |h: FrameHandle| Some(booths.0.get(panes.key(h)?)?.root);
++    let seat = |h: FrameHandle, a: &ModelAttachment| {
++        let bone = root_of(h).and_then(|r| rigs.get(r).ok()).and_then(|p| p.model.get(usize::from(a.bone)).copied());
++        let mut seat = bone.unwrap_or(Affine3A::IDENTITY);
++        seat.translation = seat.transform_point3(a.offset).into();
++        seat
++    };
++    let place = |h: FrameHandle| {
++        let mut at = Affine3A::IDENTITY;
++        let mut next = Some(h);
++        for _ in 0..8 {
++            let Some(actor) = next.and_then(|h| panes.actor(h)) else { break };
++            at = actor.own.compute_affine() * at;
++            next = None;
++            if let Some((parent, id)) = actor.on {
++                if let Some(a) = panes.actor(parent).and_then(|p| p.attachments.iter().find(|a| a.id == id)) {
++                    at = seat(parent, a) * at;
++                }
++                next = Some(parent);
++            }
++        }
++        at
++    };
++    for (h, actor) in panes.actors() {
++        let at = place(h);
++        if let Some(mut t) = root_of(h).and_then(|r| places.get_mut(r).ok()) {
++            t.set_if_neq(Transform::from_matrix(at.into()));
++        }
++        if actor.seats_wanted {
++            let seats = actor.attachments.iter().map(|a| {
++                let point = (at * seat(h, a)).translation;
++                (a.id, bevy_to_wow(point.into()))
++            });
++            answers.seats.push((h, seats.collect()));
++        }
++    }
++}
++
++// ── Model files ─────────────────────────────────────────────────────────────────────────────
++
++/// One batch of a model file.
++pub(super) struct FilePart {
++    skinned: Option<Handle<Mesh>>,
++    mesh: Handle<Mesh>,
++    material: Handle<WowModelMaterial>,
++    alpha: Option<Arc<benilla_formats::AlphaAnim>>,
++    card: Option<(u16, benilla_formats::BillboardKind)>,
++}
++
++struct FileModel {
++    handle: Handle<M2Model>,
++    parts: Option<Vec<FilePart>>,
++}
++
++/// The model files the actors show by path.
++#[derive(Resource, Default)]
++pub(super) struct OctoFiles(HashMap<Arc<str>, FileModel>);
++
++impl OctoFiles {
++    pub(super) fn parts(&self, path: &str) -> Option<&[FilePart]> {
++        self.0.get(path)?.parts.as_deref()
++    }
++
++    pub(super) fn model<'a>(&self, path: &str, m2s: &'a Assets<M2Model>) -> Option<(&'a M2Model, &'a [ModelEmitter])> {
++        let model = m2s.get(&self.0.get(path)?.handle)?;
++        Some((model, &model.emitters))
++    }
++}
++
++/// Load the files the actors name, and let go of the rest.
++pub(super) fn load_files(
++    feed: Res<crate::ui_panes::CharacterPanes>,
++    mut files: ResMut<OctoFiles>,
++    server: Option<Res<AssetServer>>,
++    m2s: Option<Res<Assets<M2Model>>>,
++    mut mats: benilla_world::model_render::M2BatchMaterials,
++    mut forms: ResMut<benilla_world::model_forms::ModelForms>,
++    mut meshes: ResMut<Assets<Mesh>>,
++) {
++    let named = || feed.rows.iter().filter_map(|p| p.octo.actor.as_ref()?.file.clone());
++    if files.0.is_empty() && named().next().is_none() {
++        return;
++    }
++    let (Some(server), Some(m2s)) = (server, m2s) else { return };
++    let named: std::collections::HashSet<Arc<str>> = named().collect();
++    files.0.retain(|path, _| named.contains(path));
++    for path in named {
++        let file = files.0.entry(path).or_insert_with_key(|p| FileModel { handle: server.load(m2_url(p)), parts: None });
++        if file.parts.is_some() {
++            continue;
++        }
++        let Some(model) = m2s.get(&file.handle) else { continue };
++        let Some(light) = mats.pieces().map(|p| p.2) else { continue };
++        forms.ensure_now_rigged(&file.handle, &model.submeshes, &mut meshes);
++        let built = forms.slices(&file.handle);
++        let parts = model.submeshes.iter().enumerate().map(|(i, s)| FilePart {
++            skinned: built.skin.and_then(|k| k.get(i)).cloned(),
++            mesh: built.stat.get(i).map(|m| m.0.clone()).unwrap_or_default(),
++            material: mats.off_world(s, s.texture.clone(), u16::try_from(i + 1).unwrap_or(u16::MAX), &light, false),
++            alpha: s.alpha_anim.clone(),
++            card: s.billboard.as_ref().map(|b| (b.bone, b.kind)),
++        });
++        file.parts = Some(parts.collect());
++    }
++}
++
++/// A file's batches as a booth builds them, its camera-facing ones as cards.
++pub(super) fn file_look(
++    parts: &[FilePart],
++    relight: &mut dyn FnMut(&Handle<WowModelMaterial>) -> Handle<WowModelMaterial>,
++) -> (Vec<BoothPart>, Vec<BoothBillboardSpec>) {
++    let (mut batches, mut cards) = (Vec::new(), Vec::new());
++    for p in parts {
++        let material = relight(&p.material);
++        match p.card {
++            Some((bone, kind)) => cards.push(BoothBillboardSpec {
++                mesh: p.mesh.clone(),
++                material,
++                bone,
++                offset: Vec3::ZERO,
++                kind,
++                twins: BoothTwins::default(),
++                mat_anim: false,
++            }),
++            None => batches.push(BoothPart {
++                skinned: p.skinned.clone(),
++                static_mesh: p.mesh.clone(),
++                material,
++                alpha_anim: p.alpha.clone(),
++                twins: BoothTwins::default(),
++                mat_anim: false,
++            }),
++        }
++    }
++    (batches, cards)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn scene() -> OctoScene {
++        OctoScene {
++            eye: [0.0; 3],
++            forward: [1.0, 0.0, 0.0],
++            up: [0.0, 0.0, 1.0],
++            fov: 0.94,
++            near: 0.2,
++            far: 100.0,
++            insets: [0.0; 4],
++            shift: [0.0; 2],
++        }
++    }
++
++    #[test]
++    fn insets_shrink_the_picture_into_the_frame() {
++        let whole = SceneProjection::new(&scene(), 1.5, 1.0).unwrap();
++        let half = SceneProjection::new(&OctoScene { insets: [0.5, 0.0, 0.0, 0.0], ..scene() }, 1.5, 1.0).unwrap();
++        let ndc = |p: &SceneProjection, v: Vec3| p.get_clip_from_view().project_point3(v);
++        let ahead = Vec3::new(0.0, 0.0, -5.0);
++        assert!(ndc(&whole, ahead).truncate().length() < 1e-6);
++        assert!((ndc(&half, ahead).x - 0.5).abs() < 1e-6);
++        assert!((half.aspect - 0.75).abs() < 1e-6);
++        // Reversed depth: the near plane is 1, the far one 0.
++        assert!((ndc(&whole, Vec3::new(0.0, 0.0, -0.2)).z - 1.0).abs() < 1e-4);
++        assert!(ndc(&whole, Vec3::new(0.0, 0.0, -100.0)).z.abs() < 1e-4);
++        assert!(SceneProjection::new(&OctoScene { insets: [0.6, 0.6, 0.0, 0.0], ..scene() }, 1.0, 1.0).is_none());
++    }
++}
+diff --git a/crates/benilla-app/src/portrait/panes.rs b/crates/benilla-app/src/portrait/panes.rs
+index 3c2348b88..0041f136e 100644
+--- a/crates/benilla-app/src/portrait/panes.rs
++++ b/crates/benilla-app/src/portrait/panes.rs
+@@ -140,6 +140,8 @@ struct PaneBooth {
+     turn: Turn,
+     /// octo/classicapi: the one-shot kits played, by serial, and when each ends.
+     shots: Vec<(u64, f64)>,
++    /// octo/classicapi: an actor of a scene, which draws on the scene's layer and camera.
++    actor: Option<super::octo_scene::ActorBooth>,
+ }
+ 
+ /// What a booth's copy was built from.
+@@ -156,10 +158,12 @@ struct Built {
+ }
+ 
+ /// A copy's subject: a unit's GUID or a creature display.
+-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++#[derive(Clone, PartialEq, Eq, Debug)]
+ enum Subject {
+     Unit(u64),
+     Display(u32),
++    /// octo/classicapi: a model file on a scene's actor.
++    File(std::sync::Arc<str>),
+ }
+ 
+ /// What the copy wears, to see a re-dress.
+@@ -169,6 +173,7 @@ enum Look {
+     Mirror(SnapKey),
+     /// The dressing room's assembly, by revision.
+     Assembled(u64),
++    File(std::sync::Arc<str>),
+ }
+ 
+ /// A display subject's stand-in entity ([`PortraitStandIn`]), built from the display cache.
+@@ -322,6 +327,7 @@ fn settle_rest(
+     turn: &mut Turn,
+     rest: benilla_ui::widget::OctoRest,
+     now: f64,
++    from: f32,
+ ) {
+     let Some(node) = turn.playing else { return };
+     let mut clip = anims.clip_at(node).and_then(|c| anims.find(c.anim_id));
+@@ -334,9 +340,9 @@ fn settle_rest(
+     if rest.variation >= 0 && own != node && Some(node) != clip.blend_node {
+         player.stop(node);
+         let repeat = if clip.looping { RepeatAnimation::Forever } else { RepeatAnimation::Never };
+-        player.start(own).set_repeat(repeat);
++        player.start(own).set_repeat(repeat).seek_to(from);
+         turn.playing = Some(own);
+-        turn.ends = Some(now + f64::from(clip.duration));
++        turn.ends = Some(now - f64::from(from) + f64::from(clip.duration));
+     }
+     if let (Some(ms), Some(active)) = (rest.frozen, turn.playing.and_then(|n| player.animation_mut(n))) {
+         active.set_speed(0.0).seek_to(ms as f32 / 1000.0);
+@@ -463,6 +469,8 @@ pub(super) struct PaneWorld<'w, 's> {
+     bake: Res<'w, DressUpBake>,
+     visuals: Option<Res<'w, crate::creature_anim::SpellVisuals>>,
+     asset_server: Option<Res<'w, AssetServer>>,
++    m2s: Option<Res<'w, Assets<benilla_assets::M2Model>>>,
++    files: Res<'w, super::octo_scene::OctoFiles>,
+ }
+ 
+ /// The render resources a pane build spends.
+@@ -504,6 +512,7 @@ pub(super) fn sync_panes(
+         &mut StandChain,
+         &benilla_world::rig_anim::SceneClock,
+     )>,
++    mut batches: super::octo_scene::Batches,
+ ) {
+     // The glue models' Stand chains, each on its stage's clock.
+     if let Some(anim_data) = render.anim_data.as_deref() {
+@@ -533,10 +542,17 @@ pub(super) fn sync_panes(
+     if new_vm {
+         state.kept.clear();
+     }
+-    let wanted = |p: &CharacterPaneFrame| !p.file || p.pending;
++    let wanted = |p: &CharacterPaneFrame| {
++        !p.file || p.pending || p.octo.scene.is_some() || p.octo.actor.is_some()
++    };
+     let keep: Vec<FrameHandle> = panes
+         .iter()
+         .filter(|p| !new_vm && wanted(p))
++        // An actor that moved to another scene starts over on its layer.
++        .filter(|p| {
++            let on = |h| state.panes.get(&h).map(|b: &PaneBooth| b.layer);
++            p.octo.actor.as_ref().is_none_or(|a| on(p.handle) == on(a.scene))
++        })
+         .map(|p| p.handle)
+         .collect();
+     let gone: Vec<FrameHandle> = state
+@@ -562,20 +578,37 @@ pub(super) fn sync_panes(
+     let now = render.time.elapsed_secs_f64();
+     let me = world.me.single().ok();
+     let mut wanted_displays: Vec<u32> = Vec::new();
+-    for pane in panes.iter().filter(|p| wanted(p)) {
+-        let Some(req) = requests.get(session, pane.handle) else {
++    // The scenes first: their actors stand on their layers.
++    let ordered = panes.iter().filter(|p| p.octo.actor.is_none())
++        .chain(panes.iter().filter(|p| p.octo.actor.is_some()));
++    let unseen = super::octo_scene::unseen_request();
++    for pane in ordered.filter(|p| wanted(p)) {
++        let actor = pane.octo.actor.as_deref();
++        let staged = pane.octo.scene.is_some() || actor.is_some();
++        let Some(req) = requests.get(session, pane.handle).filter(|_| actor.is_none()).or(staged.then_some(&unseen)) else {
+             continue; // not extracted yet: next frame
+         };
++        let stage = match actor.map(|a| state.panes.get(&a.scene)) {
++            Some(None) => continue,
++            Some(Some(b)) => booths.0.get(&b.key).map(|s| (b.layer, b.camera, b.size, s.target.clone())),
++            None => None,
++        };
++        if actor.is_some() && stage.is_none() {
++            continue;
++        }
+         if req.size_px.x == 0 || req.size_px.y == 0 {
+             continue;
+         }
+-        let size = target_size(req.size_px);
++        let size = stage.as_ref().map_or_else(|| target_size(req.size_px), |s| s.2);
+         let kept = state
+             .kept
+             .remove(&pane.handle)
+             .filter(|(s, _)| *s == size)
+             .map(|(_, image)| image);
+         let booth_pane = state.panes.entry(pane.handle).or_insert_with(|| {
++            if let Some((layer, camera, size, target)) = &stage {
++                return open_actor(&mut commands, &mut booths, pane, *layer, *camera, *size, target);
++            }
+             let layer = state.free_layers.pop().unwrap_or_else(|| {
+                 let l = PANE_LAYER_BASE + state.next_layer;
+                 state.next_layer += 1;
+@@ -595,7 +628,9 @@ pub(super) fn sync_panes(
+             continue;
+         };
+         // The target follows the pane's size.
+-        if booth_pane.size != size {
++        if booth_pane.actor.is_some() {
++            booth_pane.size = size;
++        } else if booth_pane.size != size {
+             booth_pane.size = size;
+             let image = render.images.add(new_target_image_sized(size.x, size.y));
+             if let Ok((_, _, mut target)) = cams.get_mut(booth_pane.camera) {
+@@ -605,6 +640,16 @@ pub(super) fn sync_panes(
+             booth.wake = booth.wake.max(BOOTH_SETTLE_FRAMES);
+         }
+         let aspect = size.x as f32 / size.y as f32;
++        // octo/classicapi: a scene draws its actors, through its own camera.
++        if let Some(scene) = pane.octo.scene.as_deref() {
++            booth.live = true;
++            if pane.shown && scene.near < scene.far && req.size_px != unseen.size_px {
++                super::octo_scene::aim(&mut commands, booth_pane.camera, scene, req, aspect);
++                marks.0.insert(booth_pane.key.clone(), aspect);
++                state.drawn.push(pane.handle);
++            }
++            continue;
++        }
+         // The view through the copy's camera; the target's pixels per device pixel scale the
+         // orthographic ladder of a capped target.
+         let display_aspect = render.gx.0;
+@@ -621,7 +666,9 @@ pub(super) fn sync_panes(
+         };
+ 
+         // ── The subject the latest request names ────────────────────────────────────────
+-        let subject = if pane.guid != 0 {
++        let subject = if let Some(file) = actor.and_then(|a| a.file.clone()) {
++            Some(Subject::File(file))
++        } else if pane.guid != 0 {
+             Some(Subject::Unit(pane.guid))
+         } else if pane.display != 0 {
+             Some(Subject::Display(pane.display))
+@@ -629,8 +676,8 @@ pub(super) fn sync_panes(
+             None
+         };
+         // A display subject is mirrored off a stand-in the display cache builds.
+-        let want_display = match subject {
+-            Some(Subject::Display(d)) => Some(d),
++        let want_display = match &subject {
++            Some(Subject::Display(d)) => Some(*d),
+             _ => None,
+         };
+         sync_stand_in(
+@@ -647,17 +694,24 @@ pub(super) fn sync_panes(
+         // A copy spawned this frame has no player yet: the root still holds the old one until
+         // the commands apply, so its arms wait a frame.
+         let mut spawned = false;
+-        let scene = render.lights.scene(pane.light, pane.fog);
++        // An actor is lit by its scene.
++        let lit = actor.and_then(|a| panes.iter().find(|p| p.handle == a.scene)).unwrap_or(pane);
++        let fog = match actor.and_then(|a| requests.get(session, a.scene)) {
++            Some(req) => super::octo_scene::fog(lit.fog, req),
++            None => lit.fog,
++        };
++        let scene = render.lights.scene(lit.light, fog);
+         if let Some(subject) = subject.filter(|_| pane.builds > 0) {
+             // A GUID the client holds no unit for builds nothing, and the request is spent
+             // (`0x468460` at `0x505b8d`, `0x505d30`): the old copy stays until the next one.
+             if fresh_request {
+-                if let Subject::Unit(guid) = subject {
+-                    if !world.index.0.contains_key(&guid) {
++                if let Subject::Unit(guid) = &subject {
++                    if !world.index.0.contains_key(guid) {
+                         answers.missed.push((pane.handle, pane.builds));
+                     }
+                 }
+             }
++            let missing = actor.is_some() && booth_pane.built.is_none() && pane.copy.is_some();
+             let source = resolve(&world, subject, pane.kind, me, booth_pane);
+             let current = source.as_ref().map(|s| look_key(&world, s));
+             // A one-shot kit is over once its models played their first sequence.
+@@ -671,7 +725,7 @@ pub(super) fn sync_panes(
+                 .as_ref()
+                 .is_some_and(|b| b.build == pane.builds && !b.kits.iter().eq(kits.iter().map(|k| &k.2)));
+             let stale = match (&booth_pane.built, &current) {
+-                _ if rekit => true,
++                _ if rekit || missing => true,
+                 // The copy stands for this request: a re-dress (benilla's stand-in for the stock
+                 // windows' `UNIT_MODEL_CHANGED` → `SetUnit`) or a new light rebuilds it.
+                 (Some(b), Some(look)) if b.build == pane.builds => {
+@@ -692,7 +746,12 @@ pub(super) fn sync_panes(
+                 ) {
+                     let (anchors, color) = anchors;
+                     booth_pane.view = None;
+-                    place(&mut commands, booth_pane, booth, view_of(&anchors));
++                    if let Some(a) = &mut booth_pane.actor {
++                        a.fresh();
++                        answers.facts.push((pane.handle, a.facts.clone()));
++                    } else {
++                        place(&mut commands, booth_pane, booth, view_of(&anchors));
++                    }
+                     booth_pane.built = Some(Built {
+                         build: pane.builds,
+                         look,
+@@ -719,11 +778,23 @@ pub(super) fn sync_panes(
+         else {
+             continue;
+         };
+-        let Some(copy) = pane.copy.filter(|c| c.build <= built_for) else {
++        let copy = pane.copy.filter(|c| c.build <= built_for);
++        if let (Some(a), Some(state)) = (actor, booth_pane.actor.as_mut()) {
++            let kit = booth_pane.built.as_ref().map_or(1.0, |b| b.color[3]);
++            let shown = pane.shown && copy.is_some();
++            state.show(&mut commands, booth.root, a, shown, kit, spawned, &mut batches, &world.look.children, &mut render.mats);
++        }
++        let Some(copy) = copy else {
+             continue; // the engine holds no copy (`ClearModel`): nothing at `+0x318`
+         };
+         // The root, the widget's `T(pos)·R(facing)·S(s)`, and the camera it is seen through.
+-        place(&mut commands, booth_pane, booth, view);
++        if booth_pane.actor.is_none() {
++            place(&mut commands, booth_pane, booth, view);
++        }
++        let now = match (actor, booth_pane.actor.as_mut()) {
++            (Some(a), Some(state)) => state.tick(a, render.time.delta_secs_f64()),
++            _ => now,
++        };
+         // The arms, once the copy's player is up (the frame after its spawn).
+         if let (false, Ok((mut player, anims)), Some(anim_data)) = (
+             spawned,
+@@ -745,12 +816,21 @@ pub(super) fn sync_panes(
+                 now,
+             );
+             if let Some(rest) = pane.octo.rest.filter(|r| fresh && r.anim_id == copy.arm.anim_id) {
+-                settle_rest(&mut player, anims, &mut booth_pane.turn, rest, now);
++                let from = copy.arm.offset_ms as f32 / 1000.0;
++                settle_rest(&mut player, anims, &mut booth_pane.turn, rest, now, from);
++            }
++            if let Some(a) = actor {
++                for (_, active) in player.playing_animations_mut() {
++                    active.set_speed(super::octo_scene::speed(a));
++                }
+             }
+             if let Some(serial) = finished {
+                 answers.finished.push((pane.handle, copy.build, serial));
+             }
+         }
++        if actor.is_some() {
++            continue; // the scene's camera draws it
++        }
+         marks.0.insert(booth_pane.key.clone(), aspect);
+         state.drawn.push(pane.handle);
+     }
+@@ -858,6 +938,37 @@ fn open(
+         stand_in: None,
+         turn: Turn::default(),
+         shots: Vec::new(),
++        actor: None,
++    }
++}
++
++/// octo/classicapi: an actor's root, on its scene's layer and camera.
++fn open_actor(
++    commands: &mut Commands,
++    booths: &mut Booths,
++    pane: &CharacterPaneFrame,
++    layer: usize,
++    camera: Entity,
++    size: UVec2,
++    target: &Handle<Image>,
++) -> PaneBooth {
++    let key = format!("pane:{:?}", pane.handle);
++    let layers = RenderLayers::layer(layer);
++    let name = Name::new(format!("scene actor {key}"));
++    let root = commands.spawn((name, Transform::IDENTITY, Visibility::Hidden, layers.clone())).id();
++    booths.0.insert(key.clone(), Booth::new(layers, root, target.clone()));
++    PaneBooth {
++        key,
++        name: pane.name.clone(),
++        layer,
++        camera,
++        size,
++        view: None,
++        built: None,
++        stand_in: None,
++        turn: Turn::default(),
++        shots: Vec::new(),
++        actor: Some(super::octo_scene::ActorBooth::default()),
+     }
+ }
+ 
+@@ -872,12 +983,14 @@ fn retire(
+     if let Some(booth) = booths.0.remove(&pane.key) {
+         commands.entity(booth.root).despawn();
+     }
+-    commands.entity(pane.camera).despawn();
++    if pane.actor.is_none() {
++        commands.entity(pane.camera).despawn();
++        free_layers.push(pane.layer);
++    }
+     if let Some(stand_in) = pane.stand_in {
+         commands.entity(stand_in.entity).despawn();
+     }
+     marks.0.remove(&pane.key);
+-    free_layers.push(pane.layer);
+ }
+ 
+ /// Keep a booth's stand-in on the display its subject names, rebuilding it when that changes.
+@@ -908,6 +1021,11 @@ fn sync_stand_in(
+         return;
+     };
+     // `None` while the display's model loads.
++    // octo/classicapi: a character is dressed on its own (`dress_stand_ins`).
++    if creatures.is_some_and(|c| c.octo_character(stand_in.display).is_some()) {
++        stand_in.built = true;
++        return;
++    }
+     let Some((parts, cards)) = creatures.and_then(|c| c.display_mirror(stand_in.display)) else {
+         return;
+     };
+@@ -928,6 +1046,7 @@ enum Source {
+     Mirror(Entity),
+     /// The dressing room's assembly (`DressUpModel` on the player).
+     Assembled,
++    File(std::sync::Arc<str>),
+ }
+ 
+ /// The look a subject's copy is built from; `None` for a GUID the client holds no unit for, or a
+@@ -940,6 +1059,7 @@ fn resolve(
+     pane: &PaneBooth,
+ ) -> Option<Source> {
+     match subject {
++        Subject::File(path) => world.files.parts(&path).is_some().then(|| Source::File(path)),
+         Subject::Unit(guid) => {
+             let unit = *world.index.0.get(&guid)?;
+             // The dressing room on the player wears the room's try-ons, an assembly of the
+@@ -974,6 +1094,7 @@ fn look_key(world: &PaneWorld, source: &Source) -> Look {
+             ))
+         }
+         Source::Assembled => Look::Assembled(world.bake.revision),
++        Source::File(path) => Look::File(path.clone()),
+     }
+ }
+ 
+@@ -1066,6 +1187,10 @@ fn build(
+                 grip,
+             )
+         }
++        Source::File(path) => {
++            let (parts, cards) = super::octo_scene::file_look(world.files.parts(path)?, &mut |m| relight(m, &mut ok));
++            (None, parts, Vec::new(), cards, Vec::new(), [false, false])
++        }
+         Source::Assembled => {
+             let bake = &world.bake;
+             let booth_parts: Vec<BoothPart> = bake
+@@ -1178,9 +1303,21 @@ fn build(
+         booth.wake = booth.wake.max(BOOTH_SETTLE_FRAMES);
+         return None;
+     }
+-    let rig = creatures
+-        .zip(display_id)
+-        .and_then(|(c, d)| c.display_rig(d));
++    let own = pane.actor.as_ref().and_then(|_| match source {
++        Source::File(path) => world.files.model(path, world.m2s.as_deref()?),
++        _ => {
++            let (handle, emitters) = creatures?.octo_model(display_id?)?;
++            Some((world.m2s.as_deref()?.get(handle)?, emitters))
++        }
++    });
++    let rig = match (source, own) {
++        (Source::File(_), Some((m, _))) => Some(crate::entities::DisplayRig {
++            skeleton: &m.skeleton,
++            inverse_bindposes: Some(m.inverse_bindposes.clone()),
++            animations: m.animations.as_ref(),
++        }),
++        _ => creatures.zip(display_id).and_then(|(c, d)| c.display_rig(d)),
++    };
+     commands.entity(booth.root).despawn_related::<Children>();
+     let mut booth_rig = spawn_booth_model(
+         commands,
+@@ -1210,6 +1347,18 @@ fn build(
+         &effects,
+         BoothInstance::default(),
+     );
++    if let (Some(actor), Some((model, emitters))) = (&mut pane.actor, own) {
++        actor.stand(model, display_id.and_then(|d| creatures?.model_scale(d)));
++        super::booth::spawn_booth_own_emitters(
++            commands,
++            &mut booth_rig,
++            booth.root,
++            &booth.layer,
++            render.lights.buffer(scene).as_ref(),
++            emitters,
++            benilla_world::particles::EmitClock::Host(booth.root),
++        );
++    }
+     // The spawn plays the idle the load arms, Stand variation 0 (`0x70ebd0`); the engine's first
+     // arm blends from it.
+     pane.turn = Turn {
+@@ -1291,6 +1440,18 @@ fn pane_quads(state: &PaneBooths, requests: &PaneRequests, booths: &Booths) -> V
+ }
+ 
+ impl PaneBooths {
++    pub(super) fn key(&self, h: FrameHandle) -> Option<&str> {
++        self.panes.get(&h).map(|p| p.key.as_str())
++    }
++
++    pub(super) fn actor(&self, h: FrameHandle) -> Option<&super::octo_scene::ActorBooth> {
++        self.panes.get(&h)?.actor.as_ref()
++    }
++
++    pub(super) fn actors(&self) -> impl Iterator<Item = (FrameHandle, &super::octo_scene::ActorBooth)> {
++        self.panes.iter().filter_map(|(h, p)| Some((*h, p.actor.as_ref()?)))
++    }
++
+     /// The booth key of the pane the global `name` names, for the dump instrument.
+     pub(super) fn key_named(&self, name: &str) -> Option<&str> {
+         self.panes
+diff --git a/crates/benilla-app/src/portrait/panes_tests.rs b/crates/benilla-app/src/portrait/panes_tests.rs
+index de0572990..6ab1abf7f 100644
+--- a/crates/benilla-app/src/portrait/panes_tests.rs
++++ b/crates/benilla-app/src/portrait/panes_tests.rs
+@@ -618,6 +618,7 @@ fn a_drawn_pane_composites_its_own_target_at_its_own_rect() {
+                 view: None,
+                 built: None,
+                 stand_in: None,
++                actor: None,
+                 turn: Turn::default(),
+                 shots: Vec::new(),
+             },
+@@ -682,6 +683,7 @@ impl Harness {
+             .init_resource::<PaneBooths>()
+             .init_resource::<PaneRequests>()
+             .init_resource::<PaneDisplays>()
++            .init_resource::<super::super::octo_scene::OctoFiles>()
+             .init_resource::<Booths>()
+             .init_resource::<BoothPanes>()
+             .init_resource::<crate::portrait::octo_display::OctoDisplays>()
+diff --git a/crates/benilla-app/src/ui_panes.rs b/crates/benilla-app/src/ui_panes.rs
+index adfcbc9ab..b2d299202 100644
+--- a/crates/benilla-app/src/ui_panes.rs
++++ b/crates/benilla-app/src/ui_panes.rs
+@@ -33,6 +33,9 @@ pub(crate) struct PaneAnswers {
+     pub(crate) finished: Vec<(FrameHandle, u64, u64)>,
+     /// octo/classicapi: `(pane, the animations of its copy's file)`.
+     pub(crate) anims: Vec<(FrameHandle, std::sync::Arc<[u16]>)>,
++    /// octo/classicapi: what a scene's actors show, and where their attachments are.
++    pub(crate) facts: Vec<(FrameHandle, std::sync::Arc<benilla_ui::widget::OctoFacts>)>,
++    pub(crate) seats: Vec<(FrameHandle, Vec<(u16, [f32; 3])>)>,
+ }
+ 
+ /// Hand the VM the booths' answers, then list its panes.
+@@ -49,12 +52,24 @@ pub(crate) fn feed_character_panes(
+             answers.missed.clear();
+             answers.finished.clear();
+             answers.anims.clear();
++            answers.facts.clear();
++            answers.seats.clear();
+             return;
+         };
+         let session = script.session();
+         let answers = &mut *answers;
+         // An answer for another VM's rows names a handle this one may have reissued.
+         let current = answers.session == session;
++        for (h, facts) in answers.facts.drain(..) {
++            if current {
++                script.octo_actor_facts(h, facts);
++            }
++        }
++        for (h, seats) in answers.seats.drain(..) {
++            if current {
++                script.octo_actor_seats(h, seats);
++            }
++        }
+         for (h, build) in answers.built.drain(..) {
+             if current {
+                 script.character_copy_built(h, build);
+diff --git a/crates/benilla-formats/src/creatures.rs b/crates/benilla-formats/src/creatures.rs
+index da3f25f8d..266c343e3 100644
+--- a/crates/benilla-formats/src/creatures.rs
++++ b/crates/benilla-formats/src/creatures.rs
+@@ -312,6 +312,24 @@ impl CreatureCatalog {
+         })
+     }
+ 
++    /// octo/classicapi: a display of its own for a character look: the race's own body display
++    /// (the lowest of `Character\\<race>\\<sex>`), with `look` in place of an extra row.
++    pub fn octo_add_body(&mut self, id: u32, race_file: &str, look: NpcAppearance) -> bool {
++        let sex = if look.sex == 0 { "Male" } else { "Female" };
++        let path = format!("Character\\{race_file}\\{sex}\\{race_file}{sex}.");
++        let is_body = |m: &ModelRow| {
++            m.path.get(..path.len()).is_some_and(|p| p.eq_ignore_ascii_case(&path))
++        };
++        let own = |r: &DisplayRow| r.extended_id == 0 && self.models.get(&r.model_id).is_some_and(is_body);
++        let Some(base) = self.display.iter().filter(|(_, r)| own(r)).min_by_key(|(id, _)| **id) else {
++            return false;
++        };
++        let row = DisplayRow { extended_id: id, ..base.1.clone() };
++        self.display.insert(id, row);
++        self.extra.insert(id, look);
++        true
++    }
++
+     /// Resolve an NPC display id to its model.
+     pub fn model(&self, display_id: u32) -> Option<CreatureModel> {
+         let row = self.display.get(&display_id)?;
+diff --git a/crates/benilla-ui/src/loader/mod.rs b/crates/benilla-ui/src/loader/mod.rs
+index d1b6c7c36..d6c3fe3b9 100644
+--- a/crates/benilla-ui/src/loader/mod.rs
++++ b/crates/benilla-ui/src/loader/mod.rs
+@@ -167,7 +167,9 @@ pub fn apply_template(lua: &mlua::Lua, wrapper: &Table, kind: &str, template: &s
+                     "{dbg}: '{name}' is a <{tag}> REGION template, not a frame template; its \
+                      frame-shaped content still applies, its region-only content cannot"
+                 ));
+-            } else if !tag.eq_ignore_ascii_case(kind) {
++            } else if !tag.eq_ignore_ascii_case(kind)
++                && octo_xml::frame_type_alias(tag) != Some(kind)
++            {
+                 notes.push(format!(
+                     "{dbg}: '{name}' is a <{tag}>, but a {kind} was created; the frame keeps the \
+                      kind CreateFrame was given, so the <{tag}>-only parts of the template do not \
+@@ -977,7 +979,9 @@ impl Loader<'_> {
+         };
+         self.set_xml_creating(true);
+         let octo_outer = self.octo_source(raw);
+-        let made = create.call::<Table>((el.tag.clone(), resolved_name.clone(), parent.cloned()));
++        // benilla-octo (ClassicAPI): a ModelScene is composed by ClassicAPI's CreateFrame.
++        let tag = if raw.tag.eq_ignore_ascii_case("ModelScene") { &raw.tag } else { &el.tag };
++        let made = create.call::<Table>((tag.clone(), resolved_name.clone(), parent.cloned()));
+         self.set_xml_creating(false);
+         self.model().octo_sources.xml = octo_outer;
+         let wrapper: Table = match made {
+diff --git a/crates/benilla-ui/src/loader/octo_xml.rs b/crates/benilla-ui/src/loader/octo_xml.rs
+index 55f8255b2..0b21e0c2a 100644
+--- a/crates/benilla-ui/src/loader/octo_xml.rs
++++ b/crates/benilla-ui/src/loader/octo_xml.rs
+@@ -14,6 +14,7 @@ pub(super) fn frame_type_alias(tag: &str) -> Option<&'static str> {
+         "eventbutton" | "dropdownbutton" | "eventcheckbutton" => Some("Button"),
+         "eventeditbox" => Some("EditBox"),
+         "eventscrollframe" => Some("ScrollFrame"),
++        "modelscene" => Some("PlayerModel"),
+         _ => None,
+     }
+ }
+@@ -143,6 +144,22 @@ pub(super) fn apply_widget_attrs(lua: &mlua::Lua, el: &Element, obj: &Table) {
+             call_flag(lua, obj, method, on);
+         }
+     }
++    if let Some(layer) = set("drawLayer") {
++        call_flag(lua, obj, "SetDrawLayer", layer);
++    }
++    for insets in el.children.iter().filter(|c| c.tag.eq_ignore_ascii_case("ViewInsets")) {
++        let one = |e: &Element, edge: &str| e.attr(edge).and_then(|v| v.trim().parse::<f32>().ok());
++        let edges = ["left", "right", "top", "bottom"];
++        let from = std::iter::once(insets)
++            .chain(insets.children.iter().filter(|c| {
++                c.tag.eq_ignore_ascii_case("AbsInset") || c.tag.eq_ignore_ascii_case("RelInset")
++            }))
++            .find(|e| edges.iter().any(|edge| one(e, edge).is_some()));
++        if let Some(e) = from {
++            let v = edges.map(|edge| one(e, edge).unwrap_or(0.0));
++            call_flag(lua, obj, "SetViewInsets", (v[0], v[1], v[2], v[3]));
++        }
++    }
+     if let Some(n) = set("stepsPerPage").and_then(|n| n.trim().parse::<i32>().ok()) {
+         call_flag(lua, obj, "SetStepsPerPage", n);
+     }
+diff --git a/crates/benilla-ui/src/script/modelframe.rs b/crates/benilla-ui/src/script/modelframe.rs
+index 8b769f4e6..f68f17866 100644
+--- a/crates/benilla-ui/src/script/modelframe.rs
++++ b/crates/benilla-ui/src/script/modelframe.rs
+@@ -24,7 +24,7 @@ use mlua::{Lua, MultiValue, Table, Value};
+ use super::binding_abi::{self, optional_string, usage};
+ use super::object::frame_handle_of;
+ use super::Model;
+-use crate::widget::{model_key, FrameHandle, KindState, ModelFileFacts, ModelLight, ModelState};
++use crate::widget::{model_key, FrameHandle, KindState, ModelFileFacts, ModelLight, ModelState, OctoActorEvent};
+ 
+ impl Model {
+     /// FrameXML units per layout unit, `768 · √(a²+1)` for the screen aspect `a` (`[0x832a48]`
+@@ -674,10 +674,11 @@ impl Model {
+         let Some(f) = self.arena.frame_mut(h) else {
+             return;
+         };
+-        let visible = f.effective_visible;
+         let KindState::Model(m) = &mut f.kind_state else {
+             return;
+         };
++        let actor = m.character.as_ref().is_some_and(|c| c.octo.actor.is_some());
++        let visible = f.effective_visible || actor;
+         if !visible && m.character.as_ref().is_some_and(|c| c.octo.keep) {
+             m.clear_file();
+         }
+@@ -692,6 +693,12 @@ impl Model {
+     }
+ }
+ 
++fn octo_actor_event(h: FrameHandle, what: OctoActorEvent) {
++    if let Ok(mut q) = crate::widget::OCTO_ACTOR_EVENTS.lock() {
++        q.push((h, what));
++    }
++}
++
+ impl crate::script::UiScript {
+     /// The visible character panes in the arena's registry order: what each asks the host to draw,
+     /// the paint list for their copies.
+@@ -703,15 +710,17 @@ impl crate::script::UiScript {
+             .iter()
+             .filter_map(|&h| {
+                 let f = model.arena.frame(h)?;
+-                if !f.effective_visible {
+-                    return None;
+-                }
+                 let KindState::Model(m) = &f.kind_state else {
+                     return None;
+                 };
+                 let c = m.character.as_ref()?;
++                // A scene and its actors stand while hidden too.
++                if !f.effective_visible && c.octo.scene.is_none() && c.octo.actor.is_none() {
++                    return None;
++                }
+                 Some(CharacterPaneFrame {
+                     handle: h,
++                    shown: f.effective_visible,
+                     kind: f.kind,
+                     name: f.name.clone(),
+                     guid: c.guid,
+@@ -758,18 +767,43 @@ impl crate::script::UiScript {
+         let Some(f) = model.arena.frame_mut(h) else {
+             return;
+         };
+-        if !f.effective_visible {
+-            return;
+-        }
++        let visible = f.effective_visible;
+         let KindState::Model(m) = &mut f.kind_state else {
+             return;
+         };
++        let actor = m.character.as_ref().is_some_and(|c| c.octo.actor.is_some());
++        if !visible && !actor {
++            return;
++        }
+         let built = m.character.as_mut().is_some_and(|c| c.copy_built(build));
+         if built {
+             m.path = None;
+             m.armed = None;
+             m.pending_seed = false;
+             m.icon = None;
++            if actor {
++                octo_actor_event(h, OctoActorEvent::Loaded);
++            }
++        }
++    }
++
++    /// octo/classicapi: what the host read off the model it stood on the actor `h`, given before
++    /// the copy's own answer.
++    pub fn octo_actor_facts(&mut self, h: FrameHandle, facts: std::sync::Arc<crate::widget::OctoFacts>) {
++        self.with_actor(h, |a| a.facts = Some(facts));
++    }
++
++    /// octo/classicapi: where the attachments of the actor `h` are this frame.
++    pub fn octo_actor_seats(&mut self, h: FrameHandle, seats: Vec<(u16, [f32; 3])>) {
++        self.with_actor(h, |a| a.seats = Some(std::sync::Arc::new(seats)));
++    }
++
++    fn with_actor(&mut self, h: FrameHandle, f: impl FnOnce(&mut crate::widget::OctoActor)) {
++        let mut model = self.model_mut();
++        if let Some(KindState::Model(m)) = model.arena.frame_mut(h).map(|f| &mut f.kind_state) {
++            if let Some(a) = m.character.as_mut().and_then(|c| c.octo.actor.as_mut()) {
++                f(a);
++            }
+         }
+     }
+ 
+@@ -790,6 +824,11 @@ impl crate::script::UiScript {
+         let mut model = self.model_mut();
+         if let Some(KindState::Model(m)) = model.arena.frame_mut(h).map(|f| &mut f.kind_state) {
+             if let Some(c) = &mut m.character {
++                let mine = c.octo.actor.is_some()
++                    && c.copy.is_some_and(|c| c.build == build && c.arm.serial == serial);
++                if mine {
++                    octo_actor_event(h, OctoActorEvent::Finished);
++                }
+                 c.finished(build, serial);
+             }
+         }
+@@ -920,6 +959,8 @@ impl crate::script::UiScript {
+ #[derive(Clone, Debug, PartialEq)]
+ pub struct CharacterPaneFrame {
+     pub handle: FrameHandle,
++    /// Drawn; false only for a hidden scene or actor, which keeps its model.
++    pub shown: bool,
+     pub kind: crate::widget::FrameKind,
+     /// The global name; `None` for an anonymous `CreateFrame("PlayerModel")`.
+     pub name: Option<String>,
+diff --git a/crates/benilla-ui/src/widget/kinds/character.rs b/crates/benilla-ui/src/widget/kinds/character.rs
+index 9e554c4ed..d5c04600b 100644
+--- a/crates/benilla-ui/src/widget/kinds/character.rs
++++ b/crates/benilla-ui/src/widget/kinds/character.rs
+@@ -61,8 +61,76 @@ pub struct OctoPane {
+     pub keep: bool,
+     /// The animations the copy's file has, once it stands.
+     pub anims: Option<std::sync::Arc<[u16]>>,
++    /// The pane is a `ModelScene`: it draws its actors, not a model of its own.
++    pub scene: Option<Box<OctoScene>>,
++    /// The pane is a scene's actor: it draws on the scene's booth.
++    pub actor: Option<Box<OctoActor>>,
+ }
+ 
++/// A `ModelScene`'s camera and picture (`model/Scene.cpp`), in the scene's own space.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct OctoScene {
++    pub eye: [f32; 3],
++    pub forward: [f32; 3],
++    pub up: [f32; 3],
++    /// The opening across the diagonal.
++    pub fov: f32,
++    pub near: f32,
++    pub far: f32,
++    /// Left, right, top and bottom.
++    pub insets: [f32; 4],
++    pub shift: [f32; 2],
++}
++
++/// One actor of a scene (`model/SceneActor.cpp`).
++#[derive(Clone, Debug, PartialEq)]
++pub struct OctoActor {
++    pub scene: crate::widget::FrameHandle,
++    /// A model file in place of a unit or a display.
++    pub file: Option<std::sync::Arc<str>>,
++    pub position: [f32; 3],
++    /// Yaw, pitch and roll.
++    pub turn: [f32; 3],
++    pub scale: f32,
++    /// The point of the model its position names.
++    pub center: [f32; 3],
++    pub alpha: f32,
++    pub lit: bool,
++    pub paused: bool,
++    pub speed: f32,
++    /// The actor it hangs from, and the attachment there.
++    pub on: Option<(crate::widget::FrameHandle, u16)>,
++    /// What the host answered about the model that stands.
++    pub facts: Option<std::sync::Arc<OctoFacts>>,
++    /// Where the attachments are now, kept up once asked for.
++    pub seats: Option<std::sync::Arc<Vec<(u16, [f32; 3])>>>,
++    pub seats_wanted: bool,
++}
++
++/// A model's boxes and attachments, in its own space.
++#[derive(Clone, Debug, Default, PartialEq)]
++pub struct OctoFacts {
++    pub model_box: Option<[f32; 6]>,
++    pub collision: Option<[f32; 6]>,
++    /// By animation and variation.
++    pub sequences: Vec<(u16, u16, [f32; 6])>,
++    pub attachments: Vec<(u16, [f32; 3])>,
++    /// The display's own scale.
++    pub scale: f32,
++    /// The bounding sphere's.
++    pub radius: f32,
++}
++
++/// What happened to the actors' models since Lua last asked.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum OctoActorEvent {
++    Loaded,
++    Finished,
++}
++
++pub static OCTO_ACTOR_EVENTS: std::sync::Mutex<Vec<(crate::widget::FrameHandle, OctoActorEvent)>> =
++    std::sync::Mutex::new(Vec::new());
++
+ /// The animation a pane plays until it loads a new model.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub struct OctoRest {
+@@ -76,6 +144,9 @@ impl CharacterPane {
+     /// The show hook's build. A pane that kept its model has nothing to build; its booth went with
+     /// the hide here, so the copy is made again as it was.
+     pub fn octo_show(&mut self, file: bool) {
++        if self.octo.actor.is_some() {
++            return; // built whether it shows or not
++        }
+         if !self.octo.keep || (self.copy.is_none() && !file) {
+             return self.request_build();
+         }
+@@ -152,7 +223,7 @@ impl CharacterPane {
+     /// The subject a build reads: a stored GUID, else a stored display; `None` builds nothing
+     /// (`0x505d1d`, `0x505d51`).
+     pub fn has_subject(&self) -> bool {
+-        self.guid != 0 || self.display != 0
++        self.guid != 0 || self.display != 0 || self.octo.actor.as_ref().is_some_and(|a| a.file.is_some())
+     }
+ 
+     /// Ask the host for a fresh copy of the subject, as a builder call on a visible pane does. A
+@@ -224,6 +295,9 @@ impl CharacterPane {
+         self.octo.rest = None;
+             self.octo.kits.clear();
+         self.octo.anims = None;
++        if let Some(a) = &mut self.octo.actor {
++            (a.facts, a.seats) = (None, None);
++        }
+     }
+ 
+     /// `SetCamera(idx)` on the copy (`0x76cec0` with the model resident): installed on the copy
+@@ -381,7 +455,7 @@ impl super::ModelState {
+     /// The hide hook (`0x505ce0`): slot 36 with null releases whatever `+0x318` holds, a file
+     /// included (`0x505ce7`); the stored subject stays for the next show.
+     pub fn release_on_hide(&mut self) {
+-        if self.character.as_ref().is_some_and(|c| !c.octo.keep) {
++        if self.character.as_ref().is_some_and(|c| !c.octo.keep && c.octo.actor.is_none()) {
+             self.clear_file();
+         }
+     }
+diff --git a/crates/benilla-ui/src/widget/mod.rs b/crates/benilla-ui/src/widget/mod.rs
+index 2c0af379b..2b6308b30 100644
+--- a/crates/benilla-ui/src/widget/mod.rs
++++ b/crates/benilla-ui/src/widget/mod.rs
+@@ -143,7 +143,7 @@ pub use kinds::{
+     ColorSelectState, CopyCamera, EditAction, EditBoxState, EditOutcome, EditUnit, FrameKind,
+     InsertMode, InstalledCamera, KindState, KindUpdate, MessageFrameState, MessageLine, MinimapArt,
+     MinimapArtSlot, MinimapState, MinimapStatics, ModelFileFacts, ModelFog, ModelLight,
+-    ModelPlayHead, ModelState, OctoPane, OctoRest, PaneArm, PaneCopy, RegionKind, ScrollFrameState,
++    ModelPlayHead, ModelState, OctoActor, OctoActorEvent, OctoFacts, OctoPane, OctoRest, OctoScene, OCTO_ACTOR_EVENTS, PaneArm, PaneCopy, RegionKind, ScrollFrameState,
+     ScrollingMessageState, SequenceFacts, ShownWrites, SliderState, StatusBarState, TooltipAnchor,
+     TooltipState, Viewport, ANIM_SHUFFLE_LEFT, ANIM_SHUFFLE_RIGHT, ANIM_STAND, MINIMAP_ARROW_SCALE,
+     MINIMAP_DEFAULT_ARROW_MODEL, MINIMAP_DEFAULT_MASK, MINIMAP_DEFAULT_PLAYER_MODEL,
+diff --git a/crates/benilla-world/src/model_render.rs b/crates/benilla-world/src/model_render.rs
+index 258f682fb..a5d8dc5d2 100644
+--- a/crates/benilla-world/src/model_render.rs
++++ b/crates/benilla-world/src/model_render.rs
+@@ -369,6 +369,21 @@ pub fn model_material(
+     handle
+ }
+ 
++/// octo/classicapi: the blend twin of a built material, which an actor of a `ModelScene` draws with
++/// while its alpha is below 1; `None` for one that blends already.
++pub fn octo_blend_twin(m: &WowModelMaterial) -> Option<WowModelMaterial> {
++    if matches!(m.base.alpha_mode, AlphaMode::Blend) {
++        return None;
++    }
++    let mut twin = m.clone();
++    let cutout = matches!(m.base.alpha_mode, AlphaMode::Mask(_));
++    twin.base.alpha_mode = AlphaMode::Blend;
++    twin.extension.model_flags.y = 1.0;
++    let marks = m.extension.clutter_fade.z as u16 & !(1 << 3);
++    twin.extension.clutter_fade.z = f32::from(marks | (u16::from(cutout) * TWIN_CUTOUT_MARKER));
++    Some(twin)
++}
++
+ /// `clutter_fade.z` marker bit 9: this material is a depth-prime twin ([`zfill_material`]).
+ pub(crate) const ZFILL_MARKER: u16 = 1 << 9;
+ 
+-- 
+2.98.0
+

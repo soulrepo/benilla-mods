@@ -167,8 +167,6 @@ FrameXML\MinimalTab.lua
 FrameXML\MinimalTab.xml
 FrameXML\ScriptErrorsFrame.lua
 FrameXML\ScriptErrorsFrame.xml
-FrameXML\ModelScene\OctoModelScene.lua
-FrameXML\ModelScene\OctoModelScene.xml
 FrameXML\ModelScene\CameraRegistry.lua
 FrameXML\ModelScene\CameraBaseMixin.lua
 FrameXML\ModelScene\OrbitCameraMixin.lua
@@ -182,7 +180,6 @@ FrameXML\ModelScene\ModelSceneActorMixin.lua
 FrameXML\ModelScene\ModelSceneActorMixin.xml
 FrameXML\ModelScene\ModelSceneControlFrame.lua
 FrameXML\ModelScene\ModelSceneControlFrame.xml
-# benilla-octo: ModelScene is an empty Frame here (OctoModelScene.xml)
 FrameXML\DressUpFrame.xml
 FrameXML\DressUpFrame.lua
 FrameXML\ChatFrame.lua

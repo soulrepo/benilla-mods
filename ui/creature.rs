@@ -27,6 +27,10 @@ pub fn set_tables(races: Vec<Race>, classes: Vec<Class>) {
     let _ = TABLES.set((races, classes));
 }
 
+pub fn has_race(id: u32) -> bool {
+    TABLES.get().is_some_and(|t| t.0.iter().any(|r| r.id == id))
+}
+
 fn id_of(v: &Value) -> Option<u32> {
     match v {
         Value::Integer(i) => u32::try_from(*i).ok(),
