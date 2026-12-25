@@ -35,6 +35,8 @@ pub mod shapes;
 pub mod talents;
 pub mod sound;
 pub mod last;
+pub mod players;
+pub mod prof;
 pub mod tail;
 pub mod taxi;
 pub mod console;
@@ -142,6 +144,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("late2.lua", include_str!("lua/late2.lua")),
     ("tail.lua", include_str!("lua/tail.lua")),
     ("last.lua", include_str!("lua/last.lua")),
+    ("last2.lua", include_str!("lua/last2.lua")),
 ];
 
 static SPELL_BONUS: std::sync::RwLock<[i32; 7]> = std::sync::RwLock::new([0; 7]);
@@ -169,7 +172,7 @@ pub fn set_spell_bonus(bonus: [i32; 7]) {
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     crate::script::glue::octo_add_events(&[
-        "AUCTION_MULTISELL_START", "AUCTION_MULTISELL_UPDATE", "AUCTION_MULTISELL_FAILURE",
+        "PLAYER_AVG_ITEM_LEVEL_UPDATE", "TRADE_SKILL_FILTER_UPDATE", "AUCTION_MULTISELL_START", "AUCTION_MULTISELL_UPDATE", "AUCTION_MULTISELL_FAILURE",
         "FACTION_STANDING_CHANGED", "PLAYER_LEVEL_CHANGED", "SOUNDKIT_FINISHED",
         "PVP_TIMER_UPDATE", "SELF_RES_SPELL_CHANGED", "PLAYER_STARTED_TURNING", "PLAYER_STOPPED_TURNING",
         "COMBO_TARGET_CHANGED", "DYNAMIC_GOSSIP_POI_UPDATED", "LEARNED_SPELL_IN_SKILL_LINE",
@@ -356,6 +359,8 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     taxi::install(lua)?;
     tail::install(lua)?;
     last::install(lua)?;
+    players::install(lua)?;
+    prof::install(lua)?;
     console::install(lua)?;
     // __classicapi_propagate_motion(frame, on): the core's motion propagation set.
     g.set(
@@ -528,6 +533,19 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     // `...` in a file's main chunk: the addon's folder name and its private table, the pair a
     // later client hands each file of an addon. Outside an addon's load, nothing.
     let private: mlua::Table = lua.create_table()?;
+    // __classicapi_addon_table(name): that table of a loaded addon.
+    let tables = private.clone();
+    g.set(
+        "__classicapi_addon_table",
+        lua.create_function(move |lua, name: String| match tables.raw_get::<Value>(name.as_str())? {
+            Value::Table(t) => Ok(t),
+            _ => {
+                let t = lua.create_table()?;
+                tables.raw_set(name, t.clone())?;
+                Ok(t)
+            }
+        })?,
+    )?;
     g.set(
         "__benilla_dots",
         lua.create_function(move |lua, ()| {

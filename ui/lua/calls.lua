@@ -45,7 +45,7 @@ end
 local function container(fn)
     local c = {}
     local _, _, address = string.find(plain_tostring(c), ": *(.+)$")
-    FUNC[c] = { fn = fn, address = address }
+    FUNC[c] = { fn = fn, address = address, owner = __classicapi_prof_owner and __classicapi_prof_owner() or 0 }
     return setmetatable(c, container_mt)
 end
 ns("C_FunctionContainers").CreateCallback = function(func)
@@ -109,8 +109,16 @@ local function listen(r)
                         if fn and (e.frame ~= nil) == (frames == 1)
                             and ((with_unit == 0 and e.unit == nil) or (with_unit == 1 and e.unit == unit)) then
                             local owner = e.frame
-                            xpcall(function() fn(owner, unpack(args, 1, n)) end,
-                                function(err) return geterrorhandler()(err) end)
+                            local function run()
+                                xpcall(function() fn(owner, unpack(args, 1, n)) end,
+                                    function(err) return geterrorhandler()(err) end)
+                            end
+                            -- An addon's callback counts as that addon's time.
+                            if FUNC[e.c].owner ~= 0 then
+                                __classicapi_prof_run(FUNC[e.c].owner, run)
+                            else
+                                run()
+                            end
                         end
                     end
                 end

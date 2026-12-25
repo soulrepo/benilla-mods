@@ -961,6 +961,7 @@ mod tests {
             areas,
             area_order: vec![14],
             read: Box::new(|_| None),
+            decode: Box::new(|_| None),
             exists: Box::new(|p| p.eq_ignore_ascii_case("Interface\\WorldMap\\Durotar\\Durotar1.blp")),
             maps,
             triggers: vec![TriggerRow { id: 2, map_id: 1, pos: [300.0, -4500.0, 10.0], radius: 5.0, size: [0.0; 3], yaw: 0.0 }],

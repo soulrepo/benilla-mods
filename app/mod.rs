@@ -14,6 +14,7 @@ mod combatfile;
 mod combatlog;
 mod late;
 mod last;
+mod players;
 mod tail;
 mod loads;
 mod loot;
@@ -59,6 +60,7 @@ pub(crate) fn build(app: &mut App) {
     late::build(app);
     tail::build(app);
     last::build(app);
+    players::build(app);
     loot::build(app);
     options::build(app);
     app.init_resource::<soft::SoftTargets>();

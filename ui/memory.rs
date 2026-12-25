@@ -20,7 +20,7 @@ const USAGE: &str = "Usage: GetAddOnMemoryUsage(index or \"name\")";
 struct Usage(HashMap<String, usize>);
 
 /// The addon a source belongs to: its own path's, else that of the chunk that compiled it.
-fn owners(model: &Model, lua: &Lua) -> Vec<Option<String>> {
+pub(super) fn owners(model: &Model, lua: &Lua) -> Vec<Option<String>> {
     let (names, parents) = lua.octo_heap(|heap| {
         let n = heap.sources.len() as u32;
         let names: Vec<Option<String>> =

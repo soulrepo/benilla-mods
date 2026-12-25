@@ -522,34 +522,6 @@ IsModifierKeyDown = IsModifierKeyDown or function()
     return (IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown()) and true or false
 end
 
-UpdateAddOnCPUUsage = UpdateAddOnCPUUsage or function() end
-GetAddOnCPUUsage = GetAddOnCPUUsage or function() return 0 end
-
--- Script profiling (profile/Cpu.cpp, ScriptTime.cpp, FrameTime.cpp). Deviation: the DLL times
--- every call through Lua 5.0's debug hook while the `scriptProfile` cvar is 1; this port has no
--- hook, so every count reads as profiling off does there, 0 (the event signal count too, which
--- the DLL keeps either way). ClassicAPI_DebugTools' profiler reads that as "profiling off".
-GetFunctionCPUUsage = GetFunctionCPUUsage or function(fn, includeSubroutines)
-    if type(fn) ~= "function" then
-        error("Usage: GetFunctionCPUUsage(function[, includeSubroutines])", 2)
-    end
-    return 0, 0
-end
-GetFrameCPUUsage = GetFrameCPUUsage or function(frame, includeChildren)
-    if type(frame) ~= "table" then error("Usage: GetFrameCPUUsage(frame[, includeChildren])", 2) end
-    if type(frame.GetObjectType) ~= "function" then
-        error("GetFrameCPUUsage(): Couldn't find 'this' in frame object", 2)
-    end
-    local t = frame:GetObjectType()
-    if t == "Texture" or t == "FontString" or t == "Font" then
-        error("GetFrameCPUUsage(): Wrong object type, expected frame", 2)
-    end
-    return 0, 0
-end
-GetScriptCPUUsage = GetScriptCPUUsage or function() return 0 end
-GetEventCPUUsage = GetEventCPUUsage or function() return 0, 0 end
-ResetCPUUsage = ResetCPUUsage or function() end
-
 -- A Slider's thumb has a place others can anchor to (pfUI skins a scroll bar by anchoring its
 -- own knob to the thumb). benilla draws the thumb where the value puts it but gives the region no
 -- points, so each slider whose thumb was asked for gets its thumb's points kept in step with the

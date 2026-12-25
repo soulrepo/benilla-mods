@@ -277,6 +277,9 @@ impl LoadsLive<'_, '_> {
             || ask.answer(|q: &CreatureDisplayNow| {
                 Some(self.records.names.as_deref()?.creature_record(q.0).map(|r| r.display_id))
             })
+            || ask.answer(|q: &benilla_ui::script::octo_mods::classicapi::prof::DisplayKnown| {
+                Some(self.displays.as_deref()?.resolves_model(q.0))
+            })
             || ask.answer(|_: &MyBodyNow| Some(self.body()))
             || ask.answer(|_: &MapNow| Some(self.map.as_deref().map(|m| m.0)))
             || ask.answer(|q: &UnitZone| {

@@ -37,6 +37,8 @@ if timed then
     runCurrent = function() timed("C_Timer", curCb, curHandle) end
 end
 
+local function runProtected() xpcall(runCurrent, onError) end
+
 local function arm(seconds, callback, iterations)
     if type(callback) ~= "function" then
         error("Usage: C_Timer.After(seconds, callback)", 3)
@@ -64,6 +66,7 @@ local function arm(seconds, callback, iterations)
             born = ticking,
         }
     end
+    t.owner = __classicapi_prof_owner and __classicapi_prof_owner() or 0
     count = count + 1
     pending[count] = t
     if fireAt < nextFireAt then
@@ -111,7 +114,11 @@ tick = function()
             -- the error handler runs where the callback failed, so it sees the callback's stack
             local prevCb, prevH = curCb, curHandle
             curCb, curHandle = t.callback, t.handle
-            xpcall(runCurrent, onError)
+            if t.owner ~= 0 then
+                __classicapi_prof_run(t.owner, runProtected)
+            else
+                xpcall(runCurrent, onError)
+            end
             curCb, curHandle = prevCb, prevH
             if t.left then t.left = t.left - 1 end
             if t.cancelled or (t.left and t.left <= 0) or not t.handle then

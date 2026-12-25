@@ -318,7 +318,7 @@ do
         { "CameraKeepCharacterCentered", "1" },
         { "CameraReduceUnexpectedMovement", "0" },
         { "ShakeStrengthUI", "1.000000" },
-        { "SoftTargetEnemy", "0" },
+        { "SoftTargetEnemy", "1" },
         { "SoftTargetEnemyArc", "2" },
         { "SoftTargetEnemyRange", "45" },
         { "SoftTargetForce", "1" },
@@ -601,14 +601,6 @@ do
     end
 end
 
--- C_PlayerCache.IsEnabled / SetEnabled (remember players across sessions): kept, on.
-do
-    local P = ns("C_PlayerCache")
-    local on = true
-    P.IsEnabled = P.IsEnabled or function() return on end
-    P.SetEnabled = P.SetEnabled or function(v) on = v and true or false end
-end
-
 -- C_DamageMeter is damagemeter.lua.
 
 -- Slider: later clients' enable state and step-on-drag.
@@ -753,14 +745,6 @@ do
         return name, title, notes, loadable and true or false, reason, security or "INSECURE", false
     end
 
-    local P = ns("C_AddOnProfiler")
-    P.IsEnabled = P.IsEnabled or function() return false end
-    P.GetAddOnMetric = P.GetAddOnMetric or function() return 0 end
-    P.GetApplicationMetric = P.GetApplicationMetric or function() return 0 end
-    P.GetOverallMetric = P.GetOverallMetric or function() return 0 end
-    -- No per-addon script timing here, so the profiler reports itself off and every metric 0.
-    P.GetTopKAddOnsForMetric = P.GetTopKAddOnsForMetric or function() return {} end
-    P.GetTicksPerSecond = P.GetTicksPerSecond or function() return 1000000 end
     Enum = Enum or {}
     Enum.AddOnProfilerMetric = Enum.AddOnProfilerMetric or { SessionAverageTime = 0,
         RecentAverageTime = 1, EncounterAverageTime = 2, LastTime = 3, PeakTime = 4,

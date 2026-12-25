@@ -259,6 +259,22 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
             Ok(id != 0 && crate::script::live::ask(lua, &PlayerCachedNow(id)).unwrap_or(false))
         })?,
     )?;
+    // __classicapi_player_request(guid): the same, owing no event.
+    g.set(
+        "__classicapi_player_request",
+        lua.create_function(|lua, v: Value| {
+            let id = load_id(&v);
+            if id == 0 || crate::script::live::ask(lua, &PlayerCachedNow(id)) != Some(false) {
+                return Ok(());
+            }
+            if let Ok(mut w) = PLAYER_WANT.lock() {
+                if !w.iter().any(|e| e.0 == id) {
+                    w.push((id, 0));
+                }
+            }
+            Ok(())
+        })?,
+    )?;
     player_info.set(
         "RequestLoadPlayerDataByGUID",
         lua.create_function(|_, v: Value| {

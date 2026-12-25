@@ -358,6 +358,7 @@ local function group_fighting()
     end
     return false
 end
+function __classicapi_in_encounter() return enc ~= nil end
 local encounterWatch = CreateFrame("Frame")
 encounterWatch:SetScript("OnUpdate", function()
     if not enc then return end

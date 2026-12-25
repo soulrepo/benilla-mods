@@ -1,0 +1,1755 @@
+From 43033167309c336fe4e79dc5e23ceef379b171df Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 18:07:43 +0100
+Subject: [PATCH] octo/classicapi: script and addon timing, portraits by
+ creature display, remembered players and TOC conditions
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/local_state.rs         |   8 +
+ crates/benilla-app/src/names.rs               |  25 +-
+ .../benilla-app/src/portrait/loading_tests.rs |   1 +
+ crates/benilla-app/src/portrait/mod.rs        |  18 +-
+ .../benilla-app/src/portrait/octo_display.rs  |  86 ++++++
+ crates/benilla-app/src/portrait/panes.rs      |   2 +
+ .../benilla-app/src/portrait/panes_tests.rs   |   1 +
+ crates/benilla-app/src/ui_script/addons.rs    |  25 +-
+ crates/benilla-lua/src/heap.rs                |  16 ++
+ crates/benilla-lua/src/lib.rs                 |   1 +
+ crates/benilla-lua/src/octo_cpu.rs            | 193 +++++++++++++
+ crates/benilla-lua/src/vm.rs                  |  74 ++++-
+ crates/benilla-mlua/src/lib.rs                |  27 ++
+ crates/benilla-ui/src/lib.rs                  |   1 +
+ crates/benilla-ui/src/loader/mod.rs           |  17 +-
+ crates/benilla-ui/src/octo_toc.rs             | 242 +++++++++++++++++
+ crates/benilla-ui/src/script/addon.rs         |  38 ++-
+ crates/benilla-ui/src/script/addon_gate.rs    |  10 +
+ crates/benilla-ui/src/script/event.rs         |  19 +-
+ crates/benilla-ui/src/script/glue_addons.rs   |   1 +
+ crates/benilla-ui/src/script/mod.rs           |   1 +
+ crates/benilla-ui/src/script/model.rs         |   4 +
+ crates/benilla-ui/src/script/octo_prof.rs     | 254 ++++++++++++++++++
+ crates/benilla-ui/src/script/region.rs        |   9 +
+ crates/benilla-ui/src/script/stdlib.rs        |   1 +
+ crates/benilla-ui/src/script/tick.rs          |   3 +-
+ crates/benilla-ui/src/toc.rs                  |   8 +
+ 27 files changed, 1063 insertions(+), 22 deletions(-)
+ create mode 100644 crates/benilla-app/src/portrait/octo_display.rs
+ create mode 100644 crates/benilla-lua/src/octo_cpu.rs
+ create mode 100644 crates/benilla-ui/src/octo_toc.rs
+ create mode 100644 crates/benilla-ui/src/script/octo_prof.rs
+
+diff --git a/crates/benilla-app/src/local_state.rs b/crates/benilla-app/src/local_state.rs
+index fa91be116..fc327d531 100644
+--- a/crates/benilla-app/src/local_state.rs
++++ b/crates/benilla-app/src/local_state.rs
+@@ -160,6 +160,14 @@ pub(crate) fn octo_friend_notes_path(realm: &str, character: &str) -> Option<Pat
+     character_path(CharacterFile::FriendNotes, realm, character)
+ }
+ 
++/// benilla-octo (ClassicAPI): `benilla-config/name-cache` and the realm's file in it, the DLL's
++/// `WTF\ClassicAPI\NameCache-<realm>.txt`.
++pub(crate) fn octo_player_names_path(realm: &str) -> Option<(PathBuf, PathBuf)> {
++    let dir = home()?.join("name-cache");
++    let file = dir.join(format!("{}.txt", file_token(realm)));
++    Some((dir, file))
++}
++
+ /// `benilla-config/bindings/account.wtf`: account-data section 2 as the reference's
+ /// `bindings-cache.wtf` holds it, the whole table, kept beside the diff the set is loaded from.
+ pub(crate) fn bindings_cache_account_path() -> Option<PathBuf> {
+diff --git a/crates/benilla-app/src/names.rs b/crates/benilla-app/src/names.rs
+index 3f1d2fd0b..03f060d4b 100644
+--- a/crates/benilla-app/src/names.rs
++++ b/crates/benilla-app/src/names.rs
+@@ -54,6 +54,24 @@ pub(crate) mod type_flags {
+     pub(crate) const MORE_AUDIBLE: u32 = 0x20;
+ }
+ 
++/// benilla-octo (ClassicAPI): what the player half of the cache learns or drops.
++pub(crate) enum OctoPlayer<'a> {
++    /// The server's answer, with its `(race, class, gender)`.
++    Named(u64, &'a str, (u8, u8, u8)),
++    Gone(u64),
++    Cleared,
++}
++
++/// benilla-octo (ClassicAPI): the mod's ear for [`OctoPlayer`].
++pub(crate) static OCTO_PLAYER: std::sync::RwLock<Option<fn(OctoPlayer<'_>)>> =
++    std::sync::RwLock::new(None);
++
++fn octo_player(news: OctoPlayer<'_>) {
++    if let Some(hear) = OCTO_PLAYER.read().ok().and_then(|h| *h) {
++        hear(news);
++    }
++}
++
+ /// The name cache: players by guid, creatures by template entry, pets by pet number.
+ #[derive(Resource, Default)]
+ pub(crate) struct NameCache {
+@@ -326,7 +344,10 @@ impl NameCache {
+     /// guid, since they belonged to the name being replaced.
+     pub(crate) fn insert_player(&mut self, guid: u64, name: String, traits: Option<(u8, u8, u8)>) {
+         match traits.filter(|_| !name.is_empty()) {
+-            Some(t) => self.player_traits.insert(guid, t),
++            Some(t) => {
++                octo_player(OctoPlayer::Named(guid, &name, t));
++                self.player_traits.insert(guid, t)
++            }
+             None => self.player_traits.remove(&guid),
+         };
+         if name.is_empty() {
+@@ -342,6 +363,7 @@ impl NameCache {
+     /// Called at world entry, before the login seeds our own name. The player cache's nodes go
+     /// with their callbacks, none of them run (`0x560400`), so no wait outlives the session.
+     pub(crate) fn clear_world_session(&mut self) {
++        octo_player(OctoPlayer::Cleared);
+         self.players.clear();
+         self.player_traits.clear();
+         self.pets.clear();
+@@ -430,6 +452,7 @@ impl NameCache {
+     pub(crate) fn invalidate_player(&mut self, guid: u64) {
+         self.players.evict(guid);
+         self.player_traits.remove(&guid);
++        octo_player(OctoPlayer::Gone(guid));
+     }
+ }
+ 
+diff --git a/crates/benilla-app/src/portrait/loading_tests.rs b/crates/benilla-app/src/portrait/loading_tests.rs
+index fd348d7b5..49adc81e1 100644
+--- a/crates/benilla-app/src/portrait/loading_tests.rs
++++ b/crates/benilla-app/src/portrait/loading_tests.rs
+@@ -31,6 +31,7 @@ fn app() -> App {
+         .init_resource::<BoothPanes>()
+         .init_resource::<PortraitBakes>()
+         .init_resource::<DisplayBakes>()
++        .init_resource::<super::octo_display::OctoDisplays>()
+         .init_resource::<PortraitMarks>()
+         .init_resource::<Assets<Image>>()
+         .init_resource::<Assets<WowModelMaterial>>();
+diff --git a/crates/benilla-app/src/portrait/mod.rs b/crates/benilla-app/src/portrait/mod.rs
+index 22f368f13..c9b29e92d 100644
+--- a/crates/benilla-app/src/portrait/mod.rs
++++ b/crates/benilla-app/src/portrait/mod.rs
+@@ -68,6 +68,7 @@ pub(crate) use glue_booth::{
+     SelectLook, GLUE_SLOT,
+ };
+ mod light;
++mod octo_display;
+ pub(crate) use light::{material_variant, VariantLane};
+ use light::{studio_light, BoothLight};
+ mod panes;
+@@ -82,7 +83,7 @@ mod unheld_tests;
+ /// window's NPC ([`crate::ui_session::InteractNpc`]); `"targettarget"` resolves only while drawn,
+ /// and so do a party member's pet, `"partypetN"`, and the loot source `SetLootPortrait` binds
+ /// ([`benilla_ui::script::LOOT_PORTRAIT_UNIT`]).
+-const SLOTS: [&str; 14] = [
++const SLOTS: [&str; 15] = [
+     "player",
+     "target",
+     "targettarget",
+@@ -97,6 +98,7 @@ const SLOTS: [&str; 14] = [
+     "partypet3",
+     "partypet4",
+     benilla_ui::script::LOOT_PORTRAIT_UNIT,
++    octo_display::SLOT,
+ ];
+ /// The character panes' booth pass ([`panes::sync_panes`]), for the systems that share its
+ /// booths and light pool.
+@@ -682,6 +684,8 @@ pub(crate) struct PartyBooths<'w, 's> {
+     marks: ResMut<'w, PortraitMarks>,
+     /// A held player's GUID, the key of its cached face (`0x524fe2`).
+     guids: Query<'w, 's, &'static crate::net::Guid>,
++    /// benilla-octo (ClassicAPI): the creature display being baked.
++    octo: Res<'w, octo_display::OctoDisplays>,
+ }
+ 
+ /// Tags a booth camera with its slot token (not the M2 rig, `benilla_assets::PortraitCamera`).
+@@ -767,6 +771,7 @@ impl Plugin for PortraitPlugin {
+             .init_resource::<PaneRate>()
+             .init_resource::<PaneRequests>()
+             .init_resource::<PaneDisplays>()
++            .init_resource::<octo_display::OctoDisplays>()
+             .init_resource::<panes::PaneBooths>()
+             .init_resource::<crate::ui_panes::CharacterPanes>()
+             .init_resource::<crate::ui_panes::PaneAnswers>()
+@@ -803,6 +808,7 @@ impl Plugin for PortraitPlugin {
+                     // The portrait list's marks and its drain (`0x524cd0`), the world render's:
+                     drain::mark_portraits,
+                     drain::drain_portraits,
++                    octo_display::sync,
+                     sync_portraits,
+                     // The scene before the character standing in it: they commit as one pair
+                     // (`glue_booth::PendingSwap`), and the booth reads the stage off the scene.
+@@ -1317,6 +1323,7 @@ fn sync_portraits(
+                 subject.entity
+             }
+             "npc" => interact_npc.0,
++            octo_display::SLOT => party.octo.subject(),
+             // Gated on the UI drawing it, as `"targettarget"`: no stock file binds it.
+             benilla_ui::script::LOOT_PORTRAIT_UNIT => party
+                 .panes
+@@ -1448,7 +1455,11 @@ fn sync_portraits(
+         // A changed occupant re-bakes even at an identical look, or the handover files one
+         // member's face under another's guid.
+         if booth.baked.as_ref() != Some(&key) || booth.baked_guid != occupant {
+-            let display_id = ent_q.get(unit).ok().and_then(|n| n.display_id);
++            let display_id = ent_q
++                .get(unit)
++                .ok()
++                .and_then(|n| n.display_id)
++                .or_else(|| look.stand_in_display(unit));
+             // Resolve the anchors before any teardown; a still-loading display waits.
+             let Some(anchors) = booth_anchors(creatures.as_deref(), display_id) else {
+                 booth.wake = booth.wake.max(BOOTH_SETTLE_FRAMES);
+@@ -1556,7 +1567,8 @@ fn sync_portraits(
+             booth.baked = Some(key);
+             booth.baked_guid = occupant;
+             booth.baked_unit = Some(unit);
+-            booth.baked_display = display_key(ent_q.get(unit).ok(), stores_q.get(unit).ok());
++            booth.baked_display = display_key(ent_q.get(unit).ok(), stores_q.get(unit).ok())
++                .or_else(|| look.stand_in_display(unit));
+         }
+         let live = PortraitSource::Live(booth.target.clone());
+         if portraits.0.get(token) != Some(&live) {
+diff --git a/crates/benilla-app/src/portrait/octo_display.rs b/crates/benilla-app/src/portrait/octo_display.rs
+new file mode 100644
+index 000000000..2716839e4
+--- /dev/null
++++ b/crates/benilla-app/src/portrait/octo_display.rs
+@@ -0,0 +1,86 @@
++//! benilla-octo (ClassicAPI): `SetPortraitTextureFromCreatureDisplayID`. A texture bound to
++//! `"display:<id>"` shows the display's face from [`DisplayBakes`]; one no unit has filed yet is
++//! baked in a slot of its own, one display at a time.
++
++use bevy::prelude::*;
++
++use super::{BoothPanes, Booths, DisplayBakes, PortraitImages, PortraitSource, PortraitStandIn};
++use crate::entities::Creatures;
++
++/// The slot the displays bake in.
++pub(super) const SLOT: &str = "octo:display";
++const PREFIX: &str = "display:";
++
++struct Baking {
++    display: u32,
++    entity: Entity,
++    built: bool,
++}
++
++#[derive(Resource, Default)]
++pub(crate) struct OctoDisplays {
++    baking: Option<Baking>,
++}
++
++impl OctoDisplays {
++    pub(super) fn subject(&self) -> Option<Entity> {
++        self.baking.as_ref().map(|b| b.entity)
++    }
++
++    /// The display whose model the cache must hold.
++    pub(super) fn wanted(&self) -> Option<u32> {
++        self.baking.as_ref().map(|b| b.display)
++    }
++}
++
++pub(super) fn sync(
++    mut commands: Commands,
++    mut state: ResMut<OctoDisplays>,
++    mut portraits: ResMut<PortraitImages>,
++    panes: Res<BoothPanes>,
++    faces: Res<DisplayBakes>,
++    booths: Res<Booths>,
++    creatures: Option<Res<Creatures>>,
++) {
++    let mut missing = None;
++    for token in panes.0.keys() {
++        let Some(display) = token.strip_prefix(PREFIX).and_then(|d| d.parse::<u32>().ok()) else { continue };
++        let src = faces.get(display).map_or(PortraitSource::Empty, PortraitSource::Live);
++        if src == PortraitSource::Empty {
++            missing = Some(missing.map_or(display, |m: u32| m.min(display)));
++        }
++        if portraits.0.get(token) != Some(&src) {
++            portraits.0.insert(token.clone(), src);
++        }
++    }
++    if let Some(b) = state.baking.as_mut() {
++        // Drawn whole: with its subject gone the slot files the face.
++        let done = booths
++            .0
++            .get(SLOT)
++            .is_some_and(|booth| booth.baked_unit == Some(b.entity) && booth.settled());
++        if done || faces.has(b.display) {
++            commands.entity(b.entity).despawn();
++            state.baking = None;
++            return;
++        }
++        if !b.built {
++            let Some((parts, cards)) = creatures.and_then(|c| c.display_mirror(b.display)) else { return };
++            commands.entity(b.entity).with_children(|kids| {
++                for part in parts {
++                    kids.spawn((Transform::default(), Visibility::Inherited, part));
++                }
++                for card in cards {
++                    kids.spawn((Transform::default(), Visibility::Inherited, card));
++                }
++            });
++            b.built = true;
++        }
++        return;
++    }
++    if let Some(display) = missing {
++        let entity =
++            commands.spawn((PortraitStandIn(display), Transform::default(), Visibility::Hidden)).id();
++        state.baking = Some(Baking { display, entity, built: false });
++    }
++}
+diff --git a/crates/benilla-app/src/portrait/panes.rs b/crates/benilla-app/src/portrait/panes.rs
+index d7f6aa608..2e0a91d3e 100644
+--- a/crates/benilla-app/src/portrait/panes.rs
++++ b/crates/benilla-app/src/portrait/panes.rs
+@@ -477,6 +477,7 @@ pub(super) struct PaneRender<'w> {
+     time: Res<'w, Time<bevy::time::Real>>,
+     gx: Res<'w, GxAspect>,
+     displays: ResMut<'w, PaneDisplays>,
++    octo: Res<'w, super::octo_display::OctoDisplays>,
+     fx: Option<ResMut<'w, crate::entities::spell_fx::SpellFx>>,
+ }
+ 
+@@ -777,6 +778,7 @@ pub(super) fn sync_panes(
+             }
+         }
+     }
++    wanted_displays.extend(render.octo.wanted());
+     wanted_displays.sort_unstable();
+     wanted_displays.dedup();
+     if render.displays.0 != wanted_displays {
+diff --git a/crates/benilla-app/src/portrait/panes_tests.rs b/crates/benilla-app/src/portrait/panes_tests.rs
+index dc391a160..7fd1b0c40 100644
+--- a/crates/benilla-app/src/portrait/panes_tests.rs
++++ b/crates/benilla-app/src/portrait/panes_tests.rs
+@@ -683,6 +683,7 @@ impl Harness {
+             .init_resource::<PaneDisplays>()
+             .init_resource::<Booths>()
+             .init_resource::<BoothPanes>()
++            .init_resource::<super::octo_display::OctoDisplays>()
+             .init_resource::<DressUpBake>()
+             .init_resource::<GxAspect>()
+             .init_resource::<crate::net::GuidIndex>()
+diff --git a/crates/benilla-app/src/ui_script/addons.rs b/crates/benilla-app/src/ui_script/addons.rs
+index 59f67c5d8..a844351ca 100644
+--- a/crates/benilla-app/src/ui_script/addons.rs
++++ b/crates/benilla-app/src/ui_script/addons.rs
+@@ -503,7 +503,11 @@ fn manifest_in(dir: &Path, name: &str) -> Option<String> {
+         })
+     })?;
+     let bytes = std::fs::read(entry.path()).ok()?;
+-    Some(benilla_ui::source::decode(&bytes).into_owned())
++    benilla_ui::octo_toc::LOCALE.store(
++        super::client_locale().index(),
++        std::sync::atomic::Ordering::Relaxed,
++    );
++    benilla_ui::octo_toc::transform(&benilla_ui::source::decode(&bytes))
+ }
+ 
+ /// The AddOn API's registry row for one discovered addon.
+@@ -601,6 +605,7 @@ pub(crate) fn info_from_toc(name: &str, toc: &Toc, chain: bool) -> benilla_ui::s
+         directives: toc.metadata(name, locale),
+         files: toc.files.clone(),
+         octo_root: None,
++        octo_wrong: toc.octo_wrong(),
+         saved_variables: toc
+             .saved_variables()
+             .into_iter()
+@@ -915,6 +920,16 @@ pub(super) fn load_third_party(
+         // Re-armed per addon, so one runaway cannot fail every addon after it; a dependency
+         // chain loads under its dependent's arming, as in the harness's survey.
+         script.set_instruction_budget(LOAD_INSTRUCTION_BUDGET);
++        // benilla-octo (ClassicAPI): the first of its `## LoadManagers:` that loads takes over, and
++        // this addon waits for it as a LoadOnDemand one.
++        let managed = addon.toc.octo_load_managers().into_iter().any(|m| {
++            let row = addons.iter().position(|a| a.name.eq_ignore_ascii_case(m));
++            row.is_some_and(|m| state.load(m))
++        });
++        if managed {
++            script.octo_mark_load_on_demand(i);
++            continue;
++        }
+         state.load(i);
+         let spent = script.instructions_used();
+         if spent > 1_000_000 {
+@@ -982,11 +997,15 @@ impl benilla_ui::script::AddonLoad for Walk<'_> {
+         ));
+         // benilla-octo (ClassicAPI): `## LoadSavedVariablesFirst: 1` loads the saved variables
+         // before the addon's files run (pfUI's files read its config at load).
+-        let saved_first = addon.toc.later_client_directive("LoadSavedVariablesFirst") == Some("1");
++        let saved_first = addon.toc.octo_any_true("LoadSavedVariablesFirst");
+         if saved_first {
+             script.load_addon_saved_variables(&addon.name);
+         }
+-        self.failures.extend(addon.load(script, &mut toc));
++        let failed = addon.load(script, &mut toc);
++        if !failed.is_empty() {
++            benilla_ui::script::octo_prof::LOAD_ERRORS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        }
++        self.failures.extend(failed);
+         let mut own = Status::default();
+         let toc_path = status::addon_toc_path(&addon.name);
+         toc.close_into(&mut own, debug, status::toc_banner(&toc_path));
+diff --git a/crates/benilla-lua/src/heap.rs b/crates/benilla-lua/src/heap.rs
+index b363c451e..11fdf5503 100644
+--- a/crates/benilla-lua/src/heap.rs
++++ b/crates/benilla-lua/src/heap.rs
+@@ -1162,6 +1162,22 @@ impl Heap {
+         self.funcs.get_mut(f.0)
+     }
+ 
++    pub(crate) fn octo_func_live(&self, f: FuncRef) -> bool {
++        self.funcs.is_live(f.0)
++    }
++
++    pub(crate) fn octo_thread_live(&self, t: crate::value::ThreadRef) -> bool {
++        self.threads.is_live(t.0)
++    }
++
++    /// benilla-octo (ClassicAPI): the chunk a live Lua function came from.
++    pub fn octo_func_source(&self, f: FuncRef) -> Option<u32> {
++        match self.funcs.is_live(f.0).then(|| self.func(f))? {
++            FuncObj::Lua(l) => Some(l.proto.source_id),
++            _ => None,
++        }
++    }
++
+     /// Every live function, for a hot reload's walk.
+     pub(crate) fn funcs_mut(&mut self) -> impl Iterator<Item = &mut FuncObj> {
+         self.funcs.iter_live_mut()
+diff --git a/crates/benilla-lua/src/lib.rs b/crates/benilla-lua/src/lib.rs
+index 10a9396e5..21c81c0f9 100644
+--- a/crates/benilla-lua/src/lib.rs
++++ b/crates/benilla-lua/src/lib.rs
+@@ -7,6 +7,7 @@ mod cfmt;
+ mod compile;
+ mod detached;
+ pub mod heap;
++pub mod octo_cpu;
+ mod ld12;
+ mod lex;
+ mod lib_base;
+diff --git a/crates/benilla-lua/src/octo_cpu.rs b/crates/benilla-lua/src/octo_cpu.rs
+new file mode 100644
+index 000000000..4c9b4ba9e
+--- /dev/null
++++ b/crates/benilla-lua/src/octo_cpu.rs
+@@ -0,0 +1,193 @@
++//! benilla-octo (ClassicAPI): script profiling, `profile/Cpu.cpp`: every call and return timed
++//! while it is on, charged to the function called. Off, it costs a flag the VM already tests.
++
++use std::collections::HashMap;
++use std::time::Instant;
++
++use crate::value::{FuncRef, ThreadRef};
++
++/// One function's counts, in nanoseconds.
++#[derive(Clone, Copy, Debug, Default)]
++pub struct CpuRecord {
++    pub calls: u32,
++    /// Its own time, and with what it called.
++    pub time: u64,
++    pub total: u64,
++    /// Its calls into others that are open, and when the first of them began.
++    depth: i32,
++    start: u64,
++}
++
++#[derive(Clone, Copy, Debug)]
++struct Open {
++    f: FuncRef,
++    ci: usize,
++    native: bool,
++    /// A native whose time was settled at a `yield`.
++    done: bool,
++    last: u64,
++    began: u64,
++}
++
++#[derive(Clone, Debug)]
++pub struct Cpu {
++    epoch: Instant,
++    records: HashMap<FuncRef, CpuRecord>,
++    stack: Vec<Open>,
++    /// The calls a suspended coroutine has open, their depths counted from its first.
++    parked: HashMap<ThreadRef, Vec<Open>>,
++    /// The next call replaces the frame at this depth.
++    tail: Option<usize>,
++}
++
++impl Default for Cpu {
++    fn default() -> Self {
++        Cpu {
++            epoch: Instant::now(),
++            records: HashMap::new(),
++            stack: Vec::new(),
++            parked: HashMap::new(),
++            tail: None,
++        }
++    }
++}
++
++impl Cpu {
++    fn now(&self) -> u64 {
++        self.epoch.elapsed().as_nanos() as u64
++    }
++
++    fn unwind(&mut self, ci: usize) {
++        let mut topmost = true;
++        while self.stack.last().is_some_and(|o| o.ci >= ci) {
++            let o = self.stack.pop().expect("just seen");
++            if !topmost && !o.native {
++                self.records.entry(o.f).or_default().depth -= 1;
++            }
++            topmost = false;
++        }
++    }
++
++    /// The running frame at `ci` is about to be replaced by a tail call.
++    pub(crate) fn tail(&mut self, ci: usize) {
++        self.tail = Some(ci);
++    }
++
++    pub(crate) fn call(&mut self, f: FuncRef, ci: usize, native: bool) {
++        let now = self.now();
++        let mut tail = false;
++        let ci = match self.tail.take() {
++            Some(at) if !native => {
++                if let Some(o) = self.stack.last().copied().filter(|o| o.ci == at && !o.native) {
++                    self.stack.pop();
++                    let r = self.records.entry(o.f).or_default();
++                    r.time += now - o.last;
++                    if r.depth == 0 {
++                        r.total += now - o.last;
++                    }
++                    tail = true;
++                }
++                at
++            }
++            _ => ci,
++        };
++        self.unwind(ci);
++        if !tail {
++            if let Some(o) = self.stack.last_mut().filter(|o| !o.native) {
++                let r = self.records.entry(o.f).or_default();
++                r.time += now - o.last;
++                r.depth += 1;
++                if r.depth == 1 {
++                    r.start = now;
++                    r.total += now - o.last;
++                }
++                o.last = now;
++            }
++        }
++        self.records.entry(f).or_default().calls += 1;
++        self.stack.push(Open { f, ci, native, done: false, last: now, began: now });
++    }
++
++    pub(crate) fn ret(&mut self, ci: usize) {
++        let now = self.now();
++        self.unwind(ci + 1);
++        // Another depth: the call began before profiling did.
++        let Some(o) = self.stack.last().copied().filter(|o| o.ci == ci) else {
++            return;
++        };
++        self.stack.pop();
++        let r = self.records.entry(o.f).or_default();
++        if o.native {
++            if !o.done {
++                r.time += now - o.began;
++                r.total += now - o.began;
++            }
++        } else {
++            r.time += now - o.last;
++            if r.depth == 0 {
++                r.total += now - o.last;
++            }
++        }
++        if let Some(o) = self.stack.last_mut().filter(|o| !o.native) {
++            let r = self.records.entry(o.f).or_default();
++            if r.depth == 1 {
++                r.total += now - r.start;
++            }
++            r.depth -= 1;
++            o.last = now;
++        }
++    }
++
++    /// Coroutine `t`, whose first frame is at `ci`, yields: its calls stay open, off the stack.
++    pub(crate) fn park(&mut self, t: ThreadRef, ci: usize) {
++        let now = self.now();
++        if let Some(o) = self.stack.last_mut().filter(|o| o.ci >= ci && o.native && !o.done) {
++            let r = self.records.entry(o.f).or_default();
++            r.time += now - o.began;
++            r.total += now - o.began;
++            o.done = true;
++        }
++        let from = self.stack.partition_point(|o| o.ci < ci);
++        let mut own = self.stack.split_off(from);
++        for o in &mut own {
++            o.ci -= ci;
++        }
++        self.parked.insert(t, own);
++    }
++
++    /// Coroutine `t` goes on, its first frame at `ci`; its `yield` returns.
++    pub(crate) fn unpark(&mut self, t: ThreadRef, ci: usize) {
++        let now = self.now();
++        let Some(own) = self.parked.remove(&t) else { return };
++        let y = own.last().map(|o| o.ci + ci);
++        for mut o in own {
++            o.ci += ci;
++            o.last = now;
++            self.stack.push(o);
++        }
++        if let Some(y) = y {
++            self.ret(y);
++        }
++    }
++
++    /// A collection ended: what it freed has no counts, as its slot may be another's.
++    pub(crate) fn freed(&mut self, func: impl Fn(FuncRef) -> bool, thread: impl Fn(ThreadRef) -> bool) {
++        self.records.retain(|f, _| func(*f));
++        self.parked.retain(|t, _| thread(*t));
++    }
++
++    pub fn of(&self, f: FuncRef) -> CpuRecord {
++        self.records.get(&f).copied().unwrap_or_default()
++    }
++
++    pub fn all(&self) -> impl Iterator<Item = (FuncRef, &CpuRecord)> {
++        self.records.iter().map(|(f, r)| (*f, r))
++    }
++
++    /// `ResetCPUUsage`: the counts go, the open calls stay.
++    pub fn reset(&mut self) {
++        for r in self.records.values_mut() {
++            (r.calls, r.time, r.total) = (0, 0, 0);
++        }
++    }
++}
+diff --git a/crates/benilla-lua/src/vm.rs b/crates/benilla-lua/src/vm.rs
+index 798766315..092cb8e69 100644
+--- a/crates/benilla-lua/src/vm.rs
++++ b/crates/benilla-lua/src/vm.rs
+@@ -281,6 +281,8 @@ pub struct Vm {
+     identity: crate::heap::Identity,
+     /// benilla-octo (ClassicAPI): the coroutines running, boxed away from the hot fields.
+     co: Box<Coroutines>,
++    /// benilla-octo (ClassicAPI): script profiling, while it is on.
++    octo_cpu: Option<Box<crate::octo_cpu::Cpu>>,
+ }
+ 
+ /// benilla-octo (ClassicAPI): the coroutines running on the VM stack.
+@@ -550,6 +552,7 @@ impl Vm {
+             rand: crate::lib_math::CrtRand::from_clock(),
+             identity: Default::default(),
+             co: Box::default(),
++            octo_cpu: None,
+         };
+         vm.heap.charge(vm.state_bytes());
+         // `stack_init` (`0x6f6bb8`, `0x6f6be4`); the two records are the system's (`mallocstate`
+@@ -1723,7 +1726,7 @@ impl Vm {
+         self.clear_below = 0;
+         if self.abort.take().is_some() {
+             // One a panic carried past the host's last call.
+-            self.hooked = self.hook.is_some() || self.profile.is_some();
++            self.hooked = self.hook.is_some() || self.profile.is_some() || self.octo_cpu.is_some();
+         }
+         let mut r = self.call_at_inner(func_idx, nargs, nres);
+         if let Some(p) = self.profile.as_mut() {
+@@ -1731,7 +1734,7 @@ impl Vm {
+         }
+         // An abort ends here, at the host, even where a native caught it.
+         if let Some(msg) = self.abort.take() {
+-            self.hooked = self.hook.is_some() || self.profile.is_some();
++            self.hooked = self.hook.is_some() || self.profile.is_some() || self.octo_cpu.is_some();
+             let v = self.str(&msg);
+             r = Err(LuaError { value: v });
+         }
+@@ -1971,6 +1974,9 @@ impl Vm {
+                     tailcalls: 0,
+                     boundary: false,
+                 });
++                if self.hooked {
++                    self.octo_called();
++                }
+                 // The client's `adjust_varargs` makes `arg` without checking the collector
+                 // (`0x6f6200`..`0x6f6366`), where 5.1.5's checks it.
+                 Ok(Called::Lua)
+@@ -2016,6 +2022,9 @@ impl Vm {
+             tailcalls: 0,
+             boundary: false,
+         });
++        if self.hooked {
++            self.octo_called();
++        }
+         let id = self.identity();
+         let r = match host_ptr {
+             // SAFETY: `fref` is pushed onto `self.frames` above and marked as a GC root for the
+@@ -2031,6 +2040,9 @@ impl Vm {
+             return Err(self.memory_error());
+         }
+         self.frames.pop();
++        if self.hooked {
++            self.octo_returned(self.frames.len());
++        }
+         let first = self.top - n;
+         // One result wanted, at least one given: the common call in an expression.
+         if nres == 1 && n >= 1 {
+@@ -2243,7 +2255,8 @@ impl Vm {
+ 
+     pub fn remove_hook(&mut self) {
+         self.hook = None;
+-        self.hooked = self.profile.is_some() || self.abort.is_some();
++        self.hooked =
++            self.profile.is_some() || self.abort.is_some() || self.octo_cpu.is_some();
+     }
+ 
+     /// Raise `msg` past every protected call, to the host's call into the VM: no error handler
+@@ -2272,7 +2285,40 @@ impl Vm {
+         } else {
+             self.profile = None;
+         }
+-        self.hooked = self.hook.is_some() || self.profile.is_some() || self.abort.is_some();
++        self.hooked = self.hook.is_some()
++            || self.profile.is_some()
++            || self.abort.is_some()
++            || self.octo_cpu.is_some();
++    }
++
++    /// benilla-octo (ClassicAPI): turn script profiling on or off; either way the counts go.
++    pub fn octo_set_cpu(&mut self, on: bool) {
++        self.octo_cpu = on.then(Box::default);
++        self.hooked =
++            self.hook.is_some() || self.profile.is_some() || self.abort.is_some() || on;
++    }
++
++    /// benilla-octo (ClassicAPI): the script profile, if it is on.
++    pub fn octo_cpu(&mut self) -> Option<&mut crate::octo_cpu::Cpu> {
++        self.octo_cpu.as_deref_mut()
++    }
++
++    /// The call the top frame is, for the script profile.
++    #[cold]
++    #[inline(never)]
++    fn octo_called(&mut self) {
++        if let (Some(cpu), Some(f)) = (self.octo_cpu.as_mut(), self.frames.last()) {
++            cpu.call(f.func, self.frames.len() - 1, f.proto.is_null());
++        }
++    }
++
++    /// The frame at `ci` returned, for the script profile.
++    #[cold]
++    #[inline(never)]
++    fn octo_returned(&mut self, ci: usize) {
++        if let Some(cpu) = self.octo_cpu.as_mut() {
++            cpu.ret(ci);
++        }
+     }
+ 
+     /// The running chunk changed: close the segment and open one for it.
+@@ -2598,6 +2644,10 @@ impl Vm {
+         let fixed = [self.stack_block, self.ci_block];
+         self.heap
+             .collect(&roots, &open, &self.retired, self.names.mode, &fixed);
++        if let Some(cpu) = self.octo_cpu.as_mut() {
++            let heap = &self.heap;
++            cpu.freed(|f| heap.octo_func_live(f), |t| heap.octo_thread_live(t));
++        }
+         self.heap.charge(self.state_bytes());
+         self.heap.pace();
+         // The host closures it freed drop last, with no arena borrowed, as host code: their
+@@ -2942,6 +2992,9 @@ impl Vm {
+                     };
+                     let func_idx = base - 1;
+                     self.frames.truncate(fi);
++                    if SLOW && self.hooked {
++                        self.octo_returned(fi);
++                    }
+                     if nresults == 1 && n >= 1 {
+                         // One result, the common call in an expression, into the callee's slot
+                         // just below this frame's registers.
+@@ -3397,6 +3450,7 @@ impl Vm {
+                                             seg = ip;
+                                             seg_code = frame.proto;
+                                             self.prof_switch();
++                                            self.octo_called();
+                                         } else {
+                                             seg = std::ptr::null();
+                                         }
+@@ -3486,6 +3540,12 @@ impl Vm {
+                             self.close_upvals(b0);
+                         }
+                         let dest = fr!().func_idx();
++                        if SLOW && self.hooked {
++                            let ci = self.frames.len() - 1;
++                            if let Some(cpu) = self.octo_cpu.as_mut() {
++                                cpu.tail(ci);
++                            }
++                        }
+                         if SLOW && dest < self.clear_below {
+                             // `OP_TAILCALL`'s order, where code may read what it leaves: the
+                             // callee's frame is made where its function sits, registers cleared,
+@@ -3999,6 +4059,9 @@ impl Vm {
+                 self.open.push((idx, u));
+             }
+             // The `yield` returns the arguments of this `resume`, as a call returns.
++            if let Some(cpu) = self.octo_cpu.as_mut() {
++                cpu.unpark(t, frames0);
++            }
+             let y = self.frames.pop().expect("the frame of the `yield`");
+             self.poscall(y.func_idx(), seg + len, nargs, y.nresults);
+             if y.nresults >= 0 {
+@@ -4030,6 +4093,9 @@ impl Vm {
+             }
+             Err(_) if self.co.yielding => {
+                 self.co.yielding = false;
++                if let Some(cpu) = self.octo_cpu.as_mut() {
++                    cpu.park(t, frames0);
++                }
+                 let fi = self.frames.len();
+                 let (y, caller) = (self.frames[fi - 1], self.frames[fi - 2]);
+                 let ybase = y.base();
+diff --git a/crates/benilla-mlua/src/lib.rs b/crates/benilla-mlua/src/lib.rs
+index 7e8f312aa..878f59cd9 100644
+--- a/crates/benilla-mlua/src/lib.rs
++++ b/crates/benilla-mlua/src/lib.rs
+@@ -1502,6 +1502,33 @@ impl Lua {
+         f(&mut self.vm().heap)
+     }
+ 
++    /// benilla-octo (ClassicAPI): script profiling on or off, its counts cleared.
++    pub fn octo_set_cpu(&self, on: bool) {
++        self.vm().octo_set_cpu(on);
++    }
++
++    /// benilla-octo (ClassicAPI): `f`'s counts: own nanoseconds, with what it called, calls.
++    pub fn octo_cpu_of(&self, f: &Function) -> (u64, u64, u32) {
++        let Some(f) = f.0.get().as_func() else { return (0, 0, 0) };
++        self.vm().octo_cpu().map_or((0, 0, 0), |c| {
++            let r = c.of(f);
++            (r.time, r.total, r.calls)
++        })
++    }
++
++    /// benilla-octo (ClassicAPI): each Lua function's chunk and own nanoseconds.
++    pub fn octo_cpu_by_source(&self) -> Vec<(u32, u64)> {
++        let vm = self.vm();
++        let all: Vec<_> = vm.octo_cpu().map_or(Vec::new(), |c| c.all().map(|(f, r)| (f, r.time)).collect());
++        all.into_iter().filter_map(|(f, t)| Some((vm.heap.octo_func_source(f)?, t))).collect()
++    }
++
++    pub fn octo_cpu_reset(&self) {
++        if let Some(c) = self.vm().octo_cpu() {
++            c.reset();
++        }
++    }
++
+     pub fn used_memory(&self) -> usize {
+         self.vm().heap.bytes()
+     }
+diff --git a/crates/benilla-ui/src/lib.rs b/crates/benilla-ui/src/lib.rs
+index 7e3a3f00d..62d5b591a 100644
+--- a/crates/benilla-ui/src/lib.rs
++++ b/crates/benilla-ui/src/lib.rs
+@@ -25,5 +25,6 @@ pub mod status;
+ pub mod strings;
+ #[cfg(any(test, feature = "test-support"))]
+ pub mod test_support;
++pub mod octo_toc;
+ pub mod toc;
+ pub mod widget;
+diff --git a/crates/benilla-ui/src/loader/mod.rs b/crates/benilla-ui/src/loader/mod.rs
+index 683ad5281..d1b6c7c36 100644
+--- a/crates/benilla-ui/src/loader/mod.rs
++++ b/crates/benilla-ui/src/loader/mod.rs
+@@ -293,7 +293,11 @@ pub fn document_scripts(
+                 TopLevel::Include(p) => (p, false),
+                 _ => continue,
+             };
+-            let joined = join_ref(dir_of(path), named);
++            // benilla-octo (ClassicAPI): conditions and variables in the name.
++            let Some(named) = crate::octo_toc::process_file(named) else {
++                continue;
++            };
++            let joined = join_ref(dir_of(path), &named);
+             let Some(bytes) = files(&joined) else {
+                 continue;
+             };
+@@ -502,7 +506,11 @@ impl Loader<'_> {
+                 // scans from Storm's base path `0xc52418` (the basename retry at `0x647ed3` is
+                 // off), where a stock install has no such file, so joining breaks nothing.
+                 TopLevel::Script(ScriptRef::File(path)) => {
+-                    let joined = join_ref(self.base(), path);
++                    // benilla-octo (ClassicAPI): conditions and variables in the name.
++                    let Some(path) = crate::octo_toc::process_file(path) else {
++                        continue;
++                    };
++                    let joined = join_ref(self.base(), &path);
+                     match (self.files)(&joined) {
+                         Some(bytes) => {
+                             if let Err(e) = self.run(crate::source::chunk(&bytes), &joined) {
+@@ -584,6 +592,11 @@ impl Loader<'_> {
+     }
+ 
+     pub(super) fn do_include(&mut self, path: &str) {
++        // benilla-octo (ClassicAPI): conditions and variables in the name.
++        let Some(path) = crate::octo_toc::process_file(path) else {
++            return;
++        };
++        let path = &*path;
+         let joined = join_ref(self.base(), path);
+         let Some(bytes) = (self.files)(&joined) else {
+             // Reported into this document's record, before the included one has its own.
+diff --git a/crates/benilla-ui/src/octo_toc.rs b/crates/benilla-ui/src/octo_toc.rs
+new file mode 100644
+index 000000000..2b9e5c4cf
+--- /dev/null
++++ b/crates/benilla-ui/src/octo_toc.rs
+@@ -0,0 +1,242 @@
++//! benilla-octo (ClassicAPI): the later client's directives in an addon's TOC and in the `file` of
++//! an XML `<Include>` or `<Script>`, from upstream `src/addons/TocRewrite.cpp`: conditions such as
++//! `[AllowLoadGameType vanilla]`, variables such as `[TextLocale]`, and the metadata lines 1.12's
++//! reader does not know.
++
++use std::sync::atomic::{AtomicUsize, Ordering};
++
++/// The interface version this client answers to, the load gate's.
++const CLIENT_INTERFACE: u32 = 11200;
++
++/// The client's locale as an index into [`crate::toc::LOCALES`], told by the host.
++pub static LOCALE: AtomicUsize = AtomicUsize::new(0);
++
++/// The game types a list can name, with their bits.
++const GAME_TYPES: [(&str, u32); 11] = [
++    ("mainline", 0x1),
++    ("standard", 0x2),
++    ("plunderstorm", 0x4),
++    ("classic", 0x8),
++    ("vanilla", 0x10),
++    ("tbc", 0x20),
++    ("wrath", 0x40),
++    ("cata", 0x80),
++    ("mists", 0x100),
++    ("wowhack", 0x200),
++    ("turtle", 0x400),
++];
++/// This client's: classic, vanilla, and turtle, as OctoWoW's client is Turtle's.
++const CLIENT_TYPES: u32 = 0x8 | 0x10 | 0x400;
++
++fn items(list: &str) -> impl Iterator<Item = &str> {
++    list.split([' ', ',']).filter(|s| !s.is_empty())
++}
++
++fn game_types(list: &str) -> u32 {
++    items(list)
++        .filter_map(|i| GAME_TYPES.iter().find(|(n, _)| i.eq_ignore_ascii_case(n)))
++        .fold(0, |m, (_, bit)| m | bit)
++}
++
++/// Whether an `AllowLoad` word lets a file or addon load in the game: `game` or `both`.
++fn allows_game(word: &str) -> bool {
++    word.eq_ignore_ascii_case("game") || word.eq_ignore_ascii_case("both")
++}
++
++/// `Toc::Truthy`: decided by the first character, plus `on` and `enabled`.
++pub fn truthy(v: &str) -> bool {
++    match v.as_bytes().first() {
++        None | Some(b'0' | b'F' | b'f' | b'N' | b'n') => false,
++        Some(b'1'..=b'9' | b'T' | b't' | b'Y' | b'y') => true,
++        _ => v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("enabled"),
++    }
++}
++
++fn trim(s: &str) -> &str {
++    s.trim_matches(|c: char| matches!(c, ' ' | '\t'..='\r'))
++}
++
++/// `ProcessLine`: the line with its variables filled in and its passed conditions removed, or
++/// `None` when a condition fails. A `[...]` it does not know stays as text.
++pub fn process_line(line: &str, in_addon_load: bool) -> Option<String> {
++    let locale = crate::toc::LOCALES[LOCALE.load(Ordering::Relaxed) % crate::toc::LOCALES.len()];
++    let mut out = String::with_capacity(line.len());
++    let mut rest = trim(line);
++    while let Some(open) = rest.find('[') {
++        out.push_str(&rest[..open]);
++        rest = &rest[open..];
++        let Some(close) = rest.find(']') else { break };
++        let (whole, inner) = (&rest[..=close], &rest[1..close]);
++        rest = &rest[close + 1..];
++        let (name, args) = inner.split_at(inner.find([' ', '\t']).unwrap_or(inner.len()));
++        let args = trim(args);
++        let mask = game_types(args);
++        let pass = match name {
++            "Family" if args.is_empty() => {
++                out.push_str("Classic");
++                true
++            }
++            "Game" if args.is_empty() => {
++                out.push_str("Vanilla");
++                true
++            }
++            "TextLocale" if args.is_empty() => {
++                out.push_str(locale);
++                true
++            }
++            "AllowLoadGameType" => mask == 0 || mask & CLIENT_TYPES != 0,
++            "ExcludeLoadGameType" => mask == 0 || mask & CLIENT_TYPES == 0,
++            "AllowLoadTextLocale" => items(args).any(|i| i.eq_ignore_ascii_case(locale)),
++            "AllowLoad" => allows_game(args),
++            "AllowLoadEnvironment" => {
++                in_addon_load && items(args).any(|i| i.eq_ignore_ascii_case("Global"))
++            }
++            "LoadIntoEnvironment" => true,
++            _ => {
++                out.push_str(whole);
++                true
++            }
++        };
++        if !pass {
++            return None;
++        }
++    }
++    out.push_str(rest);
++    Some(trim(&out).to_owned())
++}
++
++/// [`process_line`] on the `file` value of an XML `<Include>` or `<Script>`; `None` skips it.
++pub fn process_file(value: &str) -> Option<std::borrow::Cow<'_, str>> {
++    if value.contains('[') {
++        process_line(value, true).map(Into::into)
++    } else {
++        Some(value.into())
++    }
++}
++
++/// `PickInterface`: the client's version when the list holds it, else the largest below it, else 0.
++fn pick_interface(list: &str) -> u32 {
++    let mut best = 0;
++    for item in items(list) {
++        let digits = item.trim_start_matches(['+', '-']);
++        let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
++        let mut value = digits[..end]
++            .bytes()
++            .fold(0u32, |v, d| v.saturating_mul(10).saturating_add(u32::from(d - b'0')));
++        if item.starts_with('-') {
++            value = value.wrapping_neg();
++        }
++        if value == CLIENT_INTERFACE {
++            return value;
++        }
++        if value < CLIENT_INTERFACE {
++            best = best.max(value);
++        }
++    }
++    best
++}
++
++/// The value of a `## <key>:` line, trimmed.
++fn metadata<'a>(line: &'a str, key: &str) -> Option<&'a str> {
++    let body = line.strip_prefix("##")?.trim_start_matches([' ', '\t']);
++    let (k, v) = body.split_once(':')?;
++    k.eq_ignore_ascii_case(key).then(|| trim(v))
++}
++
++/// `Transform`: an addon's TOC as 1.12's reader is to see it, or `None` when the addon counts as
++/// missing (`## OnlyBetaAndPTR:`).
++pub fn transform(text: &str) -> Option<String> {
++    let mut out = String::with_capacity(text.len() + 32);
++    let mut beta_only = false;
++    for whole in text.trim_start_matches('\u{feff}').split_inclusive(['\r', '\n']) {
++        let line = whole.trim_end_matches(['\r', '\n']);
++        let is_meta = line.starts_with("##");
++        if !is_meta && (trim(line).is_empty() || trim(line).starts_with('#')) {
++            // Blank or a comment. An indented one is a comment here, a file name to 1.12.
++            out.push_str(line);
++        } else if let Some(mut kept) = process_line(line, !is_meta) {
++            if is_meta {
++                if let Some(v) = metadata(&kept, "AlwaysUpToDate") {
++                    if truthy(v) {
++                        kept = format!("## Interface: {CLIENT_INTERFACE}");
++                    }
++                } else if let Some(v) = metadata(&kept, "OnlyBetaAndPTR") {
++                    beta_only = truthy(v);
++                } else if let Some(v) = metadata(&kept, "Interface") {
++                    kept = format!("## Interface: {}", pick_interface(v));
++                }
++            }
++            out.push_str(&kept);
++        } else {
++            out.push_str("# ");
++            out.push_str(line);
++        }
++        out.push_str(&whole[line.len()..]);
++    }
++    (!beta_only).then_some(out)
++}
++
++impl crate::toc::Toc {
++    /// The reason a real load of this addon is refused for (`addons/LoadGate.cpp`).
++    pub fn octo_wrong(&self) -> Option<&'static str> {
++        if let Some(word) = self.later_client_values("AllowLoad").last() {
++            if !allows_game(word) {
++                return Some(WRONG_INTERFACE);
++            }
++        }
++        let mask = self.later_client_values("AllowLoadGameType").fold(0, |m, v| m | game_types(v));
++        (mask != 0 && mask & CLIENT_TYPES == 0).then_some(WRONG_GAME_TYPE)
++    }
++
++    /// The names in every `## LoadManagers:` line (`addons/LoadManagers.cpp`).
++    pub fn octo_load_managers(&self) -> Vec<&str> {
++        self.later_client_values("LoadManagers").flat_map(items).collect()
++    }
++
++    /// Whether any line of a later client's yes-or-no directive says yes (`Toc::AnyTrue`).
++    pub fn octo_any_true(&self, key: &str) -> bool {
++        self.later_client_values(key).any(truthy)
++    }
++}
++
++pub const WRONG_INTERFACE: &str = "WRONG_ACTIVE_INTERFACE";
++pub const WRONG_GAME_TYPE: &str = "WRONG_GAME_TYPE";
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::toc::Toc;
++
++    #[test]
++    fn conditions_and_variables() {
++        let p = |s| process_line(s, true);
++        assert_eq!(p("Vanilla.lua  [AllowLoadGameType vanilla, tbc]").as_deref(), Some("Vanilla.lua"));
++        assert_eq!(p("Mainline.lua [AllowLoadGameType mainline]"), None);
++        assert_eq!(p("a.lua [ExcludeLoadGameType turtle]"), None);
++        assert_eq!(p("a.lua [AllowLoadGameType nonsense]").as_deref(), Some("a.lua"));
++        assert_eq!(p("L\\[TextLocale].lua").as_deref(), Some("L\\enUS.lua"));
++        assert_eq!(p("[Family]\\[Game].lua").as_deref(), Some("Classic\\Vanilla.lua"));
++        assert_eq!(p("de.lua [AllowLoadTextLocale deDE]"), None);
++        assert_eq!(p("a.lua [AllowLoad glue]"), None);
++        assert_eq!(p("a [Unknown x].lua").as_deref(), Some("a [Unknown x].lua"));
++        assert_eq!(p("a [open.lua").as_deref(), Some("a [open.lua"));
++        assert_eq!(p("a.lua [allowloadgametype mainline]").as_deref(), Some("a.lua [allowloadgametype mainline]"));
++        assert_eq!(process_line("a.lua [AllowLoadEnvironment Global]", false), None);
++    }
++
++    #[test]
++    fn a_manifest() {
++        let t = transform("## Interface: 110000, 11200\r\n## SavedVariables: DB_[Game]\r\n  # note\r\na.lua [AllowLoadGameType tbc]\r\nb.lua\r\n").unwrap();
++        let toc = Toc::parse(&t);
++        assert_eq!(toc.interface_version(), 11200);
++        assert_eq!(toc.saved_variables(), ["DB_Vanilla"]);
++        assert_eq!(toc.files, ["  # note", "b.lua"]);
++        assert_eq!(Toc::parse(&transform("## Interface: 11300, 11100, 9").unwrap()).interface_version(), 11100);
++        assert_eq!(Toc::parse(&transform("## AlwaysUpToDate: 1").unwrap()).interface_version(), 11200);
++        assert_eq!(transform("## OnlyBetaAndPTR: yes"), None);
++        assert_eq!(Toc::parse("## AllowLoadGameType: mainline").octo_wrong(), Some(WRONG_GAME_TYPE));
++        assert_eq!(Toc::parse("## AllowLoad: glue").octo_wrong(), Some(WRONG_INTERFACE));
++        assert_eq!(Toc::parse("## AllowLoadGameType: mainline\n## AllowLoadGameType: vanilla").octo_wrong(), None);
++        assert_eq!(Toc::parse("## LoadManagers: A, B\n## LoadManagers: C").octo_load_managers(), ["A", "B", "C"]);
++    }
++}
+diff --git a/crates/benilla-ui/src/script/addon.rs b/crates/benilla-ui/src/script/addon.rs
+index ba570d84d..7b5d4c850 100644
+--- a/crates/benilla-ui/src/script/addon.rs
++++ b/crates/benilla-ui/src/script/addon.rs
+@@ -101,6 +101,8 @@ pub struct AddOnInfo {
+     /// benilla-octo: the folder its files are read from when that is not the AddOns folder (a
+     /// client mod's own addons, ClassicAPI's load-on-demand ones): `LoadAddOn` reads there.
+     pub octo_root: Option<PathBuf>,
++    /// benilla-octo (ClassicAPI): why its TOC refuses a real load ([`crate::toc::Toc::octo_wrong`]).
++    pub octo_wrong: Option<&'static str>,
+     /// `## SavedVariables`: globals restored from and written to the account-wide file.
+     pub saved_variables: Vec<String>,
+     /// `## SavedVariablesPerCharacter`, loaded after the account file so its values win.
+@@ -189,6 +191,12 @@ fn rebuild_index(model: &mut Model) {
+     model.addon_reply = Some(reply);
+     let mut index: Vec<usize> = (0..model.addons.len())
+         .filter(|&i| !model.addons[i].hidden)
++        // benilla-octo (ClassicAPI): an addon for another game type is left out of the list.
++        .filter(|&i| {
++            let a = &model.addons[i];
++            a.octo_wrong != Some(crate::octo_toc::WRONG_GAME_TYPE)
++                || a.security == AddonSecurity::Secure
++        })
+         .collect();
+     let title = |i: usize| {
+         let a = &model.addons[i];
+@@ -276,10 +284,21 @@ fn gate_rows(model: &Model) -> Vec<GateRow<'_>> {
+             corrupt: a.corrupt,
+             loaded: a.loaded,
+             dependencies: a.dependencies.iter().map(String::as_str).collect(),
++            octo_wrong: None,
+         })
+         .collect()
+ }
+ 
++/// benilla-octo (ClassicAPI): [`gate_rows`] for a real load, which alone checks an addon's game
++/// type (`addons/LoadGate.cpp`).
++fn load_rows(model: &Model) -> Vec<GateRow<'_>> {
++    let mut rows = gate_rows(model);
++    for (row, a) in rows.iter_mut().zip(&model.addons) {
++        row.octo_wrong = a.octo_wrong;
++    }
++    rows
++}
++
+ /// `checkAddonVersion`, read per query as `IsAddonVersionCheckEnabled` (`0x51f180`) does: the
+ /// record's integer (`+0x28`, `SStrToInt` of the value, `0x63e0b0`) is nonzero, so `""`, `"abc"`
+ /// and `"false"` read as off; unset, it is the registered default `"1"`, check on.
+@@ -530,7 +549,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
+             // leaves `UNKNOWN_ERROR` (`0x842ebc`), and an addon with no files to read is `MISSING`.
+             let reason = {
+                 let model = lua.app_data_ref::<Model>().expect("model");
+-                match verdict(&model, i).token() {
++                match can_load(&load_rows(&model), i, true, version_check).token() {
+                     Some(reason) => reason,
+                     None if !host.available(i) => "MISSING".to_owned(),
+                     None => "UNKNOWN_ERROR".to_owned(),
+@@ -594,7 +613,7 @@ pub(super) fn load_row(
+         if a.loaded {
+             return true;
+         }
+-        match can_load(&gate_rows(&model), i, demand, version_check) {
++        match can_load(&load_rows(&model), i, demand, version_check) {
+             Verdict::Loadable => {}
+             Verdict::Refused {
+                 reason: Some(reason),
+@@ -647,7 +666,7 @@ pub(super) fn load_row(
+ /// The first required dependency of row `i` that cannot load, for the gate's `DEP_` refusal: a
+ /// name no addon answers to, or an unloaded one the gate refuses.
+ fn failing_dependency(model: &Model, i: usize, demand: bool, version_check: bool) -> String {
+-    let rows = gate_rows(model);
++    let rows = load_rows(model);
+     let a = &model.addons[i];
+     a.dependencies
+         .iter()
+@@ -822,6 +841,7 @@ fn run_files(lua: &Lua, name: &str, read: &Reader, files: &[String], toc: &mut S
+         let install = format!("{ADDONS_ROOT}{path}");
+         let lua_file = crate::status::runs_as_lua(&path);
+         let Some(bytes) = read(&path) else {
++            super::octo_prof::LOAD_ERRORS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+             // The reference logs `Couldn't open %s` and carries on, so the addon still loads and
+             // `IsAddOnLoaded` answers 1; the miss is warned, never a script error.
+             toc.report(
+@@ -918,10 +938,9 @@ fn swap_exec_context(lua: &Lua, context: Option<String>) -> Option<String> {
+     // (`GetAddOnMemoryUsage`).
+     let pin = context.as_ref().map(|name| format!("@Interface\\AddOns\\{name}\\(load)"));
+     lua.octo_heap(|heap| heap.octo_pin(pin.as_ref().map(|p| p.as_bytes())));
+-    lua.app_data_ref::<Model>()
+-        .expect("model")
+-        .exec_context
+-        .replace(context)
++    let mut model = lua.app_data_mut::<Model>().expect("model");
++    super::octo_prof::context_changes(&mut model);
++    model.exec_context.replace(context)
+ }
+ 
+ /// The host's side: the registry, where its files live, and what to write back.
+@@ -1034,6 +1053,11 @@ impl super::UiScript {
+         load_row(self.lua(), host, i, demand, version_check)
+     }
+ 
++    /// benilla-octo (ClassicAPI): row `i` waits for its load manager from here on.
++    pub fn octo_mark_load_on_demand(&self, i: usize) {
++        self.model_mut().addons[i].load_on_demand = true;
++    }
++
+     /// Run one addon's saved-variables files at the startup walk's position, as `LoadAddOn` does.
+     pub fn load_addon_saved_variables(&self, name: &str) {
+         let i = self
+diff --git a/crates/benilla-ui/src/script/addon_gate.rs b/crates/benilla-ui/src/script/addon_gate.rs
+index cb9c24fbc..8eef4fc35 100644
+--- a/crates/benilla-ui/src/script/addon_gate.rs
++++ b/crates/benilla-ui/src/script/addon_gate.rs
+@@ -32,6 +32,9 @@ pub struct GateRow<'a> {
+     pub loaded: bool,
+     /// `## Dependencies` / `## RequiredDeps` / any `## Dep*` (one list in the reference).
+     pub dependencies: Vec<&'a str>,
++    /// benilla-octo (ClassicAPI): why a real load is refused before every other check; only
++    /// [`super::addon`]'s loader fills it in, as the queries never report it.
++    pub octo_wrong: Option<&'static str>,
+ }
+ 
+ /// The arbiter's answer: loadable, or the two out-params.
+@@ -84,6 +87,12 @@ fn walk(
+         return Verdict::Loadable;
+     }
+     let row = &rows[i];
++    if row.octo_wrong.is_some() {
++        return Verdict::Refused {
++            reason: row.octo_wrong,
++            dep: None,
++        };
++    }
+     // Check 3: enabled.
+     if !row.enabled {
+         return Verdict::Refused {
+@@ -159,6 +168,7 @@ mod tests {
+             load_on_demand: false,
+             loaded: false,
+             dependencies: deps,
++            octo_wrong: None,
+         }
+     }
+ 
+diff --git a/crates/benilla-ui/src/script/event.rs b/crates/benilla-ui/src/script/event.rs
+index 196cfd795..e65ac26a1 100644
+--- a/crates/benilla-ui/src/script/event.rs
++++ b/crates/benilla-ui/src/script/event.rs
+@@ -14,6 +14,13 @@ use mlua::{Function, Lua, Table, Value};
+ use super::{Model, ScriptValue, REG_SCRIPTS};
+ use crate::script::object::frame_wrapper;
+ 
++/// benilla-octo (ClassicAPI): handlers get their values as arguments too (`SetModernScriptArgs`).
++pub static OCTO_MODERN_ARGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
++
++fn modern_args() -> bool {
++    OCTO_MODERN_ARGS.load(std::sync::atomic::Ordering::Relaxed)
++}
++
+ /// `UiScript::fire_event` for engine code that holds only the Lua context.
+ #[track_caller]
+ pub(super) fn fire_global(lua: &Lua, event: &str, args: &[ScriptValue]) {
+@@ -32,6 +39,7 @@ pub(super) struct EventCall<'a> {
+ impl<'a> EventCall<'a> {
+     pub(super) fn new(lua: &'a Lua, args: &'a [Value]) -> Self {
+         let fused = (args.len() <= mlua::EVENT_ARGS
++            && modern_args()
+             && !super::handler_prof::armed()
+             && !super::event_prof::armed())
+         .then(|| {
+@@ -52,6 +60,7 @@ impl<'a> EventCall<'a> {
+             .as_mut()
+             .filter(|_| !super::host::holding(self.lua))
+         {
++            let _run = super::octo_prof::Run::open(self.lua, id, true);
+             let outcome = super::origin::within(super::origin::Origin::Script, || {
+                 super::stdlib::with_capture(|| call.call(id))
+             })?;
+@@ -72,7 +81,8 @@ pub(super) fn fire_update_handler_with(
+     holding: bool,
+ ) -> mlua::Result<()> {
+     let _span = super::span_sink::handler(lua, id, "OnUpdate", "OnUpdate");
+-    if !holding && !super::handler_prof::armed() {
++    if !holding && !super::handler_prof::armed() && modern_args() {
++        let _run = super::octo_prof::Run::open(lua, id, false);
+         let outcome = super::origin::within(super::origin::Origin::Script, || {
+             super::stdlib::with_capture(|| {
+                 lua.call_frame_update(
+@@ -167,6 +177,7 @@ fn fire(lua: &Lua, id: u32, script: &str, extra: Vec<Value>) -> mlua::Result<()>
+     let _fire =
+         super::handler_prof::armed().then(|| super::handler_prof::Fire::open(lua, id, script));
+     let is_event = script == "OnEvent";
++    let _run = super::octo_prof::Run::open(lua, id, is_event);
+     if !is_event || !super::event_prof::armed() {
+         return invoke_with_globals_mode(lua, wrapper, &func, extra, is_event);
+     }
+@@ -260,6 +271,9 @@ fn invoke_with_globals_mode(
+             gbuf[glen].1 = v;
+             glen += 1;
+         }
++        if !modern_args() {
++            alen = 0;
++        }
+         return super::origin::within(super::origin::Origin::Script, || {
+             super::stdlib::with_capture(|| {
+                 lua.call_with_globals_args(func, &gbuf[..glen], &abuf[..alen], handler.as_ref())
+@@ -272,6 +286,9 @@ fn invoke_with_globals_mode(
+         args.push(lua.globals().get::<Value>("event").unwrap_or(Value::Nil));
+     }
+     args.extend(extra.iter().cloned());
++    if !modern_args() {
++        args.clear();
++    }
+ 
+     let mut globals: Vec<(&str, Value)> = Vec::with_capacity(2 + extra.len());
+     globals.push(("this", Value::Table(wrapper)));
+diff --git a/crates/benilla-ui/src/script/glue_addons.rs b/crates/benilla-ui/src/script/glue_addons.rs
+index b6b8a65d1..fba1ce511 100644
+--- a/crates/benilla-ui/src/script/glue_addons.rs
++++ b/crates/benilla-ui/src/script/glue_addons.rs
+@@ -96,6 +96,7 @@ fn gate_rows<'a>(model: &'a Model, store: &EnableStore) -> Vec<GateRow<'a>> {
+             corrupt: a.corrupt,
+             loaded: a.loaded,
+             dependencies: a.dependencies.iter().map(String::as_str).collect(),
++            octo_wrong: None,
+         })
+         .collect()
+ }
+diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
+index 2a28dfbee..f5450dea4 100644
+--- a/crates/benilla-ui/src/script/mod.rs
++++ b/crates/benilla-ui/src/script/mod.rs
+@@ -118,6 +118,7 @@ mod gossip;
+ mod guild;
+ mod guild_read;
+ mod handler_prof;
++pub mod octo_prof;
+ mod held;
+ mod host;
+ mod hyperlink;
+diff --git a/crates/benilla-ui/src/script/model.rs b/crates/benilla-ui/src/script/model.rs
+index 2ef0f1c5d..a049fb4ba 100644
+--- a/crates/benilla-ui/src/script/model.rs
++++ b/crates/benilla-ui/src/script/model.rs
+@@ -262,6 +262,8 @@ pub(crate) struct Model {
+     /// (`0x6ee1ae`): `None` is its resting 0, under which the UI's own files load; an insecure
+     /// addon's load sets its name ([`crate::script::addon_load_context`]).
+     pub(crate) exec_context: std::cell::RefCell<Option<String>>,
++    /// benilla-octo (ClassicAPI): what the addons' handlers cost.
++    pub(crate) octo_prof: super::octo_prof::OctoProf,
+     /// `FrameXML_Debug`'s flag (`0x488440` over `[0xceea30]`, boots 0); the loader's trace lines
+     /// print while it is greater than 0 (`0x6ee298`), so it is signed.
+     pub(crate) framexml_debug: std::cell::Cell<i32>,
+@@ -1561,6 +1563,7 @@ impl Model {
+             addons_saved_character: None,
+             framexml_templates: Default::default(),
+             exec_context: Default::default(),
++            octo_prof: Default::default(),
+             framexml_debug: Default::default(),
+             load_log: Default::default(),
+             arena: WidgetArena::new(),
+@@ -2007,6 +2010,7 @@ impl Model {
+         self.next_id += 1;
+         self.frame_to_id.insert(h, id);
+         self.id_to_frame.insert(id, h);
++        self.octo_prof.made(id, self.exec_context.get_mut().as_deref());
+         // Every creation path mints here, so a new frame always joins the graph. A region already
+         // a node on it gains its owner edge and the owner's id in its hash, so it re-derives too.
+         self.name_layout_node(id);
+diff --git a/crates/benilla-ui/src/script/octo_prof.rs b/crates/benilla-ui/src/script/octo_prof.rs
+new file mode 100644
+index 000000000..9db43bf83
+--- /dev/null
++++ b/crates/benilla-ui/src/script/octo_prof.rs
+@@ -0,0 +1,254 @@
++//! benilla-octo (ClassicAPI): what each addon's handlers cost a frame (`C_AddOnProfiler`,
++//! `profile/AddOnProfiler.cpp`), the script time of `GetScriptCPUUsage` and `GetEventCPUUsage`
++//! (`profile/ScriptTime.cpp`), and which addons had an error as they loaded
++//! (`addons/LoadError.cpp`).
++
++use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
++use std::time::Instant;
++
++use mlua::Lua;
++
++use super::Model;
++
++/// `kRingSize`: the frames the recent average runs over.
++const RING: usize = 60;
++/// `kThresholdsMs`, in nanoseconds.
++const OVER: [u64; 7] =
++    [1_000_000, 5_000_000, 10_000_000, 50_000_000, 100_000_000, 500_000_000, 1_000_000_000];
++
++/// The errors the error function heard since a load began or ended, and the files that did not open.
++pub static LOAD_ERRORS: AtomicU32 = AtomicU32::new(0);
++
++#[derive(Clone)]
++pub struct Record {
++    session: u64,
++    session_ticks: u64,
++    recent: u64,
++    ring: [u64; RING],
++    encounter: u64,
++    encounter_ticks: u64,
++    peak: u64,
++    over: [u64; 7],
++}
++
++impl Default for Record {
++    fn default() -> Self {
++        Record {
++            session: 0,
++            session_ticks: 1,
++            recent: 0,
++            ring: [0; RING],
++            encounter: 0,
++            encounter_ticks: 1,
++            peak: 0,
++            over: [0; 7],
++        }
++    }
++}
++
++impl Record {
++    fn charge(&mut self, tick: u64, ns: u64, encounter: bool) {
++        self.session += ns;
++        self.recent += ns;
++        self.ring[tick as usize % RING] += ns;
++        if encounter {
++            self.encounter += ns;
++        }
++    }
++
++    fn peak(&mut self, tick: u64) {
++        let ns = self.ring[tick as usize % RING];
++        self.peak = self.peak.max(ns);
++        for (n, at) in self.over.iter_mut().zip(OVER) {
++            if ns < at {
++                break;
++            }
++            *n += 1;
++        }
++    }
++
++    fn advance(&mut self, tick: u64, encounter: bool) {
++        self.session_ticks += 1;
++        self.recent -= std::mem::take(&mut self.ring[tick as usize % RING]);
++        if encounter {
++            self.encounter_ticks += 1;
++        }
++    }
++
++    /// `Enum.AddOnProfilerMetric`, times in milliseconds.
++    fn read(&self, tick: u64, metric: usize) -> f64 {
++        let ms = |ns: u64| ns as f64 / 1e6;
++        match metric {
++            0 => ms(self.session) / self.session_ticks as f64,
++            1 => ms(self.recent) / RING as f64,
++            2 => ms(self.encounter) / self.encounter_ticks as f64,
++            3 => ms(self.ring[(tick as usize + RING - 1) % RING]),
++            4 => ms(self.peak),
++            m => self.over.get(m - 5).map_or(0.0, |n| *n as f64),
++        }
++    }
++}
++
++/// The profiler's state, one per VM. An addon's number is its place in `addons` plus one.
++#[derive(Clone, Default)]
++pub struct OctoProf {
++    addons: Vec<(String, Record)>,
++    application: Record,
++    overall: Record,
++    /// The addon that made each frame, by frame id; 0 for the interface's own.
++    owners: Vec<u16>,
++    timing: u16,
++    tick: u64,
++    encounter: bool,
++    /// `scriptProfile` is on.
++    pub script: bool,
++    script_ns: u64,
++    event_ns: u64,
++    pub signals: u32,
++    pub failed: std::collections::HashSet<String>,
++}
++
++impl OctoProf {
++    fn number(&mut self, name: &str) -> u16 {
++        // The addon loading now is the last one listed.
++        let at = self.addons.iter().rposition(|(n, _)| n == name).unwrap_or_else(|| {
++            self.addons.push((name.to_string(), Record::default()));
++            self.addons.len() - 1
++        });
++        at as u16 + 1
++    }
++
++    /// Who owns what is made now: the addon loading, else the one whose code runs.
++    pub fn owner(&mut self, loading: Option<&str>) -> u16 {
++        match loading {
++            Some(name) => self.number(name),
++            None => self.timing,
++        }
++    }
++
++    pub fn made(&mut self, id: u32, loading: Option<&str>) {
++        let owner = self.owner(loading);
++        if owner != 0 {
++            let id = id as usize;
++            if self.owners.len() <= id {
++                self.owners.resize(id + 1, 0);
++            }
++            self.owners[id] = owner;
++        }
++    }
++
++    pub fn begin(&mut self, owner: u16) -> bool {
++        if self.timing != 0 || owner == 0 {
++            return false;
++        }
++        self.timing = owner;
++        true
++    }
++
++    pub fn finish(&mut self, ns: u64) {
++        let owner = std::mem::take(&mut self.timing);
++        let (tick, encounter) = (self.tick, self.encounter);
++        if let Some((_, r)) = (owner as usize).checked_sub(1).and_then(|i| self.addons.get_mut(i)) {
++            r.charge(tick, ns, encounter);
++            self.overall.charge(tick, ns, encounter);
++        }
++    }
++
++    /// A frame of `ns` ended.
++    pub fn tick(&mut self, ns: u64, encounter: bool) {
++        self.application.charge(self.tick, ns, encounter);
++        let (tick, next) = (self.tick, self.tick + 1);
++        let all = self.addons.iter_mut().map(|(_, r)| r);
++        for r in all.chain([&mut self.overall, &mut self.application]) {
++            r.peak(tick);
++            r.advance(next, encounter);
++        }
++        self.tick = next;
++        self.encounter = encounter;
++    }
++
++    pub fn addon(&self, name: &str, metric: usize) -> f64 {
++        self.addons.iter().find(|(n, _)| n == name).map_or(0.0, |(_, r)| r.read(self.tick, metric))
++    }
++
++    pub fn application(&self, metric: usize) -> f64 {
++        self.application.read(self.tick, metric)
++    }
++
++    pub fn overall(&self, metric: usize) -> f64 {
++        self.overall.read(self.tick, metric)
++    }
++
++    /// The `k` addons with the most of `metric`, the most first; every one for a negative `k`.
++    pub fn top(&self, metric: usize, k: i32) -> Vec<(String, f64)> {
++        let mut all: Vec<_> =
++            self.addons.iter().map(|(n, r)| (n.clone(), r.read(self.tick, metric))).collect();
++        all.sort_by(|a, b| b.1.total_cmp(&a.1));
++        if let Ok(k) = usize::try_from(k) {
++            all.truncate(k);
++        }
++        all
++    }
++
++    /// Milliseconds in handlers, in event handlers, and the events told.
++    pub fn script_time(&self) -> (f64, f64, u32) {
++        (self.script_ns as f64 / 1e6, self.event_ns as f64 / 1e6, self.signals)
++    }
++
++    pub fn reset_script(&mut self) {
++        (self.script_ns, self.event_ns, self.signals) = (0, 0, 0);
++    }
++}
++
++/// A handler's run, timed when it is an addon's or while `scriptProfile` is on.
++pub(super) struct Run<'a> {
++    lua: &'a Lua,
++    addon: Option<Instant>,
++    script: Option<Instant>,
++    event: bool,
++}
++
++impl<'a> Run<'a> {
++    #[inline]
++    pub(super) fn open(lua: &'a Lua, id: u32, event: bool) -> Run<'a> {
++        let (addon, script) = {
++            let mut model = lua.app_data_mut::<Model>().expect("model");
++            // As the addons load nothing is timed.
++            let loading = model.exec_context.get_mut().is_some();
++            let prof = &mut model.octo_prof;
++            let owner = prof.owners.get(id as usize).copied().unwrap_or(0);
++            (owner != 0 && !loading && prof.begin(owner), prof.script)
++        };
++        let now = (addon || script).then(Instant::now);
++        Run { lua, addon: now.filter(|_| addon), script: now.filter(|_| script), event }
++    }
++}
++
++impl Drop for Run<'_> {
++    #[inline]
++    fn drop(&mut self) {
++        let Some(from) = self.addon.or(self.script) else { return };
++        let ns = from.elapsed().as_nanos() as u64;
++        if let Some(mut model) = self.lua.app_data_mut::<Model>() {
++            let prof = &mut model.octo_prof;
++            if self.addon.is_some() {
++                prof.finish(ns);
++            }
++            if self.script.is_some() {
++                prof.script_ns += ns;
++                if self.event {
++                    prof.event_ns += ns;
++                }
++            }
++        }
++    }
++}
++
++/// The load context changes: the errors heard since the last change are the addon's that loads.
++pub(super) fn context_changes(model: &mut Model) {
++    if LOAD_ERRORS.swap(0, Relaxed) != 0 {
++        if let Some(name) = model.exec_context.get_mut().clone() {
++            model.octo_prof.failed.insert(name);
++        }
++    }
++}
+diff --git a/crates/benilla-ui/src/script/region.rs b/crates/benilla-ui/src/script/region.rs
+index 5634c2c74..21c1dd43e 100644
+--- a/crates/benilla-ui/src/script/region.rs
++++ b/crates/benilla-ui/src/script/region.rs
+@@ -523,6 +523,15 @@ fn portrait_target(lua: &Lua, target: &Value) -> mlua::Result<RegionHandle> {
+     })
+ }
+ 
++/// benilla-octo (ClassicAPI): bind a texture to a bake the app makes under `token`.
++pub(crate) fn octo_portrait(model: &mut Model, rh: RegionHandle, token: String) {
++    model.set_texel(rh, super::texel::TexSet::Own(None));
++    let data = model.region_data.entry(rh).or_default();
++    data.portrait_unit = Some(token);
++    data.circular = true;
++    model.note_art(rh);
++}
++
+ /// The two portrait globals, which only the in-game state registers (`SetPortraitTexture` in
+ /// table `0x850438`, `SetPortraitToTexture` in `0x83de68`).
+ pub(super) fn install_in_game(lua: &Lua) -> mlua::Result<()> {
+diff --git a/crates/benilla-ui/src/script/stdlib.rs b/crates/benilla-ui/src/script/stdlib.rs
+index 1135f4bc7..f705b2c2a 100644
+--- a/crates/benilla-ui/src/script/stdlib.rs
++++ b/crates/benilla-ui/src/script/stdlib.rs
+@@ -145,6 +145,7 @@ fn error_handler(lua: &Lua) -> Option<Value> {
+ /// 225 (`0x6f65cf`), `error in error handling`. The host's log reads the message from
+ /// [`with_capture`], since the call may answer anything.
+ fn error_function_native(vm: &mut Vm, nargs: usize) -> Result<usize, LuaError> {
++    super::octo_prof::LOAD_ERRORS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+     let msg = vm.arg(nargs, 0);
+     let key = vm.str(super::REG_ERRORHANDLER.as_bytes());
+     let held = vm.heap.table(vm.registry).get(key);
+diff --git a/crates/benilla-ui/src/script/tick.rs b/crates/benilla-ui/src/script/tick.rs
+index 66916891a..de526b3c9 100644
+--- a/crates/benilla-ui/src/script/tick.rs
++++ b/crates/benilla-ui/src/script/tick.rs
+@@ -378,7 +378,8 @@ fn fire_event_dispatch(lua: &Lua, event: &str, args: EventArgs<'_>) {
+     super::origin::check(event, Some(lua));
+     let model_mut = || lua.app_data_mut::<Model>().expect("model app_data set");
+     let (slot, first) = {
+-        let model = model_mut();
++        let mut model = model_mut();
++        model.octo_prof.signals = model.octo_prof.signals.wrapping_add(1);
+         let Some(slot) = model.event_to_frames.slot(event) else {
+             return;
+         };
+diff --git a/crates/benilla-ui/src/toc.rs b/crates/benilla-ui/src/toc.rs
+index f479465e0..d719f5e0f 100644
+--- a/crates/benilla-ui/src/toc.rs
++++ b/crates/benilla-ui/src/toc.rs
+@@ -244,6 +244,14 @@ impl Toc {
+         })
+     }
+ 
++    /// benilla-octo (ClassicAPI): [`Self::later_client_directive`] for every line of the key.
++    pub fn later_client_values<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> {
++        self.directives.iter().filter_map(move |d| {
++            let (k, v) = d.line.split_once(':')?;
++            k.trim().eq_ignore_ascii_case(key).then(|| v.trim())
++        })
++    }
++
+     /// One metadata entry of [`Self::metadata`].
+     pub fn metadata_value(&self, folder: &str, key: &str, locale: usize) -> Option<String> {
+         self.metadata(folder, locale)
+-- 
+2.98.0
+
