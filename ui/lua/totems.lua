@@ -39,14 +39,31 @@ end)
 
 local function check(slot)
     slot = tonumber(slot)
-    if not slot or slot < 1 or slot > 4 then error("Usage: GetTotemInfo(slot)", 3) end
+    if not slot then error("Usage: GetTotemInfo(slot)", 3) end
+    slot = slot < 0 and math.ceil(slot) or math.floor(slot)
+    if slot < 1 or slot > 4 then error("Totem slot must be in range of 1 to 4", 3) end
     return slot
 end
 
+-- The Fire, Earth, Water and Air Totem items.
+local TOOLS = { 5176, 5175, 5177, 5178 }
+
 function GetTotemInfo(slot)
-    local t = totems[check(slot)]
-    if not t then return false, "", 0, 0, "" end
-    return true, t.name, t.start, t.duration, t.icon
+    slot = check(slot)
+    local t = totems[slot]
+    -- An empty slot answers whether its totem tool is carried.
+    if not t then
+        return (GetItemCount(TOOLS[slot]) or 0) > 0, "", 0, 0, "", 1, 0
+    end
+    -- The name is the creature's, nil until it is seen.
+    local guid = __classicapi_totem_guid(slot)
+    return true, guid and UnitName(guid) or nil, math.floor(t.start), math.floor(t.duration), t.icon, 1, t.spell
+end
+
+-- The start and duration, unrounded, for GetTotemDuration.
+function __classicapi_totem_span(slot)
+    local t = totems[slot]
+    if t then return t.start, t.duration end
 end
 
 function GetTotemTimeLeft(slot)

@@ -59,6 +59,9 @@ pub struct MapTables {
     pub area_order: Vec<u32>,
     /// A file off the patch chain, for the overlay art's sizes.
     pub read: Box<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>,
+    /// A BLP's size and alpha bytes, for the overlay art's coverage.
+    #[allow(clippy::type_complexity)]
+    pub decode: Box<dyn Fn(&[u8]) -> Option<(u32, u32, Vec<u8>)> + Send + Sync>,
     /// Whether the patch chain holds a file, for the map art.
     pub exists: Box<dyn Fn(&str) -> bool + Send + Sync>,
     /// `Map.dbc`: id to (name, instance type).
@@ -290,6 +293,69 @@ fn area_explored(t: &MapTables, explored: &[u32], area: u32) -> bool {
     explored.get((a.explore_bit / 32) as usize).is_some_and(|w| w & (1 << (a.explore_bit % 32)) != 0)
 }
 
+thread_local! {
+    /// The alpha of each overlay art file looked at, by its path.
+    #[allow(clippy::type_complexity)]
+    static ALPHAS: RefCell<HashMap<String, Option<(u32, u32, Vec<u8>)>>> = RefCell::new(HashMap::new());
+}
+
+/// `Overlays::ArtAlphaAt`: the alpha an overlay's art draws on the canvas pixel under a point; a
+/// later tile lies over an earlier one.
+fn art_alpha(t: &MapTables, dir: &str, o: &OverlayRow, x: f64, y: f64) -> u8 {
+    if o.texture.is_empty() {
+        return 0;
+    }
+    let base = format!("Interface\\WorldMap\\{dir}\\{}", o.texture);
+    let r = RESOLVED.with(|c| c.borrow_mut().entry(o.id).or_insert_with(|| resolve(t, &base, o.size)).clone());
+    let (px, py) = (x.floor() + 0.5, y.floor() + 0.5);
+    let mut alpha = 0;
+    for i in 0..r.files.len() {
+        let [tx, ty, w, h, cx, cy] = tile(&r, i, o.size, o.offset);
+        let (u, v) = ((px - tx) / w, (py - ty) / h);
+        if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+            continue;
+        }
+        let path = format!("{base}{}.blp", i + 1);
+        ALPHAS.with(|c| {
+            let mut c = c.borrow_mut();
+            let art = c.entry(path.clone()).or_insert_with(|| (t.decode)(&(t.read)(&path)?));
+            if let Some((fw, fh, a)) = art {
+                let fx = ((u * cx * f64::from(*fw)) as u32).min(*fw - 1);
+                let fy = ((v * cy * f64::from(*fh)) as u32).min(*fh - 1);
+                alpha = a.get((fy * *fw + fx) as usize).copied().unwrap_or(0);
+            }
+        });
+    }
+    alpha
+}
+
+/// `C_MapExplorationInfo.GetExploredAreaIDsAtPosition`: the explored areas whose art covers a
+/// point of a map, the most opaque art's first.
+fn explored_at(lua: &Lua, t: &MapTables, ui: i64, nx: f64, ny: f64) -> Vec<u32> {
+    const COVERS: u8 = 128;
+    let Some(wma) = row_for_ui_map(t, ui) else { return Vec::new() };
+    let explored = lua.app_data_ref::<Model>().expect("model app_data").worldmap.explored.clone();
+    if explored.is_empty() {
+        return Vec::new();
+    }
+    let dir = row(t, wma).map(|r| r.name.as_str()).filter(|n| !n.is_empty()).unwrap_or("World");
+    let mut hits: Vec<(u8, &OverlayRow)> = t
+        .overlays
+        .iter()
+        .filter(|o| o.wma == wma && o.area_ids.iter().any(|&a| area_explored(t, &explored, a)))
+        .map(|o| (art_alpha(t, dir, o, nx * 1002.0, ny * 668.0), o))
+        .filter(|h| h.0 >= COVERS)
+        .collect();
+    hits.sort_by_key(|h| std::cmp::Reverse(h.0));
+    let mut out = Vec::new();
+    for a in hits.iter().flat_map(|h| h.1.area_ids.iter().copied()) {
+        if area_explored(t, &explored, a) && !out.contains(&a) {
+            out.push(a);
+        }
+    }
+    out
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Filter {
     All,
@@ -412,6 +478,13 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|lua, a: Value| {
             let Some(t) = tables() else { return lua.create_table() };
             zone_overlays(lua, t, arg_row(lua, t, &a), Filter::Unexplored)
+        })?,
+    )?;
+
+    lua.globals().set(
+        "__classicapi_explored_at",
+        lua.create_function(|lua, (ui, x, y): (i64, f64, f64)| {
+            Ok(tables().map(|t| explored_at(lua, t, ui, x, y)).unwrap_or_default())
         })?,
     )?;
 

@@ -286,8 +286,9 @@ return function(W)
         end
         local index = floor(slot)
         if index < 1 or index > 4 then return end
-        local active, name, start, duration = GetTotemInfo(index)
-        if not active then return end
+        local start, duration = __classicapi_totem_span(index)
+        if not start then return end
+        local _, name = GetTotemInfo(index)
         local left = math.max(0, (start or 0) + (duration or 0) - GetTime())
         local color = NORMAL_FONT_COLOR or { r = 1, g = 0.82, b = 0 }
         self:ClearLines()

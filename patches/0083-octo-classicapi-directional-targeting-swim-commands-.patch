@@ -1,0 +1,479 @@
+From 0e3aae56757141987c59b1121be25e970fa686d7 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:44:41 +0100
+Subject: [PATCH] octo/classicapi: directional targeting, swim commands, camera
+ centering, plate insets and the open loot's rows
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/player.rs             |  2 +-
+ crates/benilla-app/src/player/camera_view.rs | 10 +++
+ crates/benilla-app/src/player/controller.rs  | 10 ++-
+ crates/benilla-app/src/player/state.rs       |  2 +
+ crates/benilla-app/src/player/swim.rs        | 69 +++++++++++++++++
+ crates/benilla-app/src/target/by_name.rs     |  5 ++
+ crates/benilla-app/src/target/mod.rs         |  3 +-
+ crates/benilla-app/src/target/scan.rs        | 81 ++++++++++++++++++++
+ crates/benilla-app/src/target/script.rs      | 18 +++++
+ crates/benilla-app/src/ui_loot/mod.rs        |  6 ++
+ crates/benilla-ui/src/script/calls.rs        |  2 +
+ crates/benilla-ui/src/script/camera_view.rs  |  2 +
+ crates/benilla-ui/src/script/nameplate.rs    | 24 ++++++
+ crates/benilla-ui/src/script/pointer.rs      |  1 +
+ 14 files changed, 232 insertions(+), 3 deletions(-)
+
+diff --git a/crates/benilla-app/src/player.rs b/crates/benilla-app/src/player.rs
+index 926a0a09e..67f17106e 100644
+--- a/crates/benilla-app/src/player.rs
++++ b/crates/benilla-app/src/player.rs
+@@ -132,7 +132,7 @@ use state::{
+ };
+ /// The swim boundary `0.75·h`, also the wade ceiling, for the creature swim marker and the
+ /// footstep splash, which have no `Player`.
+-pub(crate) use swim::{may_swim, swim_enter_depth};
++pub(crate) use swim::{may_swim, swim_enter_depth, OCTO_VERTICAL};
+ /// The camera on a followed object, for the tests of the arrows' feeds.
+ #[cfg(test)]
+ pub(crate) use view_subject::followed_tests::camera_on_an_eye;
+diff --git a/crates/benilla-app/src/player/camera_view.rs b/crates/benilla-app/src/player/camera_view.rs
+index c23898276..67cc1412a 100644
+--- a/crates/benilla-app/src/player/camera_view.rs
++++ b/crates/benilla-app/src/player/camera_view.rs
+@@ -470,6 +470,16 @@ impl ViewSteps<'_, '_> {
+                 // `[cam+0x100] += arg * pi/180` (`0x50b6c9`-`0x50b6d8`), wrapped as at `0x50d779`.
+                 rig.flip_yaw = wrap_pi(rig.flip_yaw + degrees.to_radians());
+             }
++            // octo (classicapi), `Camera::Center`: the engine's two armers at a quarter of their
++            // time, the pitch to 15 degrees and the yaw to behind the unit.
++            CameraViewRequest::OctoCenter => {
++                const PITCH: f32 = 0.261_799_4;
++                const FACTOR: f32 = 0.25;
++                let rate = cvars.pitch_speed.to_radians() / FACTOR;
++                ViewBlend::arm(&mut rig.view_blend.pitch, cam.pitch, -PITCH, rate);
++                let offset = wrap_pi(cam.yaw - face_yaw);
++                rig.follow.arm_view(offset, 0.0, cvars.yaw_speed / FACTOR);
++            }
+         }
+         if write_active {
+             writes.push((CVAR_ACTIVE_VIEW, views.current.to_string()));
+diff --git a/crates/benilla-app/src/player/controller.rs b/crates/benilla-app/src/player/controller.rs
+index b06a6bc58..8569d1158 100644
+--- a/crates/benilla-app/src/player/controller.rs
++++ b/crates/benilla-app/src/player/controller.rs
+@@ -623,7 +623,9 @@ pub(super) fn control(
+                 info!("mouse: unmapped button Other({n}) — bindings know BUTTON4/BUTTON5 as winit Forward/Back");
+             }
+         }
+-        let axes = input::move_axes(binds, &mut player, both_buttons, may_translate, may_turn);
++        let mut axes = input::move_axes(binds, &mut player, both_buttons, may_translate, may_turn);
++        // octo (classicapi): a held ascend or descend swims forward by itself.
++        let octo_pressed = swim::octo_forward(&player, &mut axes);
+         let input::MoveAxes {
+             fwd: fwd_axis,
+             side: side_axis,
+@@ -764,6 +766,7 @@ pub(super) fn control(
+         if let Some(surface) = surface_y {
+             move_trace::swim(player.pos.y, surface, swimming, player.collision_height.0);
+         }
++        want_jump |= swim::octo_surfaces(&mut player, surface_y, swimming) && may_translate;
+         // Space while swimming is the Jump command (`0x7c6230`), once per press: it breaches at
+         // the surface and hops about 1.6 yd below it, re-latching swim once the launch halves
+         // (`0x7c5de0`). It clears SWIMMING before the mover, so this frame's mover, flags and wire
+@@ -892,6 +895,11 @@ pub(super) fn control(
+                 }
+             }
+         }
++        if swim::octo_pitch(&mut player, fwd_axis, octo_pressed, swimming) {
++            if let Some(call) = speed_capsule.13.as_deref_mut() {
++                call.frame_wrote();
++            }
++        }
+         let mut swim_pitch = 0.0_f32;
+         // Pre-step feet Y, the true take-off height: the step already rises one jump tick.
+         let launch_y = player.pos.y;
+diff --git a/crates/benilla-app/src/player/state.rs b/crates/benilla-app/src/player/state.rs
+index 1a3c154b1..d616c7ba6 100644
+--- a/crates/benilla-app/src/player/state.rs
++++ b/crates/benilla-app/src/player/state.rs
+@@ -334,6 +334,8 @@ pub(crate) struct MoverLock {
+ /// `PartialEq` serves the test that the session end resets the whole of it to `Player::default()`.
+ #[derive(Resource, Default, PartialEq)]
+ pub(crate) struct Player {
++    /// octo (classicapi): the held ascend or descend's own state.
++    pub(super) octo_vertical: super::swim::OctoVertical,
+     pub(crate) active: bool,
+     /// The modes the server has granted our mover.
+     pub(super) modes: MoveModes,
+diff --git a/crates/benilla-app/src/player/swim.rs b/crates/benilla-app/src/player/swim.rs
+index 70731d37c..492a7dc6a 100644
+--- a/crates/benilla-app/src/player/swim.rs
++++ b/crates/benilla-app/src/player/swim.rs
+@@ -189,6 +189,75 @@ pub(super) fn hand_off_pitch(player: &mut Player, aim: f32) {
+     player.set_pitch_due = true;
+ }
+ 
++/// octo (classicapi), `Input::Swim`: the ascend and descend commands held, bits 1 and 2.
++pub(crate) static OCTO_VERTICAL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
++
++/// octo (classicapi): what a held ascend or descend took over.
++#[derive(Default, PartialEq)]
++pub(crate) struct OctoVertical {
++    /// The pitch to give back at the release.
++    restore: Option<f32>,
++    /// This swim's rise has jumped out.
++    surfaced: bool,
++}
++
++fn octo_vertical() -> f32 {
++    match OCTO_VERTICAL.load(std::sync::atomic::Ordering::Relaxed) {
++        1 => 1.0,
++        2 => -1.0,
++        _ => 0.0,
++    }
++}
++
++/// octo (classicapi): the forward a held ascend or descend presses for itself, while no forward or
++/// backward is on. Whether it pressed one, for [`octo_pitch`].
++pub(super) fn octo_forward(player: &Player, axes: &mut super::input::MoveAxes) -> bool {
++    let press = octo_vertical() != 0.0 && player.swimming && axes.fwd == 0;
++    if press {
++        axes.fwd = 1;
++        axes.translating = true;
++    }
++    press
++}
++
++/// octo (classicapi): whether a rise has reached the surface, where it jumps out once a swim.
++pub(super) fn octo_surfaces(player: &mut Player, surface_y: Option<f32>, swimming: bool) -> bool {
++    if !swimming {
++        player.octo_vertical.surfaced = false;
++        return false;
++    }
++    let at_surface = surface_y
++        .is_some_and(|s| s - player.pos.y < swim_enter_depth(player.collision_height.0) + 1.0 / 36.0);
++    let out = octo_vertical() > 0.0 && !player.octo_vertical.surfaced && at_surface;
++    player.octo_vertical.surfaced |= out;
++    out
++}
++
++/// octo (classicapi): the pitch a held ascend or descend swims at: straight up or down alone, half
++/// that with forward, turned over with backward; the pitch before it at the release.
++pub(super) fn octo_pitch(player: &mut Player, fwd: i32, pressed: bool, swimming: bool) -> bool {
++    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
++    let vertical = octo_vertical();
++    if vertical == 0.0 || !swimming {
++        let Some(pitch) = player.octo_vertical.restore.take() else { return false };
++        hand_off_pitch(player, pitch);
++        return true;
++    }
++    let angle = match fwd.signum() {
++        _ if pressed => FRAC_PI_2,
++        1 => FRAC_PI_4,
++        -1 => -FRAC_PI_4,
++        _ => FRAC_PI_2,
++    };
++    let held = player.mover_pitch;
++    player.octo_vertical.restore.get_or_insert(held);
++    if (held - angle * vertical).abs() <= 1e-4 {
++        return false;
++    }
++    hand_off_pitch(player, angle * vertical);
++    true
++}
++
+ /// What the camera driver's swim levelling reads besides the pitch, the band and the CVars.
+ #[derive(Clone, Copy, Debug, Default)]
+ pub(super) struct LevelGates {
+diff --git a/crates/benilla-app/src/target/by_name.rs b/crates/benilla-app/src/target/by_name.rs
+index ce0ff28a7..a103802a5 100644
+--- a/crates/benilla-app/src/target/by_name.rs
++++ b/crates/benilla-app/src/target/by_name.rs
+@@ -708,6 +708,9 @@ pub(super) struct Owing {
+     debt: SelectDebt,
+ }
+ 
++/// octo (classicapi): the target the game holds loosely (`Target::Reason::IsLoose`), 0 for none.
++pub(crate) static OCTO_LOOSE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
+ /// Everything [`scan::commit_owing`], the one `SetSelection` path, needs.
+ #[derive(SystemParam)]
+ #[allow(clippy::type_complexity)] // one bundled param, the app's convention for big query sets
+@@ -1022,6 +1025,8 @@ impl SelectCommit<'_, '_> {
+         if self.held_unit(guid).is_none() && !self.member_or_pet(guid) {
+             return false;
+         }
++        // octo (classicapi): a target asked for is no longer a loose one.
++        OCTO_LOOSE.store(0, std::sync::atomic::Ordering::Relaxed);
+         self.set(guid);
+         true
+     }
+diff --git a/crates/benilla-app/src/target/mod.rs b/crates/benilla-app/src/target/mod.rs
+index affda626e..09086c3ed 100644
+--- a/crates/benilla-app/src/target/mod.rs
++++ b/crates/benilla-app/src/target/mod.rs
+@@ -95,7 +95,8 @@ pub(crate) use scan::{
+ pub(crate) use by_name::{assistable_alive, Candidacy, NameSearch, PlayerLookup};
+ // The one SetSelection path, for the loot response's select (`0x48f3a0`), and what a selecting
+ // call owes after its signals.
+-pub(crate) use by_name::{SelectCommit, SelectDebt};
++pub(crate) use by_name::{SelectCommit, SelectDebt, OCTO_LOOSE};
++pub(crate) use script::OCTO_DIRECTIONAL;
+ // The follow's start gate, for `/follow` and for `FollowUnit` and `FollowByName` in their calls.
+ pub(crate) use by_name::{FollowStart, FollowSteps};
+ // The selector's colour and the faction catalog it and the model read.
+diff --git a/crates/benilla-app/src/target/scan.rs b/crates/benilla-app/src/target/scan.rs
+index 8f09a2934..0a675acfa 100644
+--- a/crates/benilla-app/src/target/scan.rs
++++ b/crates/benilla-app/src/target/scan.rs
+@@ -87,6 +87,8 @@ impl ScanSide {
+             NearestMode::OctoAny => Self::OctoAny,
+             NearestMode::OctoEnemyPlayer => Self::OctoEnemyPlayer,
+             NearestMode::OctoFriendPlayer => Self::OctoFriendPlayer,
++            NearestMode::OctoDirection { friend: false, .. } => Self::Enemy,
++            NearestMode::OctoDirection { friend: true, .. } => Self::Friend,
+         }
+     }
+ }
+@@ -321,6 +323,85 @@ impl TargetScan<'_, '_> {
+         self.stores.get(entity).ok()
+     }
+ 
++    /// octo (classicapi), `Target::Nearest::TargetDirection`: the unit of `side` nearest to
++    /// `facing`'s direction on the screen from `from` (the selection, else us), one inside the
++    /// cone first.
++    pub(super) fn octo_direction(&self, side: ScanSide, facing: f32, angle: f32, from: Option<u64>) -> Option<u64> {
++        const MIN_CONE: f32 = 0.392_699_09;
++        use benilla_assets::coords::bevy_to_wow;
++        let (self_tf, _, self_guid) = self.self_q.single().ok()?;
++        let me = self_guid.map(|g| g.0);
++        let (camera, pose) = self.camera.single().ok()?;
++        let view = GlobalTransform::from(*pose);
++        let vp = camera.logical_viewport_size()?;
++        // The world frame's screen units, y up, and the depth in yards.
++        let aspect = vp.x / vp.y;
++        let (h, w) = (1.0 / (1.0 + aspect * aspect).sqrt(), aspect / (1.0 + aspect * aspect).sqrt());
++        let screen = |at: Vec3| {
++            let ndc = camera.world_to_ndc(&view, at)?;
++            let depth = (at - pose.translation).dot(*pose.forward());
++            let on = depth > 0.0 && ndc.x.abs() <= 1.0 && ndc.y.abs() <= 1.0;
++            Some((Vec3::new((ndc.x + 1.0) * 0.5 * w, (ndc.y + 1.0) * 0.5 * h, depth), on))
++        };
++        let held = from.filter(|g| Some(*g) != me).and_then(|g| {
++            let (.., tf, _) = self.units.get(self.entity_of(g)?).ok()?;
++            screen(tf.translation).filter(|s| s.1).map(|s| (Some(g), tf.translation, s.0))
++        });
++        let (origin, at, origin_screen) = match held {
++            Some(h) => h,
++            None => (None, self_tf.translation, screen(self_tf.translation)?.0),
++        };
++        let at = bevy_to_wow(at);
++        let fwd = bevy_to_wow(*pose.forward());
++        let (s, c) = (std::f32::consts::TAU - facing).sin_cos();
++        let heading = Vec2::new(fwd[0] * c - fwd[1] * s, fwd[0] * s + fwd[1] * c);
++        let on_screen = Vec2::new(facing.sin(), facing.cos());
++        let cone = (angle.max(MIN_CONE) * 0.5).cos();
++        let range = self.tab_range.as_deref().map_or(super::TabRange::default().0, |r| r.0);
++        let mut best: Option<(bool, f32, u64)> = None;
++        for (_, net, guid, tf, store) in &self.units {
++            if !matches!(net.kind, EntityKind::Unit | EntityKind::Player)
++                || Some(guid.0) == origin
++                || !self.is_valid(side, guid.0, store)
++                || tf.translation.distance(self_tf.translation) > range
++            {
++                continue;
++            }
++            let critter = guid::is_creature_or_pet(guid.0)
++                && self.creature_types.as_deref().is_some_and(|types| {
++                    store
++                        .and_then(|s| s.0.object_entry())
++                        .filter(|&e| e != 0)
++                        .and_then(|e| self.names.creature_type(e))
++                        .is_some_and(|ty| types.0.no_tab_target(ty))
++                });
++            let Some((seen, true)) = screen(tf.translation) else { continue };
++            if critter {
++                continue;
++            }
++            let pos = bevy_to_wow(tf.translation);
++            let dot = heading.dot(Vec2::new(pos[0] - at[0], pos[1] - at[1]).normalize_or_zero());
++            let step = seen - origin_screen;
++            if on_screen.dot(step.truncate().normalize_or_zero()) < 0.0 {
++                continue;
++            }
++            let inside = cone <= dot;
++            let mut distance = step.length_squared();
++            if !inside {
++                distance *= (1.0 - dot) * (1.0 - dot);
++            }
++            let better = match best {
++                None => true,
++                Some((held, _, _)) if held != inside => inside,
++                Some((_, d, _)) => distance <= d,
++            };
++            if better {
++                best = Some((inside, distance, guid.0));
++            }
++        }
++        best.map(|b| b.2)
++    }
++
+     /// Filter, project, score and sort every known unit, fresh each press.
+     fn build(&self, side: ScanSide) -> Vec<Candidate> {
+         let Ok((self_tf, _, self_guid)) = self.self_q.single() else {
+diff --git a/crates/benilla-app/src/target/script.rs b/crates/benilla-app/src/target/script.rs
+index 46b6eda77..4a75d26b8 100644
+--- a/crates/benilla-app/src/target/script.rs
++++ b/crates/benilla-app/src/target/script.rs
+@@ -8,6 +8,9 @@ use benilla_ui::script::SelectionRequest;
+ use super::by_name::{self, ByNameScan, SelectCommit, SelectDebt};
+ use super::scan;
+ 
++/// octo (classicapi): the unit `TargetDirection*` picked, until `TargetDirectionFinished`; 0 none.
++pub(crate) static OCTO_DIRECTIONAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
+ /// Everything the selection calls read and write.
+ #[derive(bevy::ecs::system::SystemParam)]
+ pub(crate) struct ScriptSelect<'w, 's> {
+@@ -109,6 +112,21 @@ impl ScriptSelect<'_, '_> {
+         mode: benilla_ui::script::NearestMode,
+         reverse: bool,
+     ) -> SelectDebt {
++        if let benilla_ui::script::NearestMode::OctoDirection { facing, angle, .. } = mode {
++            use std::sync::atomic::Ordering::Relaxed;
++            // One pick per press: the unit picked holds until `TargetDirectionFinished`.
++            if OCTO_DIRECTIONAL.load(Relaxed) != 0 {
++                return SelectDebt::default();
++            }
++            let (facing, angle) = (f32::from_bits(facing), f32::from_bits(angle));
++            let from = self.commit.selection.guid;
++            let pick = self.scan.octo_direction(scan::ScanSide::of(mode), facing, angle, from);
++            let Some(guid) = pick else { return SelectDebt::default() };
++            OCTO_DIRECTIONAL.store(guid, Relaxed);
++            return self.commit.owing(|commit| {
++                commit.select(guid);
++            });
++        }
+         let now = self.time.elapsed_secs_f64();
+         let (scan, history) = (&self.scan, &mut self.history);
+         self.commit.owing(|commit| {
+diff --git a/crates/benilla-app/src/ui_loot/mod.rs b/crates/benilla-app/src/ui_loot/mod.rs
+index 00963ad6f..229a46a63 100644
+--- a/crates/benilla-app/src/ui_loot/mod.rs
++++ b/crates/benilla-app/src/ui_loot/mod.rs
+@@ -852,6 +852,12 @@ impl LootState {
+         queued + self.waiting.len()
+     }
+ 
++    /// octo (classicapi): the wire slot of the first row left that holds `item`.
++    pub(crate) fn octo_slot_of(&self, item: u32) -> Option<u8> {
++        let row = self.window.items.iter().find(|i| i.item_id == item && !self.window.taken.contains(&i.slot))?;
++        Some(row.slot)
++    }
++
+     /// The open loot's guid; the chest lid watcher in [`crate::go_anim`] reads it too.
+     pub(crate) fn source(&self) -> Option<u64> {
+         self.window.source
+diff --git a/crates/benilla-ui/src/script/calls.rs b/crates/benilla-ui/src/script/calls.rs
+index f1e5fc6a3..dbe20492e 100644
+--- a/crates/benilla-ui/src/script/calls.rs
++++ b/crates/benilla-ui/src/script/calls.rs
+@@ -519,6 +519,8 @@ pub enum NearestMode {
+     OctoEnemyPlayer,
+     /// octo (classicapi): `TargetNearestFriendPlayer`: mode 2 on players alone.
+     OctoFriendPlayer,
++    /// octo (classicapi): `TargetDirectionEnemy`/`Friend(facing, angle)`, in `f32` bits.
++    OctoDirection { friend: bool, facing: u32, angle: u32 },
+ }
+ 
+ impl ScriptCall {
+diff --git a/crates/benilla-ui/src/script/camera_view.rs b/crates/benilla-ui/src/script/camera_view.rs
+index d9879bb26..95e896166 100644
+--- a/crates/benilla-ui/src/script/camera_view.rs
++++ b/crates/benilla-ui/src/script/camera_view.rs
+@@ -30,6 +30,8 @@ pub enum CameraViewRequest {
+     Prev,
+     /// `FlipCameraYaw(degrees)`: add degrees to the camera's yaw; `Bindings.xml:795` passes 180.
+     FlipYaw(f32),
++    /// octo (classicapi): `CenterCamera()`: the pitch and the yaw eased back behind the unit.
++    OctoCenter,
+ }
+ 
+ /// Hand `request` to the host inside the call.
+diff --git a/crates/benilla-ui/src/script/nameplate.rs b/crates/benilla-ui/src/script/nameplate.rs
+index f6f9fb37c..e408b98ff 100644
+--- a/crates/benilla-ui/src/script/nameplate.rs
++++ b/crates/benilla-ui/src/script/nameplate.rs
+@@ -152,6 +152,10 @@ impl super::live::LiveQuery for PlateGateQuery {
+     type Answer = Option<PlateUnit>;
+ }
+ 
++/// octo (classicapi): how far in from each edge (left, right, top, bottom) the plates of a type
++/// stop taking the mouse: friends', then enemies'.
++pub static OCTO_HIT_INSETS: std::sync::RwLock<[[f32; 4]; 2]> = std::sync::RwLock::new([[0.0; 4]; 2]);
++
+ /// A bound plate: its unit and the frame's fields as the last sync wrote them, each `None` until
+ /// the first sync after a bind inside a packet writes it.
+ #[derive(Clone, Debug)]
+@@ -169,6 +173,8 @@ struct Shown {
+ /// One pooled plate's widgets, in the reference's creation order.
+ #[derive(Clone, Debug)]
+ struct Plate {
++    /// octo (classicapi): the bar was last coloured for a friend.
++    octo_friend: bool,
+     frame: FrameHandle,
+     border: RegionHandle,
+     glow: RegionHandle,
+@@ -291,6 +297,22 @@ impl NamePlates {
+         self.hit_test_vetoed
+     }
+ 
++    /// octo (classicapi), `NamePlate::HitTest`: whether `(x, y)` lies in the insets of a plate's
++    /// type, taken off its hit rect; true for any other frame.
++    pub(crate) fn octo_inside(&self, model: &super::Model, frame: FrameHandle, x: f32, y: f32) -> bool {
++        let Ok(insets) = OCTO_HIT_INSETS.read() else { return true };
++        if insets.iter().flatten().all(|v| *v == 0.0) {
++            return true;
++        }
++        let Some(plate) = self.by_frame.get(&frame).and_then(|&i| self.plates.get(i)) else { return true };
++        // A plate is green or blue for a friend, red or yellow for anyone else (`0x7cbaa0`).
++        let [l, r, t, b] = insets[usize::from(!plate.octo_friend)];
++        let Some(rect) = model.frame_rect(frame) else { return true };
++        let rect = super::clip::hit_rect(model, frame, rect);
++        let s = super::object::eff_scale(model, frame);
++        x >= rect.left + l * s && x <= rect.right - r * s && y >= rect.bottom + b * s && y <= rect.top - t * s
++    }
++
+     pub(crate) fn vetoes(&self, frame: FrameHandle) -> bool {
+         self.hit_test_vetoed && self.by_frame.contains_key(&frame)
+     }
+@@ -1115,6 +1137,7 @@ impl Plate {
+             .insert(frame, model.nameplates.plates.len());
+ 
+         Plate {
++            octo_friend: false,
+             frame,
+             border,
+             glow,
+@@ -1355,6 +1378,7 @@ impl Plate {
+     /// `SetBarColor` (`0x7cbaa0`): the fill's reaction colour, exact, as addons read the unit's
+     /// reaction from `GetStatusBarColor`.
+     fn colour(model: &mut Model, i: usize, c: [f32; 3]) {
++        model.nameplates.plates[i].octo_friend = c[0] < 0.5;
+         if let Some(fill) = model.nameplates.plates[i].fill {
+             model.region_data.entry(fill).or_default().vertex_color =
+                 Some(crate::color::Rgba8::from_f32([c[0], c[1], c[2], 1.0]));
+diff --git a/crates/benilla-ui/src/script/pointer.rs b/crates/benilla-ui/src/script/pointer.rs
+index 205e5739a..eb8f694e6 100644
+--- a/crates/benilla-ui/src/script/pointer.rs
++++ b/crates/benilla-ui/src/script/pointer.rs
+@@ -173,6 +173,7 @@ impl UiScript {
+             // ground-targeted spell is armed a plate refuses the hit before its rect is tested,
+             // so the reticle is placed through it.
+             let hit = !model.nameplates.vetoes(fh)
++                && model.nameplates.octo_inside(&model, fh, x, y)
+                 && !model.octo_motion_off.contains(&fh)
+                 && frame_contains(&model, fh, x, y);
+             if blip_held && !hit && is_minimap_handle(&model, fh) {
+-- 
+2.98.0
+

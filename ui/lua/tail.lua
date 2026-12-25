@@ -163,13 +163,13 @@ end
 -- Totems ------------------------------------------------------------------------------------
 
 do
-    local info = GetTotemInfo
+    local span = __classicapi_totem_span
     function GetTotemDuration(slot)
         slot = tonumber(slot)
         if not slot then error("Usage: local duration = GetTotemDuration(slot)", 2) end
         if slot < 1 or slot >= 5 then return end
-        local have, _, start, duration = info(floor(slot))
-        if not have or duration == 0 then return end
+        local start, duration = span(floor(slot))
+        if not start or duration == 0 then return end
         local d = C_DurationUtil.CreateDuration()
         d:SetTimeFromStart(start, duration)
         return d
@@ -353,7 +353,7 @@ do
         if type(action) ~= "string" then
             error("Usage: local context = C_KeyBindings.GetBindingContextForAction(action)", 2)
         end
-        return 0
+        return nil
     end
 end
 

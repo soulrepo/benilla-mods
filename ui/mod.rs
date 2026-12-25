@@ -34,6 +34,7 @@ pub mod widgets3;
 pub mod shapes;
 pub mod talents;
 pub mod sound;
+pub mod last;
 pub mod tail;
 pub mod taxi;
 pub mod console;
@@ -140,6 +141,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("scene_data.lua", include_str!("lua/scene_data.lua")),
     ("late2.lua", include_str!("lua/late2.lua")),
     ("tail.lua", include_str!("lua/tail.lua")),
+    ("last.lua", include_str!("lua/last.lua")),
 ];
 
 static SPELL_BONUS: std::sync::RwLock<[i32; 7]> = std::sync::RwLock::new([0; 7]);
@@ -167,6 +169,7 @@ pub fn set_spell_bonus(bonus: [i32; 7]) {
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     crate::script::glue::octo_add_events(&[
+        "AUCTION_MULTISELL_START", "AUCTION_MULTISELL_UPDATE", "AUCTION_MULTISELL_FAILURE",
         "FACTION_STANDING_CHANGED", "PLAYER_LEVEL_CHANGED", "SOUNDKIT_FINISHED",
         "PVP_TIMER_UPDATE", "SELF_RES_SPELL_CHANGED", "PLAYER_STARTED_TURNING", "PLAYER_STOPPED_TURNING",
         "COMBO_TARGET_CHANGED", "DYNAMIC_GOSSIP_POI_UPDATED", "LEARNED_SPELL_IN_SKILL_LINE",
@@ -352,6 +355,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     sound::install(lua)?;
     taxi::install(lua)?;
     tail::install(lua)?;
+    last::install(lua)?;
     console::install(lua)?;
     // __classicapi_propagate_motion(frame, on): the core's motion propagation set.
     g.set(

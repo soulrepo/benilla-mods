@@ -13,6 +13,7 @@ mod casts;
 mod combatfile;
 mod combatlog;
 mod late;
+mod last;
 mod tail;
 mod loads;
 mod loot;
@@ -57,6 +58,7 @@ pub(crate) fn build(app: &mut App) {
     casts::build(app);
     late::build(app);
     tail::build(app);
+    last::build(app);
     loot::build(app);
     options::build(app);
     app.init_resource::<soft::SoftTargets>();
@@ -250,7 +252,11 @@ fn seat_map_tables(
         })
         .unwrap_or_default();
     triggers.sort_by_key(|t| t.id);
-    map::set_map_tables(map::MapTables { rows, overlays, areas, area_order, read, exists, maps, triggers });
+    let decode = Box::new(|blp: &[u8]| {
+        let (w, h, rgba) = benilla_formats::blp_to_rgba(blp).ok()?;
+        Some((w, h, rgba.chunks_exact(4).map(|p| p[3]).collect()))
+    });
+    map::set_map_tables(map::MapTables { rows, overlays, areas, area_order, read, exists, maps, triggers, decode });
 }
 
 /// Hand the bag search `ItemSubClass.dbc`'s `Flags`, once.
