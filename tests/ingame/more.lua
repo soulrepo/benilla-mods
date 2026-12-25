@@ -182,3 +182,70 @@ test("friends, languages, macros, action slots", {
     end,
     until_(function() return not C_FriendList.IsWhoQueryPending() end, 5, "the who answer"),
 })
+
+test("item details", {
+    gm(".additem 159 2"),
+    until_(function() return C_Item.GetItemCount(159) >= 2 end, 5, "the water"),
+    function(c)
+        for bag = 0, 4 do
+            for slot = 1, GetContainerNumSlots(bag) or 0 do
+                local link = GetContainerItemLink(bag, slot)
+                if link and string.find(link, "item:159:") then c.loc = ItemLocation:CreateFromBagAndSlot(bag, slot) end
+            end
+        end
+        need("water in a bag", c.loc ~= nil)
+        check_eq("not bound", C_Item.IsBound(c.loc), false)
+        local open, can = C_Item.IsItemOpenable(c.loc)
+        check("not openable", open == false and can == false, open, can)
+        local has, ms, charges, id = C_Item.GetItemTempEnchantInfo(c.loc)
+        check("no enchant", has == false and ms == 0 and charges == 0 and id == 0, has, ms, charges, id)
+        check_eq("usable", (C_Item.IsUsableItem(159)), true)
+        check_eq("the global", (IsUsableItem(159)), 1)
+        check_eq("not carried", (C_Item.IsUsableItem(19019)), false)
+        check_eq("no cursor item", C_Cursor.GetCursorItem(), nil)
+        PickupContainerItem(c.loc:GetBagAndSlot())
+        local held = C_Cursor.GetCursorItem()
+        need("held", held ~= nil)
+        check_eq("where it came from", held.slotIndex, c.loc.slotIndex)
+        ClearCursor()
+        check_eq("no buyback", GetBuybackItemLink(1), nil)
+        check_eq("no buyback id", C_MerchantFrame.GetBuybackItemID(1), nil)
+        check_eq("no recipe", GetTradeSkillRecipeLink(1), nil)
+        check_eq("no craft", GetCraftSpellID(1), nil)
+        check_eq("no service", GetTrainerServiceItemLink(1), nil)
+        check_eq("no arena", (IsActiveBattlefieldArena()), false)
+        check_eq("empty action", C_ActionBar.GetItemActionOnEquipSpellID(120), nil)
+        check_eq("nobody talks", table.getn(C_GossipInfo.GetOptions()) + C_GossipInfo.GetNumAvailableQuests(), 0)
+    end,
+})
+
+test("InteractUnit opens a gossip window C_GossipInfo reads", {
+    gm(".npc summon 6740"),   -- Innkeeper Allison
+    wait(1.0),
+    function() TargetByName("Innkeeper Allison", true) end,
+    wait(0.3),
+    function() need("the innkeeper", UnitExists("target") ~= nil) check_eq("clicked", InteractUnit("target"), 1) end,
+    until_(function() return C_GossipInfo.GetNumOptions() > 0 or (MerchantFrame and MerchantFrame:IsVisible()) end, 5, "a window"),
+    function()
+        local options = C_GossipInfo.GetOptions()
+        check("options", table.getn(options) > 0, table.getn(options))
+        if options[1] then
+            check("a name", type(options[1].name) == "string" and options[1].name ~= "", options[1].name)
+            info("option", options[1].gossipOptionID, options[1].icon, options[1].name)
+        end
+        check("text", string.len(C_GossipInfo.GetText() or "") > 0, C_GossipInfo.GetText())
+        check_eq("as the client counts", table.getn(C_GossipInfo.GetAvailableQuests()), C_GossipInfo.GetNumAvailableQuests())
+        for i, o in ipairs(options) do
+            if string.find(string.lower(o.name), "browse") then C_GossipInfo.SelectOption(o.gossipOptionID) return end
+        end
+        info("no goods option")
+    end,
+    until_(function() return GetMerchantNumItems() > 0 end, 5, "her goods"),
+    function()
+        local item = C_MerchantFrame.GetItemInfo(1)
+        need("a row", item ~= nil)
+        check("priced", item.itemID > 0 and item.price > 0 and item.stackCount > 0, item.itemID, item.price)
+        check_eq("empty buyback", GetBuybackItemLink(12), nil)
+        CloseMerchant()
+    end,
+})

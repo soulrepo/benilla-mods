@@ -6,14 +6,34 @@ C_PlayerInteractionManager = C_PlayerInteractionManager or {}
 local M = C_PlayerInteractionManager
 
 -- InteractUnit(token): "softinteract" / "anyinteract" the soft-interact object (anyinteract falls
--- back to the target), "mouseover" the unit under the cursor. Other tokens: the target.
-M.InteractUnit = function(token)
-    token = string.lower(token or "")
-    if token == "mouseover" then
-        __classicapi_interact(2)
-    else
-        __classicapi_interact(1)
+-- back to the target), "mouseover" the unit under the cursor; any other unit token, guid or name of
+-- a unit nearby is right-clicked itself (unit/Interact.cpp).
+M.InteractUnit = function(token, exact)
+    if type(token) ~= "string" and type(token) ~= "number" then
+        error("Usage: C_PlayerInteractionManager.InteractUnit(unit[, exactMatch[, looseTargeting]])", 2)
     end
+    local lower = string.lower(token)
+    if lower == "anyleftinteract" then return false end
+    if lower == "mouseover" then
+        __classicapi_interact(2)
+        return UnitExists("mouseover") ~= nil
+    elseif lower == "softinteract" or lower == "anyinteract" then
+        __classicapi_interact(1)
+        return UnitGUID(lower) ~= nil
+    end
+    if string.find(token, "^0[xX]%x+$") then return __classicapi_interact_guid(token) end
+    local guid = UnitGUID(token)
+    if not guid then
+        local unit = UnitTokenFromName(token, exact)
+        guid = unit and (string.find(unit, "^0x") and unit or UnitGUID(unit))
+    end
+    return __classicapi_interact_guid(guid)
+end
+function InteractUnit(token, exact)
+    if type(token) ~= "string" and type(token) ~= "number" then
+        error("Usage: InteractUnit(unitToken[, exactMatch])", 2)
+    end
+    return M.InteractUnit(token, exact) and 1 or nil
 end
 
 function ClassicAPI_InteractTarget() M.InteractUnit("anyinteract") end

@@ -20,7 +20,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use bevy::prelude::*;
 use benilla_protocol::EntityKind;
 use benilla_ui::script::octo_mods::classicapi::soft::{
-    SoftIcon, INTERACT_REQUEST, SOFT_ENEMY, SOFT_FRIEND, SOFT_ICONS, SOFT_INTERACT,
+    SoftIcon, INTERACT_GUID, INTERACT_REQUEST, SOFT_ENEMY, SOFT_FRIEND, SOFT_ICONS, SOFT_INTERACT,
 };
 
 use crate::spell::cast_target::{OctoSoft, OCTO_SOFT, OCTO_SOFT_SELECT};
@@ -333,11 +333,13 @@ fn act(
     selection: Res<Selection>,
     hovered: Res<Hovered>,
     hovered_object: Res<HoveredObject>,
+    index: Res<crate::net::GuidIndex>,
     mut out: MessageWriter<Interact>,
 ) {
     let entity = match INTERACT_REQUEST.swap(0, Relaxed) {
         1 => soft.interact.map(|s| s.0).or(selection.target),
         2 => hovered.target.or(hovered.corpse).or(hovered_object.target),
+        3 => index.0.get(&INTERACT_GUID.load(Relaxed)).copied(),
         _ => return,
     };
     if let Some(entity) = entity {

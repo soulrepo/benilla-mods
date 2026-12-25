@@ -12,6 +12,8 @@ pub static SOFT_INTERACT: AtomicU64 = AtomicU64::new(0);
 pub static SOFT_ENEMY: AtomicU64 = AtomicU64::new(0);
 pub static SOFT_FRIEND: AtomicU64 = AtomicU64::new(0);
 /// A pending interact: 0 none, 1 the soft-interact object (or the target), 2 the mouseover.
+/// The object of an interact request of kind 3.
+pub static INTERACT_GUID: AtomicU64 = AtomicU64::new(0);
 pub static INTERACT_REQUEST: AtomicU8 = AtomicU8::new(0);
 
 /// One soft target's icon: its side (1 enemy, 2 friend, 3 interact), where it stands on screen
@@ -72,6 +74,18 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         lua.create_function(|_, kind: u8| {
             INTERACT_REQUEST.store(kind, Relaxed);
             Ok(())
+        })?,
+    )?;
+    // __classicapi_interact_guid(guid): the right click on that object, false for no guid.
+    g.set(
+        "__classicapi_interact_guid",
+        lua.create_function(|_, guid: Option<String>| {
+            let guid = guid.and_then(|g| u64::from_str_radix(g.get(2..)?, 16).ok()).unwrap_or(0);
+            if guid != 0 {
+                INTERACT_GUID.store(guid, Relaxed);
+                INTERACT_REQUEST.store(3, Relaxed);
+            }
+            Ok(guid != 0)
         })?,
     )?;
     Ok(())

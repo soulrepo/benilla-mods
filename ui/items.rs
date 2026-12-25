@@ -10,6 +10,8 @@ use crate::script::Model;
 
 /// `ITEM_SPELLTRIGGER_ON_USE`, `INVTYPE_AMMO`, `INVTYPE_THROWN`.
 const TRIGGER_ON_USE: u32 = 0;
+/// `ITEM_SPELLTRIGGER_ON_EQUIP`.
+const TRIGGER_ON_EQUIP: u32 = 1;
 const INVTYPE_AMMO: u32 = 24;
 const INVTYPE_THROWN: u32 = 25;
 
@@ -252,6 +254,9 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
             // `FindOnUseSpellIDInRecord`: the first "Use:" spell.
             let on_use = t.spell_lines.iter().find(|l| l.trigger == TRIGGER_ON_USE && l.spell_id > 0);
             r.set("useSpell", on_use.map(|l| l.spell_id))?;
+            let on_equip = t.spell_lines.iter().find(|l| l.trigger == TRIGGER_ON_EQUIP && l.spell_id > 0);
+            r.set("equipSpell", on_equip.map(|l| l.spell_id))?;
+            r.set("lockID", t.lock_id)?;
             // `Item::Consumable::IsConsumable`: ammo or thrown, or a "Use:" spell whose charges run
             // out (negative: the item is used up) or that takes reagents.
             let consumable = matches!(t.inventory_type, INVTYPE_AMMO | INVTYPE_THROWN)

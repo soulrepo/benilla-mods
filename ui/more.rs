@@ -139,6 +139,42 @@ impl LiveQuery for SpellLineNow {
     type Answer = u32;
 }
 
+/// A held item object's `(ITEM_FIELD_FLAGS, temporary enchant id, ms left if timed, charges)`.
+pub struct ItemObjectNow(pub u64);
+
+impl LiveQuery for ItemObjectNow {
+    type Answer = (u32, u32, Option<u64>, u32);
+}
+
+/// One quest row of the open conversation: id, title, level, wire status.
+#[derive(Clone)]
+pub struct TalkQuest {
+    pub id: u32,
+    /// The quest's `QuestInfo.dbc` id off its cached record, 0 while unknown.
+    pub info: u32,
+    pub title: String,
+    pub level: u32,
+    pub active: bool,
+    pub complete: bool,
+}
+
+/// The conversation open now (`gossip/Info.cpp`): a gossip menu's, else a quest greeting's.
+#[derive(Clone, Default)]
+pub struct Talk {
+    /// 0 none, 1 gossip, 2 greeting.
+    pub kind: u8,
+    pub text: String,
+    pub quests: Vec<TalkQuest>,
+    /// `(wire index, icon, label)`.
+    pub options: Vec<(u32, u8, String)>,
+}
+
+pub struct TalkNow;
+
+impl LiveQuery for TalkNow {
+    type Answer = Talk;
+}
+
 /// The creature template cache's record: name, subname, type, family, rank, display.
 pub struct CreatureRecordNow(pub u32);
 
@@ -299,6 +335,110 @@ fn install_units(lua: &Lua) -> mlua::Result<()> {
         })?,
     )?;
     Ok(())
+}
+
+fn install_talk(lua: &Lua) -> mlua::Result<()> {
+    // __classicapi_talk() -> kind, text, options {index, icon, label}, quests {id, title, level, active, complete}
+    lua.globals().set(
+        "__classicapi_talk",
+        lua.create_function(|lua, ()| {
+            let t = ask(lua, &TalkNow).unwrap_or_default();
+            let options = lua.create_table()?;
+            for (index, icon, label) in t.options {
+                options.raw_push(lua.create_sequence_from([
+                    Value::Integer(i64::from(index)),
+                    Value::Integer(i64::from(icon)),
+                    Value::String(lua.create_string(label)?),
+                ])?)?;
+            }
+            let quests = lua.create_table()?;
+            for q in t.quests {
+                quests.raw_push(lua.create_sequence_from([
+                    Value::Integer(i64::from(q.id)),
+                    Value::String(lua.create_string(q.title)?),
+                    Value::Integer(i64::from(q.level)),
+                    Value::Boolean(q.active),
+                    Value::Boolean(q.complete),
+                    Value::Integer(i64::from(q.info)),
+                ])?)?;
+            }
+            Ok((t.kind, t.text, options, quests))
+        })?,
+    )
+}
+
+fn install_rows(lua: &Lua) -> mlua::Result<()> {
+    use crate::script::Model;
+    let g = lua.globals();
+    // __classicapi_item_object(guid) -> flags, enchant id, ms left or nil, charges
+    g.set(
+        "__classicapi_item_object",
+        lua.create_function(|lua, guid: String| {
+            let guid = u64::from_str_radix(guid.trim_start_matches("0x"), 16).unwrap_or(0);
+            Ok(ask(lua, &ItemObjectNow(guid)).unwrap_or_default())
+        })?,
+    )?;
+    // __classicapi_buyback(slot) -> item id, name, quality
+    g.set(
+        "__classicapi_buyback",
+        lua.create_function(|lua, slot: usize| {
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            let row = slot.checked_sub(1).and_then(|i| crate::script::merchant::buyback_row(lua, &model, i));
+            Ok(row.map(|r| r.item_id))
+        })?,
+    )?;
+    // __classicapi_row_spell(kind, index): the spell of a trade skill ("t"), craft ("c") or
+    // tradeskill trainer ("s") row.
+    g.set(
+        "__classicapi_row_spell",
+        lua.create_function(|lua, (kind, index): (String, usize)| {
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            Ok(match kind.as_str() {
+                "t" => crate::script::tradeskill::recipe_at(&model, index).map(|r| r.spell_id),
+                "c" => crate::script::craft::recipe(&model, index).map(|r| r.spell_id),
+                _ => model
+                    .trainer
+                    .as_ref()
+                    .filter(|t| t.trainer_type == 2)
+                    .and_then(|_| crate::script::trainer::service(&model, index))
+                    .map(|s| s.spell_id),
+            })
+        })?,
+    )?;
+    // __classicapi_made_item(trainer spell): the item made by the spell it teaches.
+    g.set(
+        "__classicapi_made_item",
+        lua.create_function(|_, id: u32| {
+            const LEARN_SPELL: u32 = 36;
+            const CREATE_ITEM: u32 = 24;
+            let taught = row(id).and_then(|r| {
+                (0..3).find(|&i| r.effects[i] == LEARN_SPELL).map(|i| r.trigger_spells[i])
+            });
+            Ok(taught.and_then(row).and_then(|r| {
+                (0..3).find(|&i| r.effects[i] == CREATE_ITEM && r.created[i] != 0).map(|i| r.created[i])
+            }))
+        })?,
+    )?;
+    // __classicapi_is_tradespell(spell)
+    g.set(
+        "__classicapi_is_tradespell",
+        lua.create_function(|_, id: u32| Ok(row(id).is_some_and(|r| r.attributes & 0x20 != 0)))?,
+    )?;
+    g.set(
+        "__classicapi_cursor_place",
+        lua.create_function(|lua, ()| {
+            let model = lua.app_data_ref::<Model>().expect("model app_data");
+            Ok(match &model.cursor {
+                Some(crate::script::cursor::CursorPayload::Item(i)) => guid_text(i.guid),
+                _ => None,
+            })
+        })?,
+    )?;
+    Ok(())
+}
+
+fn guid_text(guid: u64) -> Option<String> {
+    (guid != 0).then(|| format!("0x{guid:016X}"))
 }
 
 /// The reads `lua/more2.lua` is built on.
@@ -538,6 +678,8 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
 
     install_units(lua)?;
     install_facts(lua)?;
+    install_talk(lua)?;
+    install_rows(lua)?;
     let spell = namespace(lua, "C_Spell")?;
     spell.set(
         "IsRangedAutoAttackSpell",

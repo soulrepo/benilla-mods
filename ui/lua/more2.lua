@@ -436,3 +436,198 @@ ns("C_StableInfo").GetStablePetInfo = function(index)
         creatureID = 0, specID = 0, loyaltyLevel = 0, happinessLevel = 0, experience = 0,
         experienceNeeded = 0 }
 end
+
+-- ── gossip/Info.cpp ──────────────────────────────────────────────────────────────────────────
+do
+    local G = ns("C_GossipInfo")
+    -- `VAR_QUEST_GRAY_GAPS`' rule is the client's own grey test.
+    local function trivial(level)
+        return UnitLevel("player") - level > GetQuestGreenRange()
+    end
+    local function quests(active)
+        local out = {}
+        local _, _, _, rows = __classicapi_talk()
+        for _, q in ipairs(rows) do
+            if q[4] == active then
+                local row = { title = q[2], questLevel = q[3], isTrivial = trivial(q[3]), frequency = 0,
+                    repeatable = false, isLegendary = false, isIgnored = false, questID = q[1],
+                    isImportant = false, isMeta = false, questInfoID = q[6] }
+                if active then row.isComplete = q[5] end
+                table.insert(out, row)
+            end
+        end
+        return out
+    end
+    G.GetText = function() local _, text = __classicapi_talk() return text end
+    G.GetAvailableQuests = function() return quests(false) end
+    G.GetActiveQuests = function() return quests(true) end
+    G.GetNumAvailableQuests = function() return table.getn(quests(false)) end
+    G.GetNumActiveQuests = function() return table.getn(quests(true)) end
+    G.GetOptions = function()
+        local _, _, options = __classicapi_talk()
+        local out = {}
+        for i, o in ipairs(options) do
+            out[i] = { gossipOptionID = o[1], name = o[3], icon = o[2], status = 0, flags = 0,
+                selectOptionWhenOnlyOption = false, orderIndex = i }
+        end
+        return out
+    end
+    G.GetNumOptions = function() return table.getn(G.GetOptions()) end
+    GetNumGossipAvailableQuests = GetNumGossipAvailableQuests or G.GetNumAvailableQuests
+    GetNumGossipActiveQuests = GetNumGossipActiveQuests or G.GetNumActiveQuests
+    GetNumGossipOptions = GetNumGossipOptions or G.GetNumOptions
+    local function pick(field, want, text)
+        for i, o in ipairs(G.GetOptions()) do
+            if o[field] == want then
+                if is_string(text) then SelectGossipOption(i, text) else SelectGossipOption(i) end
+                return
+            end
+        end
+    end
+    G.SelectOption = function(id, text)
+        if not is_number(id) then
+            error("Usage: C_GossipInfo.SelectOption(optionID [, text, confirmed])", 2)
+        end
+        pick("gossipOptionID", int(id), text)
+    end
+    G.SelectOptionByIndex = function(index, text)
+        if not is_number(index) then
+            error("Usage: C_GossipInfo.SelectOptionByIndex(orderIndex [, text, confirmed])", 2)
+        end
+        pick("orderIndex", int(index), text)
+    end
+    local function quest(active, name)
+        return function(id)
+            if not is_number(id) then error("Usage: C_GossipInfo." .. name .. "(questID)", 2) end
+            local kind = __classicapi_talk()
+            for i, q in ipairs(quests(active)) do
+                if q.questID == int(id) then
+                    if kind == 1 then
+                        (active and SelectGossipActiveQuest or SelectGossipAvailableQuest)(i)
+                    else
+                        (active and SelectActiveQuest or SelectAvailableQuest)(i)
+                    end
+                    return
+                end
+            end
+        end
+    end
+    G.SelectAvailableQuest = quest(false, "SelectAvailableQuest")
+    G.SelectActiveQuest = quest(true, "SelectActiveQuest")
+    G.CloseGossip = function() CloseGossip() end
+    Enum.GossipOptionStatus = Enum.GossipOptionStatus
+        or { Available = 0, Unavailable = 1, Locked = 2, AlreadyComplete = 3 }
+end
+
+-- ── item/Bound.cpp, Openable.cpp, Usable.cpp, WeaponEnchant.cpp, cursor/Info.cpp ─────────────
+do
+    local I = ns("C_Item")
+    local function guid_at(loc, name)
+        if type(loc) ~= "table" then error("Usage: C_Item." .. name .. "(itemLocation)", 3) end
+        return I.GetItemGUID(loc)
+    end
+    I.IsBound = function(loc)
+        local guid = guid_at(loc, "IsBound")
+        return guid ~= nil and band(__classicapi_item_object(guid), 1)
+    end
+    -- Openable (0x4) unless locked and not yet unlocked (0x4 of the item's own flags); a wrapped
+    -- gift (0x200 on the template, 0x8 on the item) always.
+    I.IsItemOpenable = function(loc)
+        local guid = guid_at(loc, "IsItemOpenable")
+        local r = guid and __classicapi_item_record(I.GetItemID(loc), true)
+        if not r then return end
+        local flags = __classicapi_item_object(guid)
+        local openable = band(r.flags, 4)
+        local gift = band(r.flags, 512) and band(flags, 8)
+        return openable or gift, gift or (openable and (r.lockID == 0 or band(flags, 4)))
+    end
+    local function enchant(guid)
+        if not guid then return false, 0, 0, 0 end
+        local _, id, left, charges = __classicapi_item_object(guid)
+        if id == 0 then return false, 0, 0, 0 end
+        return true, left or 0, charges, id, left ~= nil
+    end
+    I.GetItemTempEnchantInfo = function(loc)
+        local has, left, charges, id = enchant(guid_at(loc, "GetItemTempEnchantInfo"))
+        return has, left, charges, id
+    end
+    ns("C_PaperDollInfo").GetTemporaryEnchantmentInfo = function(slot)
+        if not is_number(slot) then
+            error("Usage: C_PaperDollInfo.GetTemporaryEnchantmentInfo(slot)", 2)
+        end
+        slot = int(slot)
+        if slot < 1 or slot > 19 then return end
+        local has, left, charges, id, timed = enchant(__classicapi_equip_guid(slot))
+        if not has then return end
+        return { enchantID = id, remainingTimeMs = left, chargesRemaining = charges, hasExpirationTime = timed }
+    end
+    -- Carried or worn, its data cached; an item with no "Use:" spell is usable, one with takes the
+    -- spell's own answer.
+    I.IsUsableItem = function(item)
+        local id = item ~= nil and I.GetItemIDForItemInfo(item)
+        local r = id and __classicapi_item_record(id)
+        if not r or (I.GetItemCount(id) or 0) <= 0 then return false, false end
+        if not r.useSpell then return true, false end
+        local usable, no_mana = C_Spell.IsSpellUsable(r.useSpell)
+        return usable and true or false, no_mana and true or false
+    end
+    ns("C_Cursor").GetCursorItem = function()
+        local guid = __classicapi_cursor_place()
+        return guid and I.GetItemLocation(guid) or nil
+    end
+    ns("C_ActionBar").GetItemActionOnEquipSpellID = function(slot)
+        if not is_number(slot) then
+            error("Usage: C_ActionBar.GetItemActionOnEquipSpellID(actionID)", 2)
+        end
+        slot = int(slot)
+        if slot < 1 or slot > 120 then return end
+        local kind, id = GetActionInfo(slot)
+        local r = kind == "item" and id and __classicapi_item_record(id)
+        return r and r.equipSpell or nil
+    end
+end
+
+-- ── merchant/Frame.cpp, trainer/Service.cpp, tradeskill/Recipe.cpp, spell/scrape/CraftID.cpp ─
+do
+    local function link_of(id)
+        local name, link, quality = GetItemInfo(id)
+        if not name then return nil end
+        if string.find(link, "^|c") then return link end
+        local _, _, _, hex = GetItemQualityColor(quality)
+        return hex .. "|Hitem:" .. id .. ":0:0:0|h[" .. name .. "]|h|r"
+    end
+    local function row(kind, index, name)
+        if not is_number(index) then error("Usage: " .. name, 3) end
+        index = int(index)
+        return index >= 1 and __classicapi_row_spell(kind, index) or nil
+    end
+    function GetBuybackItemLink(slot)
+        if not is_number(slot) then error("Usage: GetBuybackItemLink(slot)", 2) end
+        slot = int(slot)
+        local id = slot >= 1 and __classicapi_buyback(slot)
+        return id and link_of(id) or nil
+    end
+    function GetTrainerServiceItemLink(index)
+        local spell = row("s", index, "GetTrainerServiceItemLink(index)")
+        local item = spell and __classicapi_made_item(spell)
+        return item and link_of(item) or nil
+    end
+    function GetTradeSkillRecipeLink(index)
+        local spell = row("t", index, "GetTradeSkillRecipeLink(index)")
+        if not spell or not __classicapi_is_tradespell(spell) then return end
+        local line, name = C_SpellBook.GetSpellSkillLine(spell), GetSpellInfo(spell)
+        return "|cffffd000|Henchant:" .. spell .. "|h[" .. (line and line .. ": " or "") .. name .. "]|h|r"
+    end
+    function GetTradeSkillDescription(index)
+        local spell = row("t", index, "GetTradeSkillDescription(index)")
+        local text = spell and C_Spell.GetSpellDescription(spell)
+        return text ~= "" and text or nil
+    end
+    function GetCraftSpellID(index) return row("c", index, "GetCraftSpellID(craftIndex)") end
+end
+
+-- ── pvp/Arena.cpp: the maps whose areas carry AreaTable flag 0x80, 26 and 28; no match is rated ──
+function IsActiveBattlefieldArena()
+    local map = __classicapi_map_id()
+    return map == 26 or map == 28, false
+end
