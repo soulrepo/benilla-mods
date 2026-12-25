@@ -15,3 +15,7 @@ the installed addons call it (`octo/octo survey`).
 | `SPELL_START_*`, `SPELL_GO_*`, `SPELL_FAILED_OTHER`, `SPELL_DELAYED_*` | done (app half), untested in-game |
 | `AURA_CAST_ON_SELF/OTHER` (base duration, cap status 0) | done (app half), untested in-game |
 | Every SCRIPTS.md function (queue run when not casting and off the GCD; no network-timed queue) | done |
+
+## Licence
+
+MIT, see `LICENSE`. It is a port of nampower, whose own licence is in `LICENSE-nampower`.
