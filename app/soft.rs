@@ -118,7 +118,7 @@ impl Best {
     }
 }
 
-fn classify_one(
+pub(super) fn classify_one(
     inputs: &CursorInputs,
     entity: Entity,
     guid: u64,

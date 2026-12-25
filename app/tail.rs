@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use benilla_ui::script::live::LiveAsk;
 use benilla_ui::script::octo_mods::classicapi::tail::{
     ArmExemptNow, CastRangeNow, Field, ItemDataNow, LevelSpellsNow, ObjectRecordNow, PoiNow, RitualNow,
-    SpellCooldownNow,
+    SpellCooldownNow, CursorMark, CursorOver, AUTO_LOOT, HELD, PLATE_SIZE, TEMP_CVARS,
 };
 
 use crate::net::{GuidIndex, ObjectStore, SelfPlayer};
@@ -16,6 +16,53 @@ use crate::spell::cast_target::CastTargeting;
 const VALID_CLASSES: u32 = 0b101_1101_1111;
 /// `SPELL_ATTR_HIDDEN_CLIENTSIDE`.
 const HIDDEN: u32 = 0x80;
+
+pub(crate) fn build(app: &mut App) {
+    app.add_systems(Update, (held_keys, switches));
+    crate::ui_chat::OCTO_LINE_ARGS.store(true, std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut f) = crate::cvars::OCTO_TEMP_VALUES.write() {
+        *f = Some(|name| TEMP_CVARS.lock().ok()?.as_ref()?.get(&name.to_ascii_lowercase()).cloned());
+    }
+}
+
+/// The binding names of the keys held down, for `IsKeyDown`.
+fn held_keys(
+    input: Option<Res<ButtonInput<KeyCode>>>,
+    layout: Option<Res<crate::bindings::LayoutNames>>,
+) {
+    let (Some(input), Some(layout)) = (input, layout) else { return };
+    if !input.is_changed() {
+        return;
+    }
+    if let Ok(mut held) = HELD.lock() {
+        let held = held.get_or_insert_default();
+        held.clear();
+        held.extend(input.get_pressed().filter_map(|&k| crate::bindings::chord::walk_name(k, &layout)));
+    }
+}
+
+/// What the interface switches in the engine: the auto-loot default and the plates' size.
+fn switches(
+    cfg: Option<ResMut<crate::ui_loot::LootConfig>>,
+    cvars: Option<Res<crate::cvars::Cvars>>,
+    mut over: Local<bool>,
+) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let size = PLATE_SIZE.load(Relaxed);
+    if crate::vplates::OCTO_PLATE_SIZE.load(Relaxed) != size {
+        crate::vplates::OCTO_PLATE_SIZE.store(size, Relaxed);
+    }
+    let want = AUTO_LOOT.load(Relaxed);
+    if want < 0 && !*over {
+        return;
+    }
+    let (Some(mut cfg), Some(cvars)) = (cfg, cvars) else { return };
+    *over = want >= 0;
+    let on = if want >= 0 { want != 0 } else { cvars.flag("autoLootDefault").unwrap_or(false) };
+    if cfg.auto_loot != on {
+        cfg.auto_loot = on;
+    }
+}
 
 #[derive(SystemParam)]
 pub(crate) struct TailLive<'w, 's> {
@@ -33,6 +80,8 @@ pub(crate) struct TailLive<'w, 's> {
     me: Query<'w, 's, &'static ObjectStore, With<SelfPlayer>>,
     stores: Query<'w, 's, &'static ObjectStore>,
     cast: CastTargeting<'w, 's>,
+    cursor: crate::target::cursor_mode::CursorInputs<'w, 's>,
+    kinds: Query<'w, 's, &'static crate::net::NetEntity>,
 }
 
 impl TailLive<'_, '_> {
@@ -47,6 +96,7 @@ impl TailLive<'_, '_> {
             })
             || ask.answer(|q: &LevelSpellsNow| Some(self.level_spells(q.0).unwrap_or_default()))
             || ask.answer(|_: &RitualNow| Some(self.ritual().unwrap_or(false)))
+            || ask.answer(|q: &CursorOver| self.cursor_over(q.0))
             || ask.answer(|q: &ObjectRecordNow| Some(self.objects.as_deref()?.octo_record(q.0)))
     }
 
@@ -220,6 +270,21 @@ impl TailLive<'_, '_> {
             }
         }
         Some(out)
+    }
+
+    fn cursor_over(&self, guid: u64) -> Option<CursorMark> {
+        use crate::target::cursor_mode::CursorKind as K;
+        let entity = *self.index.as_deref()?.0.get(&guid)?;
+        let kind = self.kinds.get(entity).ok()?.kind;
+        let c = super::soft::classify_one(&self.cursor, entity, guid, kind);
+        let interact = !matches!(c.kind, K::Point | K::Attack | K::Cast);
+        Some(CursorMark {
+            stem: c.stem(),
+            interact,
+            now: interact && !c.unable,
+            pointer: c.kind == K::Point,
+            object: kind == benilla_protocol::EntityKind::GameObject,
+        })
     }
 
     fn ritual(&self) -> Option<bool> {

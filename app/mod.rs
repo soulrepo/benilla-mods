@@ -56,6 +56,7 @@ pub(crate) fn build(app: &mut App) {
     }
     casts::build(app);
     late::build(app);
+    tail::build(app);
     loot::build(app);
     options::build(app);
     app.init_resource::<soft::SoftTargets>();

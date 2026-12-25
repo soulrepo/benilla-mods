@@ -1,0 +1,299 @@
+From 8649f1c9c848b35d458d9d215c4ea07d7446fae5 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:23:55 +0100
+Subject: [PATCH] octo/classicapi: import results, chat senders, trade skill
+ filters, temporary cvars and plate size
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/cvars/mod.rs           |  9 ++++++
+ crates/benilla-app/src/ui_chat.rs             |  1 +
+ crates/benilla-app/src/ui_chat/feed.rs        | 31 +++++++++++++++++--
+ crates/benilla-app/src/ui_chat/frames.rs      | 15 ++++++++-
+ crates/benilla-app/src/vplates.rs             | 14 ++++++++-
+ crates/benilla-ui/src/script/mod.rs           |  2 +-
+ crates/benilla-ui/src/script/stdlib.rs        | 25 ++++++++++++---
+ .../benilla-ui/src/script/tradeskill/mod.rs   |  1 +
+ .../benilla-ui/src/script/tradeskill/view.rs  |  6 ++++
+ 9 files changed, 95 insertions(+), 9 deletions(-)
+
+diff --git a/crates/benilla-app/src/cvars/mod.rs b/crates/benilla-app/src/cvars/mod.rs
+index ddb2c34f6..dc933570a 100644
+--- a/crates/benilla-app/src/cvars/mod.rs
++++ b/crates/benilla-app/src/cvars/mod.rs
+@@ -184,6 +184,11 @@ impl Default for Cvars {
+     }
+ }
+ 
++/// octo (classicapi): a cvar's temporary value and the one it stands over (`C_CVar.SetTempCVar`).
++#[allow(clippy::type_complexity)]
++pub(crate) static OCTO_TEMP_VALUES: std::sync::RwLock<Option<fn(&str) -> Option<(String, String)>>> =
++    std::sync::RwLock::new(None);
++
+ impl Cvars {
+     /// The table as a client of this locale index registers it: each row at its
+     /// [`table::Registered::default_for`].
+@@ -731,6 +736,10 @@ impl Cvars {
+                 .filter(|(shown, _)| *shown == row.value)
+                 .map(|(_, held)| held);
+             let text = row.pending.as_ref().or(held).unwrap_or(&row.value);
++            // octo (classicapi): a value set for now saves as what it stands over.
++            let octo = OCTO_TEMP_VALUES.read().ok().and_then(|f| *f).and_then(|f| f(&row.name));
++            let octo = octo.filter(|(temp, _)| temp == text).map(|(_, saved)| saved);
++            let text = octo.as_ref().unwrap_or(text);
+             // `SaveConfig` skips a value equal to its default case-blind (`0x63da4a`).
+             if same_text(text, &row.default) {
+                 if let Some(k) = existing {
+diff --git a/crates/benilla-app/src/ui_chat.rs b/crates/benilla-app/src/ui_chat.rs
+index ba72d3e52..e3ac011d0 100644
+--- a/crates/benilla-app/src/ui_chat.rs
++++ b/crates/benilla-app/src/ui_chat.rs
+@@ -126,6 +126,7 @@ pub(crate) fn drain_chat_input_once(world: &mut World) {
+ /// Test-only: the quest log's rig tees the lines its timers show.
+ #[cfg(test)]
+ pub(crate) use frames::{tee_shown_lines, ChatWindows};
++pub(crate) use frames::OCTO_LINE_ARGS;
+ /// The per-character chat cache's restore, called from the world-entry UI load: its two events
+ /// must precede the session's first chat line and `PLAYER_LOGIN`.
+ pub(crate) use settings::restore_chat_looks;
+diff --git a/crates/benilla-app/src/ui_chat/feed.rs b/crates/benilla-app/src/ui_chat/feed.rs
+index 5232fc7da..eac326cd8 100644
+--- a/crates/benilla-app/src/ui_chat/feed.rs
++++ b/crates/benilla-app/src/ui_chat/feed.rs
+@@ -1136,6 +1136,23 @@ pub(super) fn xp_loss_line(total: u32, get: &dyn Fn(&str) -> Option<String>) ->
+     )
+ }
+ 
++/// octo (classicapi): [`route`] while the line's sender is known, a player off the GM flag.
++fn octo_route_from(
++    script: &mut benilla_ui::script::UiScript,
++    windows: &mut ChatWindows,
++    event: &ChatEvent,
++    sender: u64,
++) {
++    use benilla_ui::script::OCTO_CHAT_SENDER;
++    let player = benilla_protocol::guid::is_player(sender) && event.flag != "GM";
++    let before = OCTO_CHAT_SENDER.swap(
++        if player { sender } else { 0 },
++        std::sync::atomic::Ordering::Relaxed,
++    );
++    route(script, windows, event);
++    OCTO_CHAT_SENDER.store(before, std::sync::atomic::Ordering::Relaxed);
++}
++
+ /// A combat line whose names are in: composed, routed, then the word its formatter raises after
+ /// it. A line that does not compose (no template, no school name) writes neither.
+ pub(super) fn write_combat_line(
+@@ -1147,6 +1164,13 @@ pub(super) fn write_combat_line(
+     else {
+         return;
+     };
++    if let Some(super::combat::WordText::Standing { faction, standing, delta, .. }) =
++        line.word.as_ref().map(|w| &w.data)
++    {
++        if let Ok(mut now) = benilla_ui::script::OCTO_STANDING.lock() {
++            *now = Some((i64::from(*faction), i64::from(*standing), i64::from(*delta)));
++        }
++    }
+     route(script, windows, &ChatEvent::text_only(line.kind, text));
+     if let Some(word) = &line.word {
+         crate::ui_unit::fire_combat_text(
+@@ -1163,6 +1187,9 @@ pub(super) fn write_combat_line(
+                     .map(benilla_ui::script::ScriptValue::Int)
+                     .to_vec(),
+             );
++            if let Ok(mut now) = benilla_ui::script::OCTO_STANDING.lock() {
++                *now = None;
++            }
+         }
+     }
+ }
+@@ -1954,7 +1981,7 @@ fn fire_one(
+                 if let Some(record) = record {
+                     record.apply(&mut event);
+                 }
+-                route(script, windows, &event);
++                octo_route_from(script, windows, &event, msg.sender_guid);
+                 // The bubble gets the same text: the reference spawns it in this path
+                 // (`0x49acd9`).
+                 if let Some(kind) = event.kind {
+@@ -2174,7 +2201,7 @@ fn fire_one(
+                 );
+                 // No sentence is a real outcome: `/sit` prints nothing.
+                 let event = event?;
+-                route(script, windows, &event);
++                octo_route_from(script, windows, &event, performer);
+             }
+             Pending::Combat(mut line) => {
+                 // Its item was looked up by its formatter, at the packet or again at the item's
+diff --git a/crates/benilla-app/src/ui_chat/frames.rs b/crates/benilla-app/src/ui_chat/frames.rs
+index c0a91ed61..b32a21cdf 100644
+--- a/crates/benilla-app/src/ui_chat/frames.rs
++++ b/crates/benilla-app/src/ui_chat/frames.rs
+@@ -75,9 +75,22 @@ pub(crate) fn route(
+     if kind == ChatEventKind::Whisper {
+         script.queue_tutorial_trigger(crate::tutorial::id::REPLYING_TO_TELLS);
+     }
+-    script.fire_event(event_name(kind), event.script_args());
++    let mut args = event.script_args();
++    // octo (classicapi): the line's number and its sender's guid follow (`chat/EventArgs.cpp`).
++    if OCTO_LINE_ARGS.load(std::sync::atomic::Ordering::Relaxed) && !kind.is_combat_log() {
++        use benilla_ui::script::ScriptValue;
++        static LINES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++        let line = LINES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
++        let sender = benilla_ui::script::OCTO_CHAT_SENDER.load(std::sync::atomic::Ordering::Relaxed);
++        args.push(ScriptValue::Int(line.into()));
++        args.push(ScriptValue::Str(if sender == 0 { String::new() } else { format!("0x{sender:016X}") }));
++    }
++    script.fire_event(event_name(kind), args);
+ }
+ 
++/// octo (classicapi): whether a chat event carries its line's number and its sender's guid.
++pub(crate) static OCTO_LINE_ARGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
+ /// `ChatFrame_OnEvent`'s composition (`ChatFrame.lua:1369-1468`); `None` for a notice the 1.12 UI
+ /// does not print (a MODE_CHANGE event without its token).
+ pub(crate) fn compose(
+diff --git a/crates/benilla-app/src/vplates.rs b/crates/benilla-app/src/vplates.rs
+index ac535ab83..30d01994c 100644
+--- a/crates/benilla-app/src/vplates.rs
++++ b/crates/benilla-app/src/vplates.rs
+@@ -135,6 +135,10 @@ const MAX_DIST_SQ: f32 = 20.0 * 20.0;
+ /// `NP_NameplateDistance`): both mods write the reference's one constant, so the last write wins;
+ /// 0 keeps the reference's 20.
+ pub(crate) static OCTO_PLATE_RANGE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++/// octo (classicapi): a plate's size in the interface's units, as two `f32` bits; 0 for the
++/// reference's own.
++pub(crate) static OCTO_PLATE_SIZE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
+ /// How plates are placed (SuperWoW's `NameplateMotion`, read as an integer by its seat detour
+ /// `0x10005090`): 1 is the reference's seat, 2 and 3 the DLL's own solvers ([`motion`]), and any
+ /// other value "Overlap", each plate on its own projected point.
+@@ -559,10 +563,18 @@ fn drive_vplates(
+             String::new()
+         };
+ 
+-        let (pw, ph) = (gx(PLATE_W), gx(PLATE_H));
++        let octo_size = OCTO_PLATE_SIZE.load(std::sync::atomic::Ordering::Relaxed);
+         let scale = window.map_or(1.0, |w| w.scale_factor());
+         // Everything below is in window px, divided by this once for the widget layer's root units.
+         let seam = window.map_or(1.0, |w| crate::ui_script::seam_scale(w.height()));
++        let (pw, ph) = if octo_size == 0 {
++            (gx(PLATE_W), gx(PLATE_H))
++        } else {
++            (
++                f32::from_bits((octo_size >> 32) as u32) * seam,
++                f32::from_bits(octo_size as u32) * seam,
++            )
++        };
+ 
+         // Plates seat in squared-distance order from the gx point (0.4, 0.3), Y mirrored from the
+         // reference's Y-up space (`0x608870`, `0x6089a0`, walked by `0x608ce0`); each later plate
+diff --git a/crates/benilla-ui/src/script/mod.rs b/crates/benilla-ui/src/script/mod.rs
+index 21ff34505..2a28dfbee 100644
+--- a/crates/benilla-ui/src/script/mod.rs
++++ b/crates/benilla-ui/src/script/mod.rs
+@@ -210,7 +210,7 @@ mod stable;
+ mod statusbar;
+ mod stdlib;
+ /// An mlua error's bare Lua message, the one value the error handler is called with.
+-pub use stdlib::lua_message;
++pub use stdlib::{lua_message, OCTO_CHAT_SENDER, OCTO_STANDING};
+ pub(crate) use stdlib::{
+     call_global_under_error_function, execute_buffer, execute_buffer_reported,
+     run_under_error_function,
+diff --git a/crates/benilla-ui/src/script/stdlib.rs b/crates/benilla-ui/src/script/stdlib.rs
+index c84fc0426..1135f4bc7 100644
+--- a/crates/benilla-ui/src/script/stdlib.rs
++++ b/crates/benilla-ui/src/script/stdlib.rs
+@@ -346,6 +346,16 @@ pub(crate) fn execute_buffer(
+ pub static OCTO_CHUNK_HOOK: std::sync::RwLock<Option<fn(&Lua, &[u8], &str) -> bool>> =
+     std::sync::RwLock::new(None);
+ 
++/// octo (classicapi): what an addon file returned, with its chunk name (`import`).
++pub static OCTO_CHUNK_RESULT: std::sync::RwLock<Option<fn(&Lua, &str, mlua::Value)>> =
++    std::sync::RwLock::new(None);
++
++/// octo (classicapi): the player whose chat line is routed now, 0 for none.
++pub static OCTO_CHAT_SENDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
++/// octo (classicapi): the reputation change being told now: faction, new standing, delta.
++pub static OCTO_STANDING: std::sync::Mutex<Option<(i64, i64, i64)>> = std::sync::Mutex::new(None);
++
+ /// [`execute_buffer`], its error paired with the text `0x704ae0` reports into a load status as
+ /// `%s` at severity 2: the compiler's message (`0x704b31`), or what the error function left on
+ /// the stack after the failed run (`0x704b8d`), read with `lua_tostring` (`0x6f3690`).
+@@ -366,7 +376,7 @@ pub(crate) fn execute_buffer_reported(
+         .and_then(|a| a.take(name.as_ref(), src));
+     let chunk = lua
+         .load(src)
+-        .set_name(name)
++        .set_name(name.as_ref().to_vec())
+         .set_mode(mlua::ChunkMode::Text);
+     let compiled = match ahead {
+         Some(made) => chunk.into_function_from(made),
+@@ -378,13 +388,20 @@ pub(crate) fn execute_buffer_reported(
+             let mut top = None;
+             let ran = with_capture(|| {
+                 let r = match error_function(lua) {
+-                    Some(h) => f.call_under::<()>(&h, ()),
+-                    None => f.call::<()>(()),
++                    Some(h) => f.call_under::<mlua::Value>(&h, ()),
++                    None => f.call::<mlua::Value>(()),
+                 };
+                 if let Err(e) = &r {
+                     top = Some(stack_text(lua, e));
+                 }
+-                r
++                r.map(|v| {
++                    if !v.is_nil() {
++                        let keep = OCTO_CHUNK_RESULT.read().ok().and_then(|h| *h);
++                        if let (Some(keep), Ok(name)) = (keep, std::str::from_utf8(name.as_ref())) {
++                            keep(lua, name, v);
++                        }
++                    }
++                })
+             });
+             ran.map_err(|e| (e, top.unwrap_or_default()))
+         }
+diff --git a/crates/benilla-ui/src/script/tradeskill/mod.rs b/crates/benilla-ui/src/script/tradeskill/mod.rs
+index 0b71302bf..37e31e80a 100644
+--- a/crates/benilla-ui/src/script/tradeskill/mod.rs
++++ b/crates/benilla-ui/src/script/tradeskill/mod.rs
+@@ -150,6 +150,7 @@ mod tests;
+ 
+ pub(super) use api::install;
+ pub(crate) use view::recipe_at;
++pub(crate) use view::{refilter as octo_refilter, OCTO_TRADE_FILTER};
+ 
+ /// A recipe's difficulty band, computed app-side: gray at or above trivialHigh, green from the
+ /// low/high midpoint, yellow from trivialLow, orange below (`0x4fca20`).
+diff --git a/crates/benilla-ui/src/script/tradeskill/view.rs b/crates/benilla-ui/src/script/tradeskill/view.rs
+index 5985dd4a0..c7c04efa3 100644
+--- a/crates/benilla-ui/src/script/tradeskill/view.rs
++++ b/crates/benilla-ui/src/script/tradeskill/view.rs
+@@ -8,6 +8,10 @@ use crate::script::Model;
+ 
+ use super::TradeSkillRecipe;
+ 
++/// octo (classicapi): a further say over the rows shown, of the open line's recipes.
++pub static OCTO_TRADE_FILTER: std::sync::RwLock<Option<fn(u32, &TradeSkillRecipe) -> bool>> =
++    std::sync::RwLock::new(None);
++
+ /// A product's `InventoryType` as inv-slot filter bits (`record+0x10`): the client's 29-entry
+ /// table at `0x809200` after its overrides, so finger, trinket and bag take one bit each, a
+ /// one-hand weapon sets both hand bits, and non-equipment takes the catch-all bit 23.
+@@ -240,8 +244,10 @@ pub(crate) fn refilter(model: &mut Model) {
+         .enumerate()
+         .map(|(i, h)| (h.key, i))
+         .collect();
++    let octo = OCTO_TRADE_FILTER.read().ok().and_then(|f| *f);
+     let slot_passes = |r: &TradeSkillRecipe| {
+         inv_slot_mask(r.product_inv_type) & model.trade_skill_invslot_mask != 0
++            && octo.is_none_or(|f| f(t.line, r))
+     };
+     let mut members: HashMap<(u32, u32), usize> = HashMap::new();
+     for r in t.recipes.iter().filter(|r| slot_passes(r)) {
+-- 
+2.98.0
+

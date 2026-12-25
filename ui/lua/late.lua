@@ -65,12 +65,14 @@ Enum.PowerType = Enum.PowerType or { HealthCost = -2, None = -1, Mana = 0, Rage 
     Energy = 3, Happiness = 4, ComboPoints = 14, Alternate = 10 }
 
 -- GetCurrentChatEvent() -> event, arg1..arg12 of the CHAT_MSG event being dispatched, or nil.
--- 1.12's chat events carry no line id or guid, so those are nil.
-function GetCurrentChatEvent()
-    if type(event) == "string" and string.sub(event, 1, 9) == "CHAT_MSG_" then
-        return event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, nil, nil, nil
+-- The line's number and its sender's guid ("" for no player) come after 1.12's own ten.
+do
+    function GetCurrentChatEvent()
+        if type(event) == "string" and string.sub(event, 1, 9) == "CHAT_MSG_" then
+            return event, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10 or 0, arg11, arg12
+        end
+        return nil
     end
-    return nil
 end
 
 -- The spell activation overlay (spell/ActivationOverlay.cpp): 4.3.4's proc alerts and button
