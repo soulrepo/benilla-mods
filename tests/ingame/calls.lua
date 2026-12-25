@@ -8,6 +8,11 @@ test("Item loads: an item never seen answers with both events", { function(c)
     for _, id in ipairs({ 18609, 18608, 17063, 18814, 19138, 18817, 17182, 18803 }) do
         if not C_Item.IsItemDataCachedByID(id) then c.id = id break end
     end
+    -- The test home keeps its item cache between runs, so past those: the first raid sets.
+    for id = 16795, 16868 do
+        if c.id then break end
+        if not C_Item.IsItemDataCachedByID(id) then c.id = id end
+    end
     need("an item not in the cache", c.id)
     info("asking for", c.id)
     c.t = GetTime()
