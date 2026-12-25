@@ -43,3 +43,7 @@ few frames later than it would have.
 
 `WOW_PACKET_BUDGET=<ms>` sets it for one run. A span trace (`WOW_SPAN_TRACE`) then counts
 `packets held` and `packets held ms`, the events left over by each frame and the age of the oldest.
+
+## Licence
+
+MIT, see `LICENSE`.
