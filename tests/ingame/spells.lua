@@ -193,7 +193,7 @@ test("C_Item: class and subclass info", {
         check_eq("no row", GetItemSubClassInfo(2, 99), nil)
         check_eq("Enum.ItemClass", Enum.ItemClass.Weapon, 2)
         check_eq("Enum.InventoryType", Enum.InventoryType.IndexBagType, 18)
-        check_eq("CLASSIC_API_VERSION", CLASSIC_API_VERSION, 12405)
+        check_eq("CLASSIC_API_VERSION", CLASSIC_API_VERSION, 12601)
     end,
 })
 

@@ -70,3 +70,11 @@ end, function(c)
     check_eq("font height", (function() local h = GameFontNormal:GetFontHeight() return h > 0 end)(), true)
     RoundPane:Hide() RoundFile:Hide()
 end })
+
+test("settings and stand-in addons", { function(c)
+    check_eq("follow", GetCVar("CameraFollowPitchOffset"), "15.000000")
+    check_eq("warning mode", GetCVar("frameScriptFunctionInheritanceWarningMode"), "0")
+    for _, n in ipairs({ "Blizzard_MicroMenu", "Blizzard_SharedXML", "Blizzard_StaticPopup" }) do
+        check(n, C_AddOns.DoesAddOnExist(n), tostring(GetAddOnInfo(n)))
+    end
+end })

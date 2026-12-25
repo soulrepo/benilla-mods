@@ -84,7 +84,13 @@ data). Local edits to the copy, to redo when updating it:
   `/profiler` and `/etrace` load), with `Dependencies: !!!ClassicAPI` added to their TOCs. The
   profiler's CPU counts read 0: the DLL times calls through Lua's debug hook, which this port does
   not have (`ui/lua/apis.lua`). `GameTooltip:SetFrameStack` is Lua (`ui/lua/compat.lua`), without
-  the SOURCE lines. `ClassicAPI_Replay` (`/replay`, the 3D combat-log playback) is not ported.
+  the SOURCE lines. `ClassicAPI_Replay` (`/replay`, the 3D combat-log playback), its
+  `C_CombatLogReplay` and the movement log it reads are not ported.
+- `C_APIDocumentation` answers from `ui/apidoc.txt`, written by `tools/apidoc.py` from ClassicAPI's
+  source; run it again when updating. `tests/ingame/surfaceall.lua` checks every name in it.
+- Speech (`ui/tts.rs`) needs `espeak-ng` or `espeak`. The gamepad functions answer as with no
+  gamepad connected. `C_Login` keeps no saved logins.
+- The action camera (`test_camera*`, `CameraFollow*`) is settings only: the camera does not use them.
 - `Util/EquipmentSets.lua` (new): `C_EquipmentSet`, kept in the SavedVariablesPerCharacter
   `ClassicAPI_EquipmentSets` (the DLL writes its own WTF file); listed in the TOC.
 
