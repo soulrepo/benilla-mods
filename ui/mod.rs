@@ -18,6 +18,7 @@ pub mod memory;
 pub mod message_frame;
 pub mod modelpane;
 pub mod modelscene;
+pub mod tts;
 pub mod more;
 pub mod newitems;
 pub mod player;
@@ -149,6 +150,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("bars.lua", include_str!("lua/bars.lua")),
     ("last2.lua", include_str!("lua/last2.lua")),
     ("modelscene.lua", include_str!("lua/modelscene.lua")),
+    ("gamepad.lua", include_str!("lua/gamepad.lua")),
 ];
 
 static SPELL_BONUS: std::sync::RwLock<[i32; 7]> = std::sync::RwLock::new([0; 7]);
@@ -174,8 +176,23 @@ pub fn set_spell_bonus(bonus: [i32; 7]) {
     }
 }
 
+/// The login screens' VM (`glue.lua`).
+pub(crate) fn install_glue(lua: &Lua) -> mlua::Result<()> {
+    // One glue build per login screen: the first is the launch's.
+    static BUILDS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let first = BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0;
+    lua.load(include_str!("lua/glue.lua")).set_name("@classicapi\\glue.lua").exec()?;
+    let glue: mlua::Table = lua.globals().get("C_Glue")?;
+    glue.set("IsFirstLoadThisSession", lua.create_function(move |_, ()| Ok(first))?)
+}
+
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     crate::script::glue::octo_add_events(&[
+        "VOICE_CHAT_TTS_PLAYBACK_STARTED", "VOICE_CHAT_TTS_PLAYBACK_FINISHED", "VOICE_CHAT_TTS_PLAYBACK_FAILED",
+        "VOICE_CHAT_TTS_SPEAK_TEXT_UPDATE", "VOICE_CHAT_TTS_VOICES_UPDATE",
+        "GAME_PAD_CONNECTED", "GAME_PAD_DISCONNECTED", "GAME_PAD_CONFIGS_CHANGED", "GAME_PAD_POWER_CHANGED",
+        "GAME_PAD_ACTIVE_CHANGED", "GAME_PAD_ALLOW_HOVER_EVENTS_WITH_FREE_LOOK_CHANGED",
+        "GAMEPAD_POSSESS_BAR_OVERRIDE_CHANGED", "GAMEPAD_STANCE_BAR_OVERRIDE_CHANGED",
         "PLAYER_AVG_ITEM_LEVEL_UPDATE", "TRADE_SKILL_FILTER_UPDATE", "AUCTION_MULTISELL_START", "AUCTION_MULTISELL_UPDATE", "AUCTION_MULTISELL_FAILURE",
         "FACTION_STANDING_CHANGED", "PLAYER_LEVEL_CHANGED", "SOUNDKIT_FINISHED",
         "PVP_TIMER_UPDATE", "SELF_RES_SPELL_CHANGED", "PLAYER_STARTED_TURNING", "PLAYER_STOPPED_TURNING",
@@ -365,6 +382,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     shapes::install(lua)?;
     modelpane::install(lua)?;
     modelscene::install(lua)?;
+    tts::install(lua)?;
     sound::install(lua)?;
     taxi::install(lua)?;
     tail::install(lua)?;

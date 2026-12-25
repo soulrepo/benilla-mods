@@ -618,18 +618,10 @@ do
     m.SetEnabled = m.SetEnabled or function(self, on) if on then self:Enable() else self:Disable() end end
 end
 
--- Text-to-speech settings the Settings window shows (nothing speaks here).
+-- Text-to-speech settings (gamepad.lua speaks).
 for _, c in ipairs({ { "ttsSpeed", "0" }, { "ttsVoice", "0" }, { "ttsVolume", "100" },
     { "ttsVoiceAlternate", "0" } }) do
     __classicapi_register_cvar(c[1], c[2])
-end
-
--- C_VoiceChat.GetTtsVoices: no speech here, one placeholder voice.
-do
-    local V = ns("C_VoiceChat")
-    V.GetTtsVoices = V.GetTtsVoices or function() return { { voiceID = 0, name = "None" } } end
-    V.SpeakText = V.SpeakText or function() end
-    V.StopSpeakingText = V.StopSpeakingText or function() end
 end
 
 -- FontString:IsTruncated(): the text is wider (or taller) than the string's box.

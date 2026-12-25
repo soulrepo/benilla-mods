@@ -1,0 +1,33 @@
+From 00fecf17c0cfb4908899f28470919209768face0 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 22:42:42 +0100
+Subject: [PATCH] octo/classicapi: gamepad buttons are binding keys
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/keybind.rs | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-ui/src/script/keybind.rs b/crates/benilla-ui/src/script/keybind.rs
+index f0dff4d72..938a671ff 100644
+--- a/crates/benilla-ui/src/script/keybind.rs
++++ b/crates/benilla-ui/src/script/keybind.rs
+@@ -103,7 +103,14 @@ fn is_valid_binding_key(key: &str) -> bool {
+         "MOUSEWHEELDOWN",
+         "MOUSEWHEELUP",
+     ];
+-    NAMES.contains(&rest)
++    // octo/classicapi: a gamepad's buttons (`gamepad/Buttons.cpp`).
++    const PAD: [&str; 32] = [
++        "DUP", "DRIGHT", "DDOWN", "DLEFT", "1", "2", "3", "4", "5", "6", "LSTICK", "RSTICK", "LSHOULDER",
++        "RSHOULDER", "LTRIGGER", "RTRIGGER", "LSTICKUP", "LSTICKRIGHT", "LSTICKDOWN", "LSTICKLEFT", "RSTICKUP",
++        "RSTICKRIGHT", "RSTICKDOWN", "RSTICKLEFT", "PADDLE1", "PADDLE2", "PADDLE3", "PADDLE4", "FORWARD", "BACK",
++        "SYSTEM", "SOCIAL",
++    ];
++    NAMES.contains(&rest) || rest.strip_prefix("PAD").is_some_and(|b| PAD.contains(&b))
+ }
+ 
+ /// One command a `Bindings.xml` declared.
+-- 
+2.98.0
+

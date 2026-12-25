@@ -135,9 +135,9 @@ do
 end
 
 -- CLASSIC_API_VERSION: the DLL's version, packed X*10000 + Y*100 + Z; addons gate on it (pfUI
--- shows "ClassicAPI isn't loaded" without it, and warns below its minimum, 1.24.1). The latest
--- release, v1.24.5; mod.toml's ported_version is the source this port follows.
-CLASSIC_API_VERSION = CLASSIC_API_VERSION or 12405
+-- shows "ClassicAPI isn't loaded" without it, and warns below its minimum, 1.24.1). mod.toml's
+-- ported_version is the source this port follows.
+CLASSIC_API_VERSION = CLASSIC_API_VERSION or 12601
 
 -- GetInventoryItemID(unit, slot): the item id out of the slot's link.
 GetInventoryItemID = GetInventoryItemID or function(unit, slot)
