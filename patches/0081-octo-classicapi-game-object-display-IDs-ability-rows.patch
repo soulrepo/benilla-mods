@@ -1,0 +1,165 @@
+From c1123113d2aae73b0de4ed3340e775c79a4ce4c6 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:16:29 +0100
+Subject: [PATCH] octo/classicapi: game object display IDs, ability rows and
+ the inventory type key
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/go_templates.rs        | 14 +++++++++++++
+ crates/benilla-app/src/net/objects.rs         |  1 +
+ crates/benilla-app/src/wdb.rs                 |  3 ++-
+ crates/benilla-formats/src/skill_lines/mod.rs | 20 +++++++++++++++++++
+ .../benilla-ui/src/script/tooltip_item/mod.rs |  1 +
+ 5 files changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/crates/benilla-app/src/go_templates.rs b/crates/benilla-app/src/go_templates.rs
+index c0522c4bd..ae7f50078 100644
+--- a/crates/benilla-app/src/go_templates.rs
++++ b/crates/benilla-app/src/go_templates.rs
+@@ -156,6 +156,8 @@ pub(crate) struct MoTransport {
+ /// Entry to template, asked once while in flight.
+ #[derive(Resource, Default)]
+ pub(crate) struct GameObjectTemplates {
++    /// octo (classicapi): each cached template's type and display ID.
++    octo_shapes: std::collections::HashMap<u32, (u32, u32)>,
+     templates: QueryCache<u32, GoTemplate>,
+     /// The entries the quest log's leaderboard missed, each waiting with the callback `0x4e0800`
+     /// (`0x4e0387`). Deviation: one per entry, where the reference keeps one per call, as the
+@@ -219,6 +221,18 @@ impl GameObjectTemplates {
+         self.templates.answered_unknown(entry)
+     }
+ 
++    /// octo (classicapi): the type and display ID of the template [`Self::insert`] takes.
++    pub(crate) fn octo_note(&mut self, entry: u32, type_id: u32, display_id: u32) {
++        self.octo_shapes.insert(entry, (type_id, display_id));
++    }
++
++    /// octo (classicapi): a cached template's name, type and display ID.
++    pub(crate) fn octo_record(&self, entry: u32) -> Option<(String, u32, u32)> {
++        let name = self.name(entry)?.to_string();
++        let &(type_id, display_id) = self.octo_shapes.get(&entry)?;
++        Some((name, type_id, display_id))
++    }
++
+     /// Records a `SMSG_GAMEOBJECT_QUERY_RESPONSE`.
+     pub(crate) fn insert(&mut self, entry: u32, type_id: u32, name: String, data: &[i32; 24]) {
+         let lock_id = go_lock_slot(type_id)
+diff --git a/crates/benilla-app/src/net/objects.rs b/crates/benilla-app/src/net/objects.rs
+index 82e634acc..73f78587d 100644
+--- a/crates/benilla-app/src/net/objects.rs
++++ b/crates/benilla-app/src/net/objects.rs
+@@ -1935,6 +1935,7 @@ fn gameobject_info(
+     go_templates: &mut GameObjectTemplates,
+ ) {
+     debug!("net: gameobject template {entry} type {type_id} display {display_id} {name:?}");
++    go_templates.octo_note(entry, type_id, display_id);
+     go_templates.insert(entry, type_id, name, data);
+ }
+ 
+diff --git a/crates/benilla-app/src/wdb.rs b/crates/benilla-app/src/wdb.rs
+index 7dd45322a..2a99a384c 100644
+--- a/crates/benilla-app/src/wdb.rs
++++ b/crates/benilla-app/src/wdb.rs
+@@ -147,11 +147,12 @@ impl SavedCache for GameObjectTemplates {
+         if let SessionEvent::GameObjectInfo {
+             entry,
+             type_id,
++            display_id,
+             name,
+             data,
+-            ..
+         } = answer
+         {
++            self.octo_note(entry, type_id, display_id);
+             self.insert(entry, type_id, name, &data);
+         }
+     }
+diff --git a/crates/benilla-formats/src/skill_lines/mod.rs b/crates/benilla-formats/src/skill_lines/mod.rs
+index 6c6fb3781..b4b9c5704 100644
+--- a/crates/benilla-formats/src/skill_lines/mod.rs
++++ b/crates/benilla-formats/src/skill_lines/mod.rs
+@@ -239,6 +239,9 @@ pub struct SkillLineCatalog {
+     /// octo (classicapi): each skill line's `SkillLineAbility.dbc` rows in row-id order, as
+     /// `(row id, spell, race mask, class mask)`: what a profession link has a bit for.
+     octo_line_rows: HashMap<u32, Vec<(u32, u32, u32, u32)>>,
++    /// octo (classicapi): every `SkillLineAbility.dbc` row in file order, as `(spell, race mask,
++    /// class mask, excluded races, excluded classes)`.
++    octo_ability_rows: Vec<(u32, u32, u32, u32, u32)>,
+ }
+ 
+ impl SkillLineCatalog {
+@@ -269,6 +272,7 @@ impl SkillLineCatalog {
+             race_class: HashMap::new(),
+             rank_prev: HashMap::new(),
+             octo_line_rows: HashMap::new(),
++            octo_ability_rows: Vec::new(),
+         }
+     }
+ 
+@@ -361,6 +365,12 @@ impl SkillLineCatalog {
+         self.octo_line_rows.get(&line).map_or(&[], Vec::as_slice)
+     }
+ 
++    /// octo (classicapi): every ability row in file order, `(spell, race mask, class mask,
++    /// excluded races, excluded classes)`.
++    pub fn octo_ability_rows(&self) -> impl Iterator<Item = (u32, u32, u32, u32, u32)> + '_ {
++        self.octo_ability_rows.iter().copied()
++    }
++
+     /// octo (classicapi): this catalog with rows for [`Self::octo_line_rows`], for tests.
+     pub fn octo_with_line_rows(mut self, line: u32, rows: Vec<(u32, u32, u32, u32)>) -> Self {
+         self.octo_line_rows.insert(line, rows);
+@@ -464,6 +474,7 @@ impl SkillLineCatalog {
+             race_class: HashMap::new(),
+             rank_prev,
+             octo_line_rows: HashMap::new(),
++            octo_ability_rows: Vec::new(),
+         }
+     }
+ 
+@@ -706,6 +717,7 @@ pub fn load_skill_line_catalog(chain: &mut Chain) -> Result<SkillLineCatalog> {
+     let mut sla_rows: HashMap<u32, Vec<SlaRow>> = HashMap::new();
+     let mut line_abilities: HashMap<(u32, u32), LineAbility> = HashMap::new();
+     let mut octo_line_rows: HashMap<u32, Vec<(u32, u32, u32, u32)>> = HashMap::new();
++    let mut octo_ability_rows = Vec::new();
+     for r in sla_set.records() {
+         if let (Some(skill_id), Some(spell_id)) =
+             (u32_at(r, COL_SLA_SKILL_ID), u32_at(r, COL_SLA_SPELL_ID))
+@@ -718,6 +730,13 @@ pub fn load_skill_line_catalog(chain: &mut Chain) -> Result<SkillLineCatalog> {
+             ));
+             let forward_spell_id = u32_at(r, COL_SLA_FORWARD_SPELL).unwrap_or(0);
+             let col = |c| u32_at(r, c).unwrap_or(0);
++            octo_ability_rows.push((
++                spell_id,
++                col(COL_SLA_RACE_MASK),
++                col(COL_SLA_CLASS_MASK),
++                col(COL_SLA_NOT_RACE),
++                col(COL_SLA_NOT_CLASS),
++            ));
+             let info = SlaInfo {
+                 skill_id,
+                 req_skill_value: col(COL_SLA_REQ_SKILL_VALUE),
+@@ -768,6 +787,7 @@ pub fn load_skill_line_catalog(chain: &mut Chain) -> Result<SkillLineCatalog> {
+         race_class,
+         rank_prev,
+         octo_line_rows,
++        octo_ability_rows,
+     })
+ }
+ 
+diff --git a/crates/benilla-ui/src/script/tooltip_item/mod.rs b/crates/benilla-ui/src/script/tooltip_item/mod.rs
+index d183780e6..021ab2043 100644
+--- a/crates/benilla-ui/src/script/tooltip_item/mod.rs
++++ b/crates/benilla-ui/src/script/tooltip_item/mod.rs
+@@ -20,6 +20,7 @@ use super::{ItemTemplateView, Model};
+ pub(in crate::script) mod build;
+ mod compare;
+ pub(in crate::script) mod names;
++pub(in crate::script) use names::invtype_key as octo_inv_type;
+ pub(in crate::script) mod render;
+ 
+ use build::{build_item, InFlight, ItemBuild};
+-- 
+2.98.0
+

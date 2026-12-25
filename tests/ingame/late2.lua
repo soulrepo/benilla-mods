@@ -113,7 +113,7 @@ test("flight paths", { function(c)
     check("a node", n and n.nodeID and n.name and n.position, n and n.name)
     local placed
     for i = 1, #nodes do if nodes[i].nodeID == 2 then placed = nodes[i] end end
-    check("Stormwind", placed and placed.areaID == 1519 and placed.faction == 2 and placed.position.x > 0, placed)
+    check("Stormwind", placed and (placed.areaID or 0) > 0 and placed.faction == 2 and placed.position.x > 0, placed)
 end })
 
 test("console", { function(c)

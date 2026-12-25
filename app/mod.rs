@@ -13,6 +13,7 @@ mod casts;
 mod combatfile;
 mod combatlog;
 mod late;
+mod tail;
 mod loads;
 mod loot;
 mod more;

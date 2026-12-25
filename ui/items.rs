@@ -56,6 +56,14 @@ pub fn set_class_names(classes: HashMap<u32, String>, subclasses: HashMap<(u32, 
     let _ = SUBCLASS_NAMES.set(subclasses);
 }
 
+/// A class's and a subclass's names.
+pub(super) fn type_names(class: u32, sub: u32) -> (Option<&'static str>, Option<&'static str>) {
+    (
+        CLASS_NAMES.get().and_then(|m| m.get(&class)).map(String::as_str),
+        SUBCLASS_NAMES.get().and_then(|m| m.get(&(class, sub))).map(String::as_str),
+    )
+}
+
 /// `ITEMSUBCLASS_FLAG_USES_INVTYPE`: the armor materials, shown by slot rather than subclass.
 const USES_INVTYPE: u32 = 0x200;
 
@@ -129,7 +137,7 @@ fn fold(text: &str, locale: &str) -> String {
 
 /// `Item::BagFamily::BitmaskForRecord`: the `BagFamily` id, or for a stock bag that shipped it
 /// empty the id its class and subclass name, as a bit (`1 << (id - 1)`; 0 for none).
-fn bag_family_mask(raw: u32, class: u32, subclass: u32) -> u32 {
+pub(super) fn bag_family_mask(raw: u32, class: u32, subclass: u32) -> u32 {
     let id = match (raw, class, subclass) {
         (0, 1, 1) => 3, // Soul Bag: Soul Shards
         (0, 1, 2) => 6, // Herb Bag: Herbs

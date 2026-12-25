@@ -34,6 +34,7 @@ pub mod widgets3;
 pub mod shapes;
 pub mod talents;
 pub mod sound;
+pub mod tail;
 pub mod taxi;
 pub mod console;
 
@@ -138,6 +139,7 @@ const CHUNKS: &[(&str, &str)] = &[
     ("shapes.lua", include_str!("lua/shapes.lua")),
     ("scene_data.lua", include_str!("lua/scene_data.lua")),
     ("late2.lua", include_str!("lua/late2.lua")),
+    ("tail.lua", include_str!("lua/tail.lua")),
 ];
 
 static SPELL_BONUS: std::sync::RwLock<[i32; 7]> = std::sync::RwLock::new([0; 7]);
@@ -349,6 +351,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     modelpane::install(lua)?;
     sound::install(lua)?;
     taxi::install(lua)?;
+    tail::install(lua)?;
     console::install(lua)?;
     // __classicapi_propagate_motion(frame, on): the core's motion propagation set.
     g.set(

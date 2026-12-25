@@ -222,6 +222,143 @@ do
         if not is_player(unit) then return nil end
         return data(list[tonumber(index) or 0])
     end
+    local DURATION_USAGE = "Usage: local duration = C_LossOfControl.GetActiveLossOfControlDuration(unitToken, index)"
+    C_LossOfControl.GetActiveLossOfControlDuration = function(unit, index)
+        if type(unit) ~= "string" or not tonumber(index) then error(DURATION_USAGE, 2) end
+        local e = is_player(unit) and list[math.floor(tonumber(index))]
+        if not e then return nil end
+        local d = C_DurationUtil.CreateDuration()
+        if e.endT then d:SetTimeFromStart(e.endT - (e.dur or 0), e.dur or 0) end
+        return d
+    end
+
+    -- Which spells an effect blocks (Blocks), and the block on one spell as start and end
+    -- (LockoutForSpell): an effect with no timer answers at once as now, else the one ending last.
+    local EVERY_CAST = { [1] = { 6, 177, 2 }, [2] = { 5 }, [3] = { 6, 177, 2 }, [4] = { 7 }, [5] = { 12 } }
+    local SILENCED, PACIFIED = { 27, 12, 60 }, { 25, 12, 60 }
+    local function blocks(e, spell)
+        if e.type == 11 then
+            return math.mod(math.floor(e.school / (__classicapi_spell_school(spell) or 1)), 2) == 1
+        end
+        local arm, prevention = EVERY_CAST[e.type], __classicapi_prevention(spell)
+        if not arm and prevention == 1 and (e.type == 8 or e.type == 9) then arm = SILENCED end
+        if not arm and prevention == 2 and (e.type == 6 or e.type == 9) then arm = PACIFIED end
+        return arm ~= nil and not __classicapi_exempt(spell, unpack(arm))
+    end
+    local function lockout(spell)
+        if not spell or spell <= 0 or not __classicapi_spell_school(spell) then return end
+        local now, from, to = GetTime()
+        for _, e in ipairs(list) do
+            if not (e.endT and reached(now, e.endT)) and blocks(e, spell) then
+                if not e.endT then return now, now end
+                if not to or e.endT > to then
+                    from, to = (e.dur and e.dur > 0) and e.endT - e.dur or now, e.endT
+                end
+            end
+        end
+        return from, to
+    end
+    local function span(spell)
+        local from, to = lockout(spell)
+        if not from then return 0, 0 end
+        return from, math.max(0, to - from)
+    end
+    local function info(spell, buf)
+        local from, to = lockout(spell)
+        local t = type(buf) == "table" and buf or {}
+        t.startTime = from or 0
+        t.duration = from and math.max(0, to - from) or 0
+        t.modRate = 1
+        t.isActive = t.startTime ~= 0 and t.duration ~= 0
+        t.shouldReplaceNormalCooldown = false
+        if from then
+            local cd = C_Spell.GetSpellCooldown(spell)
+            local ends = type(cd) == "table" and (cd.duration or 0) > 0 and cd.startTime + cd.duration
+            t.shouldReplaceNormalCooldown = not ends or math.max(0, to - GetTime()) > math.max(0, ends - GetTime())
+        end
+        return t
+    end
+    local function object(spell)
+        local d = C_DurationUtil.CreateDuration()
+        local start, duration = span(spell)
+        if start ~= 0 and duration ~= 0 then d:SetTimeFromStart(start, duration) end
+        return d
+    end
+    local function known(spell) return (__classicapi_spell_text(spell)) end
+    C_Spell.GetSpellLossOfControlCooldown = function(spell)
+        local id = known(spell)
+        if id then return span(id) end
+    end
+    C_Spell.GetSpellLossOfControlCooldownInfo = function(spell, buf)
+        local id = known(spell)
+        return id and info(id, buf) or nil
+    end
+    C_Spell.GetSpellLossOfControlCooldownDuration = function(spell)
+        local id = known(spell)
+        return id and object(id) or nil
+    end
+    -- An action slot's spell; 0 for one with none, nil outside the slots.
+    local function action_spell(slot, usage)
+        slot = tonumber(slot)
+        if not slot then error(usage, 3) end
+        slot = math.floor(slot)
+        if slot < 1 or slot > 360 then return nil end
+        local kind, id, sub = GetActionInfo(slot)
+        if kind == "spell" then return tonumber(id) or 0 end
+        if kind == "macro" and sub == "spell" then return tonumber(id) or 0 end
+        if kind == "macro" and GetMacroSpell and id then
+            local _, _, spell = GetMacroSpell(id)
+            return tonumber(spell) or 0
+        end
+        if kind == "item" and id then
+            local _, spell = C_Item.GetItemSpell(id)
+            return tonumber(spell) or 0
+        end
+        return 0
+    end
+    C_ActionBar = C_ActionBar or {}
+    C_ActionBar.GetActionLossOfControlCooldownInfo = function(slot, buf)
+        local id = action_spell(slot,
+            "Usage: local lossOfControlInfo = C_ActionBar.GetActionLossOfControlCooldownInfo(actionID)")
+        if id then return info(id, buf) end
+    end
+    C_ActionBar.GetActionLossOfControlCooldownDuration = function(slot)
+        local id = action_spell(slot,
+            "Usage: local duration = C_ActionBar.GetActionLossOfControlCooldownDuration(actionID)")
+        if id then return object(id) end
+    end
+    function GetSpellLossOfControlCooldown(spell, second)
+        local id
+        if tonumber(spell) then
+            id = math.floor(tonumber(spell))
+            if second ~= nil then
+                local pet = second == "pet" or second == 1
+                id = not pet and __classicapi_book_spell(id) or 0
+            end
+        elseif type(spell) == "string" then
+            if type(second) == "string" then spell = spell .. "(" .. second .. ")" end
+            id = known(spell)
+        end
+        if id then return span(id) end
+    end
+    C_SpellBook = C_SpellBook or {}
+    local function book_item(slot, bank)
+        slot = tonumber(slot)
+        if not slot then return nil end
+        if bank == 1 or bank == "pet" then
+            local name, rank = GetSpellName(slot, "pet")
+            return name and known(rank and rank ~= "" and name .. "(" .. rank .. ")" or name)
+        end
+        return __classicapi_book_spell(slot)
+    end
+    C_SpellBook.GetSpellBookItemLossOfControlCooldownInfo = function(slot, bank, buf)
+        local id = book_item(slot, bank)
+        if id then return info(id, buf) end
+    end
+    C_SpellBook.GetSpellBookItemLossOfControlCooldownDuration = function(slot, bank)
+        local id = book_item(slot, bank)
+        if id then local _, duration = span(id) return duration end
+    end
 end
 
 -- The quest cache (ui/links.rs): RequestLoadQuestByID asks for a quest as the quest log does,

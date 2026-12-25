@@ -40,6 +40,7 @@ pub(crate) struct ClassicapiLive<'w, 's> {
     friends: super::friends::FriendNotesLive<'w>,
     more: super::more::MoreLive<'w, 's>,
     late: super::late::LateLive<'w, 's>,
+    tail: super::tail::TailLive<'w, 's>,
 }
 
 impl crate::script_calls::live::LiveFamily for ClassicapiLive<'_, '_> {
@@ -53,6 +54,7 @@ impl crate::script_calls::live::LiveFamily for ClassicapiLive<'_, '_> {
             || self.more.answer(ask)
             || self.more.answer_more(ask)
             || self.late.answer(ask)
+            || self.tail.answer(ask)
             || ask.answer(|q: &SpellUsableNow| self.usable.answer(q))
             || ask.answer(|q: &ItemSpellUsableNow| Some(self.usable.item(q.0)))
             || ask.answer(|q: &SpellHasRangeNow| self.has_range(q.0))
