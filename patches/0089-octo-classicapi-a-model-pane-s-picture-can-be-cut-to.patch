@@ -1,0 +1,167 @@
+From d674f630de2b8350dbfa910c1bcd58f8b1e53874 Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 23:01:19 +0100
+Subject: [PATCH] octo/classicapi: a model pane's picture can be cut to a
+ circle
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-app/src/portrait/panes.rs      | 4 ++++
+ crates/benilla-app/src/shaders/ui_quad.wgsl   | 5 ++++-
+ crates/benilla-app/src/shaders/ui_stream.wgsl | 5 ++++-
+ crates/benilla-app/src/ui_models/mod.rs       | 5 +++++
+ crates/benilla-ui/src/script/modelframe.rs    | 6 ++++++
+ crates/benilla-ui/src/widget/kinds/mod.rs     | 3 +++
+ 6 files changed, 26 insertions(+), 2 deletions(-)
+
+diff --git a/crates/benilla-app/src/portrait/panes.rs b/crates/benilla-app/src/portrait/panes.rs
+index 0041f136e..b7ece39e9 100644
+--- a/crates/benilla-app/src/portrait/panes.rs
++++ b/crates/benilla-app/src/portrait/panes.rs
+@@ -112,6 +112,8 @@ pub(crate) struct PaneDisplays(pub(crate) Vec<u32>);
+ pub(crate) struct PaneBooths {
+     session: u64,
+     panes: HashMap<FrameHandle, PaneBooth>,
++    /// octo/classicapi: the panes `SetPortraitClip` cuts to an ellipse.
++    round: Vec<FrameHandle>,
+     /// Released layers, reused before the block grows.
+     free_layers: Vec<usize>,
+     next_layer: usize,
+@@ -532,6 +534,7 @@ pub(super) fn sync_panes(
+     let state = &mut *state;
+     state.drawn.clear();
+     let (session, panes) = (feed.session, &feed.rows);
++    state.round = panes.iter().filter(|p| p.round).map(|p| p.handle).collect();
+     answers.session = session;
+     // A pane that left the list (hidden, destroyed) or draws a file drops its booth: the hide hook
+     // drops the copy (`0x505ce0`), and a `SetModel` file replaces it. A file pane keeps one while
+@@ -1432,6 +1435,7 @@ fn pane_quads(state: &PaneBooths, requests: &PaneRequests, booths: &Booths) -> V
+                 color: [r, g, b, req.alpha * a],
+                 // A render target is premultiplied.
+                 premultiplied: true,
++                circular: state.round.contains(h),
+                 clip: req.clip,
+                 ..default()
+             })
+diff --git a/crates/benilla-app/src/shaders/ui_quad.wgsl b/crates/benilla-app/src/shaders/ui_quad.wgsl
+index e6d2a42af..e2dad82dc 100644
+--- a/crates/benilla-app/src/shaders/ui_quad.wgsl
++++ b/crates/benilla-app/src/shaders/ui_quad.wgsl
+@@ -191,7 +191,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+     var m = 1.0;
+     if q_circular != 0u {
+         // A soft edge 2% of the width, like the reference's stencil at portrait size.
+-        m *= 1.0 - smoothstep(0.48, 0.5, distance(in.uv, vec2<f32>(0.5)));
++        // octo/classicapi: a model pane's picture is a cell of its atlas, its window the UV clamp.
++        let whole = any(q_uv_clamp.xy > q_uv_clamp.zw);
++        let at = select((in.uv - lo) / max(hi - lo, vec2<f32>(1e-6)), in.uv, whole);
++        m *= 1.0 - smoothstep(0.48, 0.5, distance(at, vec2<f32>(0.5)));
+     }
+     if mask_rect.z > mask_rect.x {
+         let muv = (in.position.xy - mask_rect.xy) / (mask_rect.zw - mask_rect.xy);
+diff --git a/crates/benilla-app/src/shaders/ui_stream.wgsl b/crates/benilla-app/src/shaders/ui_stream.wgsl
+index caa65f413..97c844be5 100644
+--- a/crates/benilla-app/src/shaders/ui_stream.wgsl
++++ b/crates/benilla-app/src/shaders/ui_stream.wgsl
+@@ -112,7 +112,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+ 
+     var m = 1.0;
+     if q_circular != 0u {
+-        m *= 1.0 - smoothstep(0.48, 0.5, distance(in.uv, vec2<f32>(0.5)));
++        // octo/classicapi: a model pane's picture is a cell of its atlas, its window the UV clamp.
++        let whole = any(q_uv_clamp.xy > q_uv_clamp.zw);
++        let at = select((in.uv - lo) / max(hi - lo, vec2<f32>(1e-6)), in.uv, whole);
++        m *= 1.0 - smoothstep(0.48, 0.5, distance(at, vec2<f32>(0.5)));
+     }
+     let mask_rect = run_params.mask_rect;
+     if mask_rect.z > mask_rect.x {
+diff --git a/crates/benilla-app/src/ui_models/mod.rs b/crates/benilla-app/src/ui_models/mod.rs
+index 94cfdcda0..4b5cf6a62 100644
+--- a/crates/benilla-app/src/ui_models/mod.rs
++++ b/crates/benilla-app/src/ui_models/mod.rs
+@@ -116,6 +116,8 @@ pub(crate) struct UiModelTiles {
+     pub requests: HashMap<FrameHandle, TileRequest>,
+     /// This frame's cell per tile that has something to draw.
+     pub cells: HashMap<FrameHandle, Cell>,
++    /// octo/classicapi: the panes `SetPortraitClip` cuts to an ellipse.
++    pub round: Vec<FrameHandle>,
+     /// The atlas and its size; `None` until the first tile is packed.
+     pub atlas: Option<Handle<Image>>,
+     pub atlas_size: UVec2,
+@@ -903,6 +905,7 @@ fn sync_tiles(
+ 
+         // ── 2. The paint list, and one tile per pane on it ──────────────────────────────────
+         let panes: Vec<ModelPaneFrame> = script.visible_model_panes();
++        bridge.round = panes.iter().filter(|p| p.round).map(|p| p.handle).collect();
+         let mut live: Vec<(FrameHandle, TileRequest, ModelPaneFrame)> = Vec::new();
+         for pane in panes {
+             let Some(req) = bridge.requests.get(&pane.handle) else {
+@@ -1725,6 +1728,8 @@ pub(crate) fn composite_quads(bridge: &UiModelTiles) -> Vec<UiQuad> {
+                 color: [1.0, 1.0, 1.0, req.alpha],
+                 // A render target is premultiplied.
+                 premultiplied: true,
++                circular: bridge.round.contains(handle),
++                uv_clamp: bridge.round.contains(handle).then_some([u0, v0, u1, v1]),
+                 clip: req.clip,
+                 ..default()
+             })
+diff --git a/crates/benilla-ui/src/script/modelframe.rs b/crates/benilla-ui/src/script/modelframe.rs
+index f68f17866..5ca2aeb48 100644
+--- a/crates/benilla-ui/src/script/modelframe.rs
++++ b/crates/benilla-ui/src/script/modelframe.rs
+@@ -734,6 +734,7 @@ impl crate::script::UiScript {
+                     light: m.light,
+                     fog: m.scene_fog(),
+                     octo: c.octo.clone(),
++                    round: m.octo_round,
+                 })
+             })
+             .collect()
+@@ -948,6 +949,7 @@ impl crate::script::UiScript {
+                     handle: h,
+                     clock_ms: m.clock_ms,
+                     play: m.play_head(facts),
++                    round: m.octo_round,
+                 })
+             })
+             .collect()
+@@ -984,6 +986,8 @@ pub struct CharacterPaneFrame {
+     pub fog: Option<crate::widget::ModelFog>,
+     /// octo/classicapi: the resting animation and the camera settings.
+     pub octo: crate::widget::OctoPane,
++    /// octo/classicapi: `SetPortraitClip`.
++    pub round: bool,
+ }
+ 
+ /// A model file a pane named whose facts the host has yet to load. `key` ([`model_key`]) is only
+@@ -1003,4 +1007,6 @@ pub struct ModelPaneFrame {
+     pub clock_ms: u64,
+     /// The armed sequence's play head; `None` draws the rest pose.
+     pub play: Option<crate::widget::ModelPlayHead>,
++    /// octo/classicapi: `SetPortraitClip`.
++    pub round: bool,
+ }
+diff --git a/crates/benilla-ui/src/widget/kinds/mod.rs b/crates/benilla-ui/src/widget/kinds/mod.rs
+index 976b61731..0bace873e 100644
+--- a/crates/benilla-ui/src/widget/kinds/mod.rs
++++ b/crates/benilla-ui/src/widget/kinds/mod.rs
+@@ -438,6 +438,8 @@ pub struct ModelState {
+     /// (`0x76cd96` → `0x76d680`): the scene draws unfogged whatever the fog fields hold. The
+     /// callback rides the model instance, so the next `SetModel` or `ClearModel` drops it.
+     pub select_fill: bool,
++    /// octo/classicapi: `SetPortraitClip`, the picture is cut to the ellipse in the pane.
++    pub octo_round: bool,
+     /// The number of the instance the last `SetModel` made: `0x76cce0` builds a new one on every
+     /// call (`0x76ccf5`-`0x76cd0d`), its scene starting over, even for the file it held. 0 for
+     /// none.
+@@ -541,6 +543,7 @@ impl Default for ModelState {
+             fog_far: 1.0,
+             ffx: false,
+             select_fill: false,
++            octo_round: false,
+             instance: 0,
+             depth_fill: false,
+         }
+-- 
+2.98.0
+

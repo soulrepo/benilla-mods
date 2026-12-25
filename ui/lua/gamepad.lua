@@ -514,3 +514,49 @@ __mod = function(a, b)
     if not a or not b then error("attempt to perform arithmetic (modulo) on a non-number value", 2) end
     return a - math.floor(a / b) * b
 end
+
+do
+    local host = CreateFrame("Frame")
+    host:Hide()
+    -- Model:SetPortraitClip(enabled) (model/PortraitClip.cpp): the picture cut to the ellipse in the
+    -- pane.
+    for _, kind in ipairs({ "Model", "PlayerModel", "DressUpModel", "TabardModel" }) do
+        local ok, pane = pcall(CreateFrame, kind)
+        if ok then
+            pane:Hide()
+            getmetatable(pane).__index.SetPortraitClip = function(self, enabled)
+                local on = enabled and true or false
+                __classicapi_pane_round(self, on)
+                return on
+            end
+        end
+    end
+    -- texture:GetCorners() (texture/Transform.cpp), a debug reading: the drawn corners (upper left,
+    -- lower left, upper right, lower right) and the rect's bottom, left, top and right, in the
+    -- engine's layout units, where the screen's diagonal is 1.
+    getmetatable(host:CreateTexture()).__index.GetCorners = function(self)
+        if type(self) ~= "table" or not self.GetTexture then error("Usage: texture:GetCorners()", 2) end
+        local left, right, top, bottom = self:GetLeft(), self:GetRight(), self:GetTop(), self:GetBottom()
+        if not left or not top then return 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 end
+        local ui, own = UIParent:GetEffectiveScale(), self:GetParent():GetEffectiveScale()
+        local w, h = GetScreenWidth() * ui, GetScreenHeight() * ui
+        local unit = own / math.sqrt(w * w + h * h)
+        left, right, top, bottom = left * unit, right * unit, top * unit, bottom * unit
+        local out = { left, top, left, bottom, right, top, right, bottom }
+        for i = 1, 4 do
+            local x, y = self:GetVertexOffset(i)
+            out[i * 2 - 1], out[i * 2] = out[i * 2 - 1] + x * unit, out[i * 2] + y * unit
+        end
+        local angle, px, py = self:GetRotation()
+        if angle and angle ~= 0 then
+            local cx = left + (right - left) * (px or 0.5)
+            local cy = bottom + (top - bottom) * (py or 0.5)
+            local cos, sin = math.cos(angle), math.sin(angle)
+            for i = 1, 7, 2 do
+                local x, y = out[i] - cx, out[i + 1] - cy
+                out[i], out[i + 1] = cx + x * cos - y * sin, cy + x * sin + y * cos
+            end
+        end
+        return out[1], out[2], out[3], out[4], out[5], out[6], out[7], out[8], bottom, left, top, right
+    end
+end

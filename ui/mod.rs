@@ -18,6 +18,8 @@ pub mod memory;
 pub mod message_frame;
 pub mod modelpane;
 pub mod modelscene;
+mod apidoc;
+mod stringutil;
 pub mod tts;
 pub mod more;
 pub mod newitems;
@@ -383,6 +385,8 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     modelpane::install(lua)?;
     modelscene::install(lua)?;
     tts::install(lua)?;
+    apidoc::install(lua)?;
+    stringutil::install(lua)?;
     sound::install(lua)?;
     taxi::install(lua)?;
     tail::install(lua)?;
@@ -726,6 +730,7 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
                         W.PlayerModel = W.PlayerModel or W.Model
                         W.Texture = writer({ methods(host:CreateTexture()) })
                         W.FontString = writer({ methods(host:CreateFontString()) })
+                        W.Font = writer({ methods(GameFontNormal or CreateFont("ClassicAPIFont")) })
                         -- One of a widget's scripts, run the way the engine runs it.
                         W.fire = function(self, script, ...)
                             local h = self.GetScript and self:GetScript(script)

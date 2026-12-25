@@ -106,6 +106,11 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
             })
         })?,
     )?;
+    // __classicapi_pane_round(pane, on)
+    g.set(
+        "__classicapi_pane_round",
+        lua.create_function(|lua, (pane, on): (Table, bool)| with_pane(lua, &pane, |m| m.octo_round = on))?,
+    )?;
     // __classicapi_pane_kit(pane, kit, one-shot)
     g.set(
         "__classicapi_pane_kit",

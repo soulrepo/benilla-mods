@@ -11,6 +11,16 @@
 -- put it in the off hand under dual wield; the look is the core's either way.
 
 Constants = Constants or {}
+for name, values in pairs({
+    EncodingLimits = { EncodingDecompressSizeLimit = 104857600, EncodingStackSizeLimit = 100 },
+    LossOfControlConsts = { LOSS_OF_CONTROL_ACTIVE_INDEX = 1 },
+    MoneyFormattingConstants = { GOLD_REWARD_THRESHOLD_TO_HIDE_COPPER = 10 },
+    RaidMarkerConsts = { MAX_RAID_TARGETS_USER = 8, MAX_RAID_TARGETS_RESTRICTED = 8,
+        MAX_VALID_RAID_TARGETS = 0, MAX_RAID_MARKERS = 8 },
+}) do
+    Constants[name] = Constants[name] or {}
+    for k, v in pairs(values) do Constants[name][k] = v end
+end
 Constants.Transmog = Constants.Transmog or
     { NoTransmogID = 0, MainHandTransmogIsIndividualWeapon = -1, MainHandTransmogIsPairedWeapon = 0 }
 
