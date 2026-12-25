@@ -16,4 +16,4 @@ As the DLL's README says, servers that throttle auction queries themselves (Kron
 Ravencraft) still rate-limit; it helps on servers that leave the pacing to the client, such as
 Octo.
 
-GPL v3 or later, as the DLL is.
+GPL v3 or later, as the DLL is: see `LICENSE`.
