@@ -625,3 +625,32 @@ function IsActiveBattlefieldArena()
     local map = __classicapi_map_id()
     return map == 26 or map == 28, false
 end
+
+-- ── spell/Learn.cpp: LEARNED_SPELL_IN_SKILL_LINE(spellID, tab, nil) for a spell new to the book ──
+do
+    -- The book now and before its last change: a learn sends SPELLS_CHANGED, then its tab's event.
+    local book, before = nil, nil
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("PLAYER_ENTERING_WORLD")
+    f:RegisterEvent("SPELLS_CHANGED")
+    f:RegisterEvent("LEARNED_SPELL_IN_TAB")
+    f:SetScript("OnEvent", function()
+        if event ~= "LEARNED_SPELL_IN_TAB" then
+            before, book = book, {}
+            for tab = 1, GetNumSpellTabs() do
+                local _, _, offset, count = GetSpellTabInfo(tab)
+                for slot = offset + 1, offset + count do
+                    local id = __classicapi_book_spell(slot, false)
+                    if id and id ~= 0 then book[id] = tab end
+                end
+            end
+        elseif before then
+            for id, tab in pairs(book) do
+                if tab == arg1 and not before[id] then
+                    before[id] = tab
+                    __classicapi_fire("LEARNED_SPELL_IN_SKILL_LINE", id, tab)
+                end
+            end
+        end
+    end)
+end

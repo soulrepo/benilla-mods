@@ -249,3 +249,32 @@ test("InteractUnit opens a gossip window C_GossipInfo reads", {
         CloseMerchant()
     end,
 })
+
+test("the new events", {
+    function() listen("PVP_TIMER_UPDATE", "SELF_RES_SPELL_CHANGED", "LEARNED_SPELL_IN_SKILL_LINE", "COMBO_TARGET_CHANGED") end,
+    gm_at("player", ".unlearn 5504"),
+    wait(1),
+    mark(),
+    gm_at("player", ".learn 5504"),   -- Conjure Water, rank 1
+    expect("learned", "LEARNED_SPELL_IN_SKILL_LINE", nil, 5),
+    function(c)
+        need("it came", c.learned ~= nil)
+        check_eq("the spell", c.learned.args[1], 5504)
+        check("its tab", c.learned.args[2] >= 1, c.learned.args[2])
+    end,
+    -- The unlearn took the later ranks too.
+    gm_at("player", ".learn 5505", ".learn 5506", ".learn 6127", ".learn 10138", ".learn 10139", ".learn 10140"),
+    function(c) SetPVP(true) end,
+    until_(GetPVPDesired, 5, "PvP asked for"),
+    function() SetPVP(true) end,
+    wait(1),
+    function() check_eq("asking twice changes nothing", GetPVPDesired(), true) SetPVP(false) end,
+    until_(function() return not GetPVPDesired() end, 5, "PvP given up"),
+    function()
+        info("timer", IsPVPTimerRunning(), GetPVPTimer(), UnitIsPVP("player"))
+        if UnitIsPVP("player") then
+            check_eq("the timer runs", IsPVPTimerRunning(), true)
+            check("under five minutes and a second", GetPVPTimer() <= 301000 and GetPVPTimer() > 290000, GetPVPTimer())
+        end
+    end,
+})

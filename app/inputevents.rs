@@ -47,17 +47,23 @@ const TURN_KEYS: u32 = 0x100 | 0x200;
 struct Was {
     moving: bool,
     looking: bool,
+    turning: bool,
+    /// The body's heading a frame ago.
+    ahead: Option<Vec3>,
+    combo: Option<u64>,
+    poi: Option<([f32; 2], u32)>,
     mount: Option<u32>,
 }
 
 fn input_events(
     me: Res<crate::net::SelfGuid>,
-    mine: Query<&crate::net::ObjectStore, With<crate::net::SelfPlayer>>,
+    mine: Query<(&crate::net::ObjectStore, &Transform), With<crate::net::SelfPlayer>>,
+    marker: Option<Res<crate::poi_marker::PoiMarker>>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     mut was: Local<Was>,
     mut vm: crate::script_calls::VmWith<()>,
 ) {
-    let (Some(_), Ok(store)) = (me.0, mine.single()) else {
+    let (Some(_), Ok((store, body))) = (me.0, mine.single()) else {
         // Before the login and at teardown: no stopped edge for the first valid frame.
         *was = Was::default();
         return;
@@ -75,6 +81,26 @@ fn input_events(
     if looking != was.looking {
         was.looking = looking;
         fire.push((if looking { "PLAYER_STARTED_LOOKING" } else { "PLAYER_STOPPED_LOOKING" }, Vec::new()));
+    }
+    // The mouse steers and the body has turned since it took hold (0.001 rad), until it lets go.
+    let ahead = body.rotation * Vec3::NEG_Z;
+    let turned = was.ahead.is_some_and(|a| a.angle_between(ahead) > 0.001);
+    let turning = word & RIGHT_MOUSE != 0 && (was.turning || turned);
+    was.ahead = Some(ahead);
+    if turning != was.turning {
+        was.turning = turning;
+        fire.push((if turning { "PLAYER_STARTED_TURNING" } else { "PLAYER_STOPPED_TURNING" }, Vec::new()));
+    }
+    let combo = store.0.player_combo_target();
+    if was.combo.is_some_and(|c| c != combo) {
+        fire.push(("COMBO_TARGET_CHANGED", Vec::new()));
+    }
+    was.combo = Some(combo);
+    // The same directions asked again restart the clock without a new event; upstream sends one.
+    let poi = marker.as_deref().and_then(|m| m.poi.as_ref()).map(|p| ([p.pos[0], p.pos[1]], p.continent_id));
+    if poi != was.poi {
+        was.poi = poi;
+        fire.push(("DYNAMIC_GOSSIP_POI_UPDATED", Vec::new()));
     }
     let mount = store.0.unit_mount_display_id();
     if was.mount.is_some_and(|m| m != mount) {
