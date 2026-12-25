@@ -9,3 +9,7 @@ A benilla-octo mod that logs every Lua error the interface raises, including on 
 - Repeats are counted. A repeated error is only written again at the 10th, 100th and so on.
 - It always passes the error on to the handler that was there before, so Benilla's in-game
   script log and the stock error dialog keep working.
+
+## Licence
+
+MIT, see `LICENSE`.
