@@ -1,0 +1,46 @@
+From 8c3110efa772774816934275e8e4057db11f07ba Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 10:13:04 +0100
+Subject: [PATCH] octo/classicapi: a bar's crop is taken off when its fill is
+ marked
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/benilla-ui/src/script/statusbar.rs | 16 +++++++++-------
+ 1 file changed, 9 insertions(+), 7 deletions(-)
+
+diff --git a/crates/benilla-ui/src/script/statusbar.rs b/crates/benilla-ui/src/script/statusbar.rs
+index e6ef22fab..9c4b41db2 100644
+--- a/crates/benilla-ui/src/script/statusbar.rs
++++ b/crates/benilla-ui/src/script/statusbar.rs
+@@ -232,18 +232,20 @@ fn octo_fill(model: &mut Model, h: crate::widget::FrameHandle) {
+     let (ready, marked, vertical, mut v) =
+         (sb.fill_ready(), sb.fill_marked(), sb.vertical(), sb.fraction());
+     let (min, max) = sb.min_max();
+-    // Each texture is installed on the crop.
+-    if model.region_data.get(&bar).is_some_and(|d| d.tex_coord_modifies_rect) {
+-        model.region_data.entry(bar).or_default().tex_coord_modifies_rect = false;
+-    }
+-    if !ready {
+-        return;
+-    }
+     let mode = model
+         .octo_bar_fill
+         .as_ref()
+         .and_then(|m| m.get(&h).copied())
+         .unwrap_or_default();
++    // Each texture is installed on the crop, which marks the bar.
++    if (marked || mode.laid.is_none())
++        && model.region_data.get(&bar).is_some_and(|d| d.tex_coord_modifies_rect)
++    {
++        model.region_data.entry(bar).or_default().tex_coord_modifies_rect = false;
++    }
++    if !ready {
++        return;
++    }
+     let Some(rect) = model.frame_rect(h) else { return };
+     let scale = super::object::eff_scale(model, h);
+     if !(scale > 0.0) {
+-- 
+2.98.0
+
