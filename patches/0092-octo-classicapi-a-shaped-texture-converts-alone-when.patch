@@ -1,0 +1,90 @@
+From 505f4580d220545284f894a3896c20cef724eb5c Mon Sep 17 00:00:00 2001
+From: soul <324410848+soulrepo@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 14:39:55 +0100
+Subject: [PATCH] octo/classicapi: a shaped texture converts alone when it
+ changes
+
+A running cooldown sweep converted every entry of the interface each frame, about 3 ms.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../benilla-app/src/ui_script/extract/mod.rs  | 56 +++++++++++++++++--
+ 1 file changed, 52 insertions(+), 4 deletions(-)
+
+diff --git a/crates/benilla-app/src/ui_script/extract/mod.rs b/crates/benilla-app/src/ui_script/extract/mod.rs
+index 3f6ad384c..a50209a44 100644
+--- a/crates/benilla-app/src/ui_script/extract/mod.rs
++++ b/crates/benilla-app/src/ui_script/extract/mod.rs
+@@ -388,10 +388,6 @@ fn span_bounds(spans: &[u32], i: usize) -> (usize, usize) {
+ /// Whether an entry's conversion writes only quads, or its side channels idempotently: the splice
+ /// keeps last frame's link spans, minimap slot, booth panes and tile requests.
+ fn splice_simple(eq: &benilla_ui::script::ExtractedQuad) -> bool {
+-    // octo/classicapi: a shaped texture may be several quads.
+-    if eq.shape.is_some() {
+-        return false;
+-    }
+     match &eq.content {
+         QuadContent::Frame
+         // At most one quad and one idempotent tile request.
+@@ -3312,6 +3308,58 @@ mod extract_gate_tests {
+         );
+     }
+ 
++    /// octo/classicapi: a texture drawn as several quads converts alone, whatever its count does.
++    #[test]
++    fn a_shaped_texture_splices_and_matches_the_full_conversion() {
++        const BUILD: &str = r#"
++            local f = CreateFrame("Frame", "Plain")
++            f:SetPoint("TOPLEFT", 0, 0)
++            f:SetWidth(50); f:SetHeight(50)
++            marker = f:CreateTexture(nil, "ARTWORK")
++            marker:SetTexture(0, 0, 1)
++            marker:SetAllPoints()
++            local after = f:CreateTexture(nil, "OVERLAY")
++            after:SetTexture(1, 0, 0)
++            after:SetAllPoints()
++        "#;
++        let mut app = app_from_script(BUILD);
++        app.world_mut()
++            .resource_mut::<crate::ui_script::UiCostWanted>()
++            .0 = true;
++        app.update();
++        let plain = app.world().resource::<UiQuads>().quads.len();
++        let mut history = BUILD.to_string();
++        let mut counts = Vec::new();
++        for step in [
++            "marker:SetRadialProgressBarPercent(0.2)",
++            "marker:SetRadialProgressBarPercent(0.21)",
++            "marker:SetRadialProgressBarPercent(0.7)",
++            "marker:SetRadialProgressBarPercent(1)",
++            "marker:SetVertexOffset(1, 5, 5)",
++            "marker:SetRadialProgressBarPercent(0)",
++        ] {
++            app.world_mut()
++                .non_send_resource_mut::<UiScript>()
++                .run(step)
++                .unwrap();
++            app.update();
++            let cost = app.world().resource::<crate::ui_script::UiFrameCost>();
++            assert_eq!(cost.spliced, 1, "{step}: the shaped texture alone converts");
++            history.push_str(step);
++            history.push('\n');
++            let mut reference = app_from_script(&history);
++            reference.update();
++            let quads = &app.world().resource::<UiQuads>().quads;
++            assert!(
++                *quads == reference.world().resource::<UiQuads>().quads,
++                "{step}: the spliced list equals the full conversion"
++            );
++            counts.push(quads.len() + 1 - plain);
++        }
++        assert_eq!(counts[0], counts[1], "a small turn keeps its quads: {counts:?}");
++        assert!(counts[2] > counts[1], "a large one takes more: {counts:?}");
++    }
++
+     /// However many entries come, go or change, only they convert.
+     #[test]
+     fn a_large_change_splices_and_matches_the_full_conversion() {
+-- 
+2.98.0
+
